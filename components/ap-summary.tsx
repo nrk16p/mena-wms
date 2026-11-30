@@ -6,6 +6,8 @@ import { NUM as NUMCLS } from "@/components/ap-style"
 import type { ApCrossHit } from "@/components/ap-types"
 import { NUM, mitr } from "@/components/ap-style"
 import { WarehouseCombobox } from "@/components/warehouse-combobox"
+import { ApDdSyncRow } from "@/components/ap-dd-sync"
+import { ddCodeOf } from "@/lib/ap-dd-sync"
 import type { ApSummary, ApTab } from "@/components/ap-types"
 
 // เลื่อนเดือนทีละก้าว — ผู้ใช้ทำงานเป็นรายเดือน กดลูกศรเร็วกว่าเปิด date picker ทุกครั้ง
@@ -41,7 +43,7 @@ export function ApHeader({
   canPull, pulling, pullProgress, onPull,
   canImportPaid, onImportPaid,
   canImportVoucher, onImportVoucher,
-  crossHits, onGotoHit,
+  crossHits, onGotoHit, onDdSynced,
   viewBy, onViewBy,
   payTypeFilter, onPayTypeFilter, onExport, exportSelected,
   passedFrom, passedTo, onPassedRange, terms, onTerms, onExportMonthly, monthlyBasis,
@@ -85,6 +87,8 @@ export function ApHeader({
   // ผลค้นข้ามเดือน (โผล่เมื่อเดือนที่เปิดอยู่หาไม่เจอ) — กดแล้วกระโดดไปเดือนของใบนั้น
   crossHits: ApCrossHit[] | null
   onGotoHit: (hit: ApCrossHit) => void
+  // พิมพ์เลข DD เต็มใบแล้วไม่เจอเลย → ปุ่มดึงใบนั้นจาก ATMS · ดึงเสร็จเรียกตัวนี้ให้หน้าโหลดใหม่
+  onDdSynced: (code: string) => void
   // มุมมองตาราง: รายใบ / รายเจ้าหนี้ — สลับที่ปลายแถบแท็บเพราะเป็นแกนการมองของตารางเดียวกัน
   viewBy: "invoice" | "supplier"
   onViewBy: (v: "invoice" | "supplier") => void
@@ -164,6 +168,9 @@ export function ApHeader({
                 ))}
                 {crossHits.length > 6 && (
                   <div className="px-3 py-1 text-[10px] text-gray-400">และอีก {crossHits.length - 6} ใบ — พิมพ์ให้เจาะจงขึ้น</div>
+                )}
+                {crossHits.length === 0 && ddCodeOf(q) && (
+                  <ApDdSyncRow key={ddCodeOf(q)} code={ddCodeOf(q)} onFound={onDdSynced} />
                 )}
               </div>
             )}

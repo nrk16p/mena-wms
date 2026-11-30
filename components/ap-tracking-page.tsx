@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSession } from "next-auth/react"
 import { swalConfirm, swalError, swalToast } from "@/lib/swal"
 import {
-  AP_GO_LIVE, apStage, docNosText, groupByDate, ictDate, inDateRange, isDocSetComplete, monthInApScope,
+  AP_GO_LIVE, apStage, monthFromCode, docNosText, groupByDate, ictDate, inDateRange, isDocSetComplete, monthInApScope,
   overdueDays, payThursday, thaiDate, thaiMonthLabel, todayICT,
   type ApDocs, type ApStage, type ApStatus,
 } from "@/lib/ap-tracking"
@@ -575,6 +575,16 @@ export function ApTrackingPage() {
     setCrossHits(null)
   }
 
+  // ดึงใบเดียวจาก ATMS เสร็จ (ปุ่มในกล่องผลค้น) — ไปเดือนตามเลขใบแล้วโหลดใหม่ คำค้นคงไว้ให้กรองเจอใบนั้นเลย
+  // เดือนรับของต่างจากเดือนในเลขใบ = กล่องผลค้นข้ามเดือนจะเจอเองแล้วให้กดไปต่อ (ดัชนีค้นถูกล้างที่ฝั่ง API)
+  const onDdSynced = (code: string) => {
+    setCrossHits(null)
+    const m = monthFromCode(code)
+    if (m && m !== month) changeMonth(m)
+    else void load()
+    swalToast("success", `ดึง ${code} จาก ATMS แล้ว`)
+  }
+
   // เดือนที่เลือกอยู่ก่อนเส้น go-live ทั้งเดือนหรือไม่ — ใช้ helper ตัวเดียวกับที่ API ใช้ตัดเดือน
   const scopeSince = summary?.since || AP_GO_LIVE
   // โหมดข้ามเดือนไม่ได้ยึดเดือนใดเป็นหลัก — เช็คนี้จึงไม่มีความหมาย และถ้าปล่อยไว้จะขึ้นข้อความ
@@ -619,7 +629,7 @@ export function ApTrackingPage() {
         pulling={pulling} pullProgress={pullProgress} onPull={pullAtms}
         canImportPaid={canImportPaid} onImportPaid={() => setPaidRoundOpen(true)}
         canImportVoucher={canImportVoucher} onImportVoucher={() => setVoucherOpen(true)}
-        crossHits={crossHits} onGotoHit={gotoHit}
+        crossHits={crossHits} onGotoHit={gotoHit} onDdSynced={onDdSynced}
         payTypeFilter={payTypeFilter} onPayTypeFilter={(v) => applyFilter(() => setPayTypeFilter(v))}
         passedFrom={passedFrom} passedTo={passedTo}
         onPassedRange={(f, t) => applyFilter(() => {

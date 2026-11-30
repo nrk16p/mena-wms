@@ -35,7 +35,7 @@ async function scan<T>(db: Db, coll: string, projection: Document, toRow: (d: Do
 const atms = async () => (await clientPromise).db("atms")
 
 const getDdRows = () => sharedCache.get({
-  key: "ap-search:dd", freshMs: FRESH_MS, maxStaleMs: MAX_STALE_MS,
+  key: "ap-search:dd", freshMs: FRESH_MS, maxStaleMs: MAX_STALE_MS, tags: [CACHE_TAGS.apDd],
   load: async () => scan(await atms(), "deposit_header", AP_SEARCH_PROJECTION.dds, toDdRow),
 })
 

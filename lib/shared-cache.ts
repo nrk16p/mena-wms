@@ -24,6 +24,7 @@ export type CacheStore = {
 /** tag ของข้อมูลแต่ละกลุ่ม — เส้นที่เขียนข้อมูลกลุ่มนั้นต้องเรียก invalidateCache(tag) */
 export const CACHE_TAGS = {
   ap: "ap",             // ap_tracking / ผู้ขาย / แม่แบบเอกสาร (หน้า AP)
+  apDd: "ap-dd",        // หัวใบ DD ในดัชนีค้นข้ามเดือน (ปุ่มดึงใบเดียวจาก ATMS ใน /ap-tracking)
   pr: "pr",             // pr_tracking (วันส่งของที่คนแก้)
   tire: "tire",         // ข้อมูลยางทุก collection (คำขอ / สต็อก / ประวัติเปลี่ยน / ระยะ)
   handover: "handover", // ชีต Onboarding (ส่งมอบรถ พจส.ใหม่)
