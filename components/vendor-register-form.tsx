@@ -9,11 +9,11 @@ import { Field, Hero, PublicSkeleton, StepRail, VO_CSS, scrollTop, useLiff } fro
 import { SlotUploader } from "@/components/vendor-onboarding/slot-uploader"
 import { taxIdOk } from "@/lib/vendor-register"
 import {
-  CATEGORY_LABEL, ENTITY_LABEL, isDocRequired,
+  CATEGORY_LABEL, ENTITY_LABEL, TAX_TAKEN_MSG, branchKey, isDocRequired,
   type Criterion, type DocSlot, type EntityType, type VendorAnswers, type VendorProfile,
 } from "@/lib/vendor-onboarding/types"
 import {
-  answerText, digits, errMsg, fmtPhone, fmtTaxId, getFormConfig, newDraftId, submitForm,
+  answerText, checkTaxTaken, digits, errMsg, fmtPhone, fmtTaxId, getFormConfig, newDraftId, submitForm,
   type FormConfig, type UploadedFile,
 } from "@/lib/vendor-onboarding/client"
 
@@ -147,7 +147,23 @@ function Flow({ config, initial }: { config: FormConfig; initial: Draft }) {
     writeDraft({ draftId, stage, granted, accepted: stage > 0, profile, answers, files })
   }, [draftId, stage, granted, profile, answers, files, doneRef])
 
+  // เลขผู้เสียภาษี + สาขา ซ้ำกับใบที่ค้างหรืออนุมัติแล้ว — เช็กเมื่อเลขครบและถูกสูตร (หน่วง 400ms ระหว่างพิมพ์สาขา)
+  const [taxTaken, setTaxTaken] = useState<Record<string, boolean>>({})
+  const taxReady = profile.taxId.length === 13 && taxIdOk(profile.taxId) && !!profile.branch.trim()
+  const taxKey = taxReady ? `${profile.taxId}|${branchKey(profile.branch)}` : ""
+  useEffect(() => {
+    if (!taxKey || taxKey in taxTaken) return
+    const ac = new AbortController()
+    const t = setTimeout(() => {
+      checkTaxTaken(profile.taxId, profile.branch.trim(), ac.signal)
+        .then((r) => setTaxTaken((m) => ({ ...m, [taxKey]: r.taken })))
+        .catch(() => { /* เช็กไม่ได้ก็ปล่อยไป ตอนกดส่ง server เช็กซ้ำ */ })
+    }, 400)
+    return () => { clearTimeout(t); ac.abort() }
+  }, [taxKey, taxTaken, profile.taxId, profile.branch])
+
   const pErrors = validateProfile(profile)
+  if (!pErrors.taxId && taxKey && taxTaken[taxKey]) pErrors.taxId = TAX_TAKEN_MSG
   const aErrors = validateAnswers(criteria, answers)
   const missingDocs = uploadSlots.filter((s) => isDocRequired(s, profile.entityType) && !(files[s.key]?.length))
   const uploading = Object.values(busySlots).some(Boolean)

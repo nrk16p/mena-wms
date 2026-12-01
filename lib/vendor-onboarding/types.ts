@@ -44,6 +44,18 @@ export const STATUS_ORDER: OnboardingStatus[] = [
   "submitted", "checking", "need_docs", "pending_review", "pending_approval", "approved", "rejected", "cancelled",
 ]
 export const OPEN_STATUSES: OnboardingStatus[] = ["submitted", "checking", "need_docs", "pending_review", "pending_approval"]
+/** สถานะที่ถือว่า "ลงทะเบียนไว้แล้ว" — ใบค้าง + อนุมัติแล้ว · ไม่ผ่าน/ยกเลิก สมัครใหม่ได้ */
+export const TAKEN_STATUSES: OnboardingStatus[] = [...OPEN_STATUSES, "approved"]
+export const TAX_TAKEN_MSG = "เลขผู้เสียภาษีกับสาขานี้ลงทะเบียนกับ Mena ไว้แล้ว ถ้าต้องการแก้ข้อมูล ติดต่อฝ่ายจัดซื้อ"
+
+/** สาขาเทียบกันได้: สำนักงานใหญ่ / สนญ / head office / 0 / 00000 = "00000" · ตัวเลขเติม 0 ให้ครบ 5 หลัก · อื่น ๆ ตัดช่องว่างแล้วตัวเล็ก */
+export function branchKey(raw: string): string {
+  const s = raw.normalize("NFC").toLowerCase().replace(/[\s.]/g, "").replace(/^สาขา(ที่)?/, "")
+  if (!s || /^(สำนักงานใหญ่|สนญ|ส\.?นญ|headoffice|ho|hq)$/.test(s)) return "00000"
+  const n = s.replace(/^(no|เลขที่)/, "")
+  if (/^\d{1,5}$/.test(n)) return n.padStart(5, "0")
+  return s
+}
 
 /** ใครกดได้: officer = ฝ่ายจัดซื้อที่มีสิทธิ์ vendor:edit · reviewer = settings.reviewerEmails · approver = settings.approverEmails */
 export type ActorRole = "officer" | "reviewer" | "approver"

@@ -1,12 +1,13 @@
 // lib/vendor-onboarding/public.ts — ฝั่ง vendor (ไม่มี login): ค่าฟอร์ม · ขอลิงก์อัปโหลด · ส่งใบสมัคร · ลิงก์ส่งเอกสารเพิ่ม
 import {
-  CONSENT_ITEMS, CONSENT_VERSION, DOC_MAX_BYTES, DOC_MAX_FILES, DOC_TYPES, OPEN_STATUSES,
+  CONSENT_ITEMS, CONSENT_VERSION, DOC_MAX_BYTES, DOC_MAX_FILES, DOC_TYPES, TAKEN_STATUSES, TAX_TAKEN_MSG, branchKey,
   type Criterion, type DocEntry, type DocSlot, type OnboardingDoc, type OnboardingStatus,
 } from "./types"
 import { activeCriteria, activeDocSlots, appCol, getSettings, linkCol, nextRef, type LinkRow } from "./db"
 import { bad, conflict, HttpError, notFound } from "./http"
 import { checkUploadMeta, copyDraft, deleteKeysQuietly, DRAFT_ROOT, draftPrefix, isDraftId, presignUnder, refPrefix, VO_KEY_ROOT, verifyUploaded } from "./files"
 import { verifyLineIdToken } from "./line"
+import { taxIdOk } from "../vendor-register"
 import {
   missingRequired, normalizeAnswers, normalizeConsent, normalizeDocInput, normalizeProfile, uploadable, validateProfile,
   type FieldErrors,
@@ -36,6 +37,25 @@ export async function presignDraft(body: Record<string, unknown>) {
   return presignUnder(draftPrefix(body.draftId, slot.key), meta.name, meta.contentType, meta.size)
 }
 
+/** เลขผู้เสียภาษี + สาขา นี้มีใบค้างหรืออนุมัติแล้วไหม (ใช้ index vo_taxid_status) · ไม่บอกว่าเป็นใคร กันคนนอกไล่เช็กรายชื่อคู่ค้า */
+export async function taxIdTaken(taxId: string, branch: string): Promise<boolean> {
+  const rows = await (await appCol()).find(
+    { schemaVersion: 2, "profile.taxId": taxId, status: { $in: TAKEN_STATUSES } },
+    { projection: { _id: 0, "profile.branch": 1 }, maxTimeMS: 5000 },
+  ).limit(50).toArray()
+  const want = branchKey(branch)
+  return rows.some((r) => branchKey(String((r as { profile?: { branch?: unknown } }).profile?.branch ?? "")) === want)
+}
+
+/** GET /api/form-vendor/tax-check — เช็กตอนกรอกขั้นที่ 2 */
+export async function checkTaxId(taxIdRaw: unknown, branchRaw: unknown): Promise<{ taken: boolean }> {
+  const taxId = String(taxIdRaw ?? "").replace(/\D/g, "")
+  const branch = String(branchRaw ?? "").trim().slice(0, 100)
+  if (taxId.length !== 13 || !taxIdOk(taxId)) throw bad("เลขผู้เสียภาษีไม่ถูกต้อง")
+  if (!branch) throw bad("กรอกสาขา")
+  return { taken: await taxIdTaken(taxId, branch) }
+}
+
 type SubmitCtx = { ip: string | null; userAgent: string | null }
 
 /** POST /api/form-vendor — ส่งใบสมัคร คืนเลขที่ใบ */
@@ -61,11 +81,7 @@ export async function submitApplication(body: Record<string, unknown>, ctx: Subm
   if (Object.keys(errors).length) throw bad("ข้อมูลยังไม่ครบหรือไม่ถูกต้อง", errors)
 
   const col = await appCol()
-  const dup = await col.findOne(
-    { schemaVersion: 2, "profile.taxId": profile.taxId, status: { $in: OPEN_STATUSES } },
-    { projection: { ref: 1 } },
-  )
-  if (dup) throw new HttpError("เลขผู้เสียภาษีนี้มีใบสมัครค้างอยู่แล้ว ติดต่อฝ่ายจัดซื้อ", 409)
+  if (await taxIdTaken(profile.taxId, profile.branch)) throw new HttpError(TAX_TAKEN_MSG, 409, { "profile.taxId": TAX_TAKEN_MSG })
 
   // ตรวจไฟล์ร่างทั้งหมดก่อนออกเลขที่ใบ (ไม่ผ่านจะได้ไม่เปลืองเลข)
   const verified = new Map<string, Awaited<ReturnType<typeof verifyUploaded>>>()

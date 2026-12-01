@@ -224,6 +224,10 @@ export async function uploadFile(
 // ───────────────────────── รูปแบบตัวเลข/วันที่ ─────────────────────────
 
 export const digits = (s: string) => s.replace(/\D/g, "")
+
+/** เลขผู้เสียภาษี + สาขา ลงทะเบียนไว้แล้วไหม (เช็กตอนกรอกขั้นที่ 2 · ตอนกดส่ง server เช็กซ้ำอีกรอบ) */
+export const checkTaxTaken = (taxId: string, branch: string, signal?: AbortSignal) =>
+  api<{ taken: boolean }>(`/api/form-vendor/tax-check?taxId=${encodeURIComponent(taxId)}&branch=${encodeURIComponent(branch)}`, { signal })
 const group = (s: string, sizes: number[]) => {
   const out: string[] = []
   let i = 0
