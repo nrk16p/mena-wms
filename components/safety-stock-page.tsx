@@ -23,6 +23,9 @@ const mitr = { fontFamily: "'Mitr', sans-serif" }
 const baht = (n: number) =>
   n.toLocaleString("th-TH", { style: "currency", currency: "THB", maximumFractionDigits: 0 })
 
+/** ราคาต่อหน่วยโชว์ทศนิยม 2 ตำแหน่ง — ราคาซื้อจริงมีเศษสตางค์ (ผู้ใช้ขอ 4/12/2026) */
+const bahtUnit = (n: number) =>
+  n.toLocaleString("th-TH", { style: "currency", currency: "THB", minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const num = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 2 })
 
 const thaiDate = (iso: string | null) =>
@@ -392,7 +395,7 @@ function ReceiptHistory({ code, inventoryId, unit }: { code: string; inventoryId
                   {r.supplier ?? "—"}
                 </td>
                 <td style={td}>{num(r.qty)}</td>
-                <td style={td}>{r.cost == null ? "—" : baht(r.cost)}</td>
+                <td style={td}>{r.cost == null ? "—" : bahtUnit(r.cost)}</td>
                 {/* แถวที่จับคู่ PR ไม่ได้ ไม่มีวันเปิดใบให้นับ — ต้องเว้นไว้ ไม่ใช่เติม 0 ซึ่งจะอ่านว่า "ได้ของวันเดียวกัน" */}
                 <td style={{ ...td, fontWeight: r.leadDays !== null ? 700 : 400, color: r.leadDays === null ? "#D1D5DB" : "#374151" }}>
                   {r.leadDays === null ? "—" : `${r.leadDays} วัน`}
