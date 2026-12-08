@@ -223,10 +223,8 @@ export function GarageMapPage() {
       // preferCanvas: ปั๊มน้ำมัน 884 จุดวาดบน canvas เดียว ไม่ใช่ 884 element
       const map = L.map(boxRef.current, { zoomControl: false, preferCanvas: true }).setView([13.7563, 100.5018], 10)
       L.control.zoom({ position: "topright" }).addTo(map)
-      // แผนที่สไตล์ Google Maps (CARTO Voyager — สีอ่อน ถนนเด่น ชื่อสถานที่ภาษาไทย ไม่ต้องใช้คีย์)
-      L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-        maxZoom: 20, subdomains: "abcd", attribution: "© OpenStreetMap © CARTO",
-      }).addTo(map)
+      // OpenStreetMap ตัวฟรี (ผู้ใช้เลือก 8/12/2569 — CARTO ฟรีเฉพาะงานไม่เชิงพาณิชย์)
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map)
       // แตะบนแผนที่ = ตั้งจุดรถเสียตรงนั้น (เร็วสุดเมื่อรู้แค่ว่า "แถว ๆ นี้")
       map.on("click", (e: { latlng: { lat: number; lng: number } }) => {
         const v = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`
