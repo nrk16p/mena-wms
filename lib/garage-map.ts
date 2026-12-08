@@ -294,18 +294,34 @@ export async function resolveShortLink(url: string): Promise<string> {
 export type RoadLeg = { km: number; min: number }
 
 /**
- * ระยะขับจริง + เวลาขับ จากจุดเดียวไปหลายอู่ (OSRM table service — ฟรี ไม่ต้องใช้คีย์)
- * แบ่งชุดละ 150 จุด ยิงทีละชุด (เซิร์ฟเวอร์สาธารณะขอไม่ให้ยิงรัว) — 340 อู่ = 3 คำขอ ราว 2-3 วินาที
+ * เงื่อนไขเส้นทางของเรา: คิดแบบรถบรรทุก (ถนนที่รถใหญ่เข้าได้ น้ำหนัก/ความสูงตามป้าย) และไม่ขึ้นทางด่วน/ทางพิเศษ
+ * ใช้ Valhalla เซิร์ฟเวอร์สาธารณะของ FOSSGIS (ฟรี ไม่ต้องใช้คีย์) — OSRM ตัวฟรีมีแค่รถเก๋งและตัดทางด่วนไม่ได้
+ * ผู้ใช้สั่ง 8/12/2569
+ */
+export const VALHALLA = "https://valhalla1.openstreetmap.de"
+export const TRUCK_COSTING = {
+  costing: "truck",
+  costing_options: { truck: { use_tolls: 0, exclude_tolls: true, use_highways: 0 } },
+} as const
+
+/**
+ * ระยะขับ + เวลาขับ (รถบรรทุก ไม่ขึ้นทางด่วน) จากจุดเดียวไปหลายอู่
+ * เซิร์ฟเวอร์รับครั้งละไม่เกิน 100 จุด → แบ่งชุดละ 99 ยิงพร้อมกันทีละ 2 ชุด (340 อู่ ราว 6-8 วินาที)
  * ชุดไหนล้มเหลว/ช้า → ชุดนั้นเป็น null หน้าจอใช้ระยะเส้นตรงแทน ไม่พัง
  */
-const OSRM_CHUNK = 150
+const MATRIX_CHUNK = 99
 export async function roadMatrix(
   origin: { lat: number; lng: number },
   dests: { lat: number; lng: number }[],
 ): Promise<(RoadLeg | null)[]> {
-  const out: (RoadLeg | null)[] = []
-  for (let i = 0; i < dests.length; i += OSRM_CHUNK) out.push(...await roadMatrixChunk(origin, dests.slice(i, i + OSRM_CHUNK)))
-  return out
+  const chunks: { lat: number; lng: number }[][] = []
+  for (let i = 0; i < dests.length; i += MATRIX_CHUNK) chunks.push(dests.slice(i, i + MATRIX_CHUNK))
+  const results: (RoadLeg | null)[][] = new Array(chunks.length)
+  let next = 0
+  await Promise.all([0, 1].map(async () => {
+    while (next < chunks.length) { const k = next++; results[k] = await roadMatrixChunk(origin, chunks[k]) }
+  }))
+  return results.flat()
 }
 
 async function roadMatrixChunk(
@@ -313,23 +329,46 @@ async function roadMatrixChunk(
   dests: { lat: number; lng: number }[],
 ): Promise<(RoadLeg | null)[]> {
   if (!dests.length) return []
-  const coords = [origin, ...dests].map((p) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(";")
-  const url = `https://router.project-osrm.org/table/v1/driving/${coords}?sources=0&annotations=duration,distance`
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(9000) })
-    if (!r.ok) return dests.map(() => null)
-    const j = await r.json() as { code?: string; durations?: (number | null)[][]; distances?: (number | null)[][] }
-    if (j.code !== "Ok" || !j.durations?.[0] || !j.distances?.[0]) return dests.map(() => null)
-    const dur = j.durations[0], dis = j.distances[0]
-    // ช่องแรกคือจุดตั้งต้นเทียบกับตัวเอง จึงเริ่มอ่านที่ index 1
-    return dests.map((_, i) => {
-      const sec = dur[i + 1], m = dis[i + 1]
-      if (typeof sec !== "number" || typeof m !== "number") return null
-      return { km: Math.round((m / 1000) * 10) / 10, min: Math.round(sec / 60) }
+    const r = await fetch(`${VALHALLA}/sources_to_targets`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        sources: [{ lat: origin.lat, lon: origin.lng }],
+        targets: dests.map((p) => ({ lat: p.lat, lon: p.lng })),
+        ...TRUCK_COSTING, units: "km",
+      }),
+      signal: AbortSignal.timeout(15000),
     })
+    if (!r.ok) return dests.map(() => null)
+    const j = await r.json() as { sources_to_targets?: { to_index: number; time: number | null; distance: number | null }[][] }
+    const row = j.sources_to_targets?.[0]
+    if (!row) return dests.map(() => null)
+    const out: (RoadLeg | null)[] = dests.map(() => null)
+    for (const c of row) {
+      if (typeof c.time === "number" && typeof c.distance === "number")
+        out[c.to_index] = { km: Math.round(c.distance * 10) / 10, min: Math.round(c.time / 60) }
+    }
+    return out
   } catch {
     return dests.map(() => null)
   }
+}
+
+/** ถอด polyline ของ Valhalla (ทศนิยม 6 ตำแหน่ง) → [lat, lng][] ให้ Leaflet วาดได้เลย */
+export function decodePolyline6(str: string): [number, number][] {
+  const out: [number, number][] = []
+  let i = 0, lat = 0, lng = 0
+  while (i < str.length) {
+    for (const which of [0, 1]) {
+      let shift = 0, result = 0, b: number
+      do { b = str.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5 } while (b >= 0x20)
+      const d = result & 1 ? ~(result >> 1) : result >> 1
+      if (which === 0) lat += d; else lng += d
+    }
+    out.push([lat / 1e6, lng / 1e6])
+  }
+  return out
 }
 
 export function clearGarageCache() { cache = null }

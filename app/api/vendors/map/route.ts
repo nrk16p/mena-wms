@@ -5,6 +5,8 @@ import { getGarages, resolveShortLink, roadMatrix } from "@/lib/garage-map"
 import { parseLatLng, isShortMapLink, rankGarages } from "@/lib/garage-geo"
 
 export const dynamic = "force-dynamic"
+// ระยะรถบรรทุกทุกอู่ ยิง Valhalla ราว 4 ชุด อาจเกิน 10 วินาทีตอนเซิร์ฟเวอร์ช้า
+export const maxDuration = 60
 
 export async function GET(req: NextRequest) {
   try {
@@ -28,7 +30,7 @@ export async function GET(req: NextRequest) {
     const all = await getGarages(sp.get("refresh") === "1")
     const items = rankGarages(all, origin, codes)
 
-    // ระยะขับจริง + เวลาขับ ของทุกอู่ที่มีพิกัด (เดิมคิดแค่ 20 อู่แรก อู่ที่เหลือโชว์ระยะเส้นตรง ผู้ใช้สับสน 8/12/2569)
+    // ระยะขับจริง + เวลาขับ (รถบรรทุก ไม่ขึ้นทางด่วน) ของทุกอู่ที่มีพิกัด (เดิมคิดแค่ 20 อู่แรก อู่ที่เหลือโชว์ระยะเส้นตรง ผู้ใช้สับสน 8/12/2569)
     // แล้วเรียงทุกอู่ใหม่ด้วยเวลาขับ เพราะใกล้แบบเส้นตรงไม่ได้แปลว่าไปถึงก่อน (แม่น้ำ/ทางด่วนคั่น)
     if (origin) {
       const head = items.filter((g) => g.geo)

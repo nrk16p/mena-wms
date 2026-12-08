@@ -716,7 +716,7 @@ function GarageCard({ g, rank, active, chips, cars, carsOpen, hasOrigin, routing
       <div style={{
         width: 70, flexShrink: 0, borderRadius: 12, padding: "8px 4px", textAlign: "center",
         background: approx ? "#fff" : C.brandSoft, border: approx ? `1.5px dashed ${C.sun}` : "1.5px solid transparent",
-      }} title={approx ? "ที่ตั้งโดยประมาณ (ระดับตำบล) ระยะคลาดได้ 1-3 กม." : "ระยะขับตามถนน ไม่รวมรถติดตอนนั้น"}>
+      }} title={approx ? "ที่ตั้งโดยประมาณ (ระดับตำบล) ระยะคลาดได้ 1-3 กม." : "ระยะขับแบบรถบรรทุก ไม่ขึ้นทางด่วน ไม่รวมรถติดตอนนั้น"}>
         <div style={{ fontSize: 10.5, color: C.muted }}>#{rank}</div>
         {km !== null ? (
           <>

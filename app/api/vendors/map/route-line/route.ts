@@ -1,7 +1,8 @@
 // app/api/vendors/map/route-line/route.ts
-// เส้นทางขับจริงจากจุดที่รถเสีย → อู่ที่เลือก (OSRM ฟรี ไม่ต้องใช้คีย์)
+// เส้นทางขับจริงจากจุดที่รถเสีย → อู่ที่เลือก (Valhalla ฟรี ไม่ต้องใช้คีย์ · รถบรรทุก ไม่ขึ้นทางด่วน)
 // แยกจาก /api/vendors/map เพราะดึงตอนกดเลือกอู่ทีละเจ้า ไม่ใช่ทุกครั้งที่ค้นหา
 import { NextRequest, NextResponse } from "next/server"
+import { VALHALLA, TRUCK_COSTING, decodePolyline6 } from "@/lib/garage-map"
 
 export const dynamic = "force-dynamic"
 
@@ -18,19 +19,22 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "ต้องมีพิกัดต้นทางและปลายทาง" }, { status: 400 })
   }
   try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`
-    const r = await fetch(url, { signal: AbortSignal.timeout(9000) })
-    const j = await r.json() as {
-      code?: string
-      routes?: { distance: number; duration: number; geometry: { coordinates: [number, number][] } }[]
-    }
-    const route = j.routes?.[0]
-    if (j.code !== "Ok" || !route) return NextResponse.json({ error: "หาเส้นทางไม่ได้" }, { status: 404 })
+    // รถบรรทุก ไม่ขึ้นทางด่วน — เงื่อนไขเดียวกับระยะในใบรายการ (lib/garage-map.ts)
+    const r = await fetch(`${VALHALLA}/route`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        locations: [{ lat: fromLat, lon: fromLng }, { lat: toLat, lon: toLng }],
+        ...TRUCK_COSTING, units: "km", directions_type: "none",
+      }),
+      signal: AbortSignal.timeout(15000),
+    })
+    const j = await r.json() as { trip?: { summary: { length: number; time: number }; legs: { shape: string }[] } }
+    if (!r.ok || !j.trip) return NextResponse.json({ error: "หาเส้นทางไม่ได้" }, { status: 404 })
     return NextResponse.json({
-      km: Math.round((route.distance / 1000) * 10) / 10,
-      min: Math.round(route.duration / 60),
-      // GeoJSON เป็น [lng, lat] ส่วน Leaflet ใช้ [lat, lng] — สลับให้ตรงนี้ทีเดียว ฝั่งจอจะได้ไม่ต้องรู้
-      line: route.geometry.coordinates.map(([lng, lat]) => [lat, lng]),
+      km: Math.round(j.trip.summary.length * 10) / 10,
+      min: Math.round(j.trip.summary.time / 60),
+      line: j.trip.legs.flatMap((l) => decodePolyline6(l.shape)),
     })
   } catch (e) {
     console.error("[vendors/map/route-line] ", e)
