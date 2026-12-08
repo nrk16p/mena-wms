@@ -28,11 +28,10 @@ export async function GET(req: NextRequest) {
     const all = await getGarages(sp.get("refresh") === "1")
     const items = rankGarages(all, origin, codes)
 
-    // ระยะขับจริง + เวลาขับ เฉพาะอู่ชุดแรกที่ใกล้ที่สุด (เส้นตรงใช้คัดก่อน แล้วค่อยถามถนนจริง)
-    // แล้วเรียงชุดนั้นใหม่ด้วยเวลาขับ เพราะใกล้แบบเส้นตรงไม่ได้แปลว่าไปถึงก่อน (แม่น้ำ/ทางด่วนคั่น)
-    const TOP = 20
+    // ระยะขับจริง + เวลาขับ ของทุกอู่ที่มีพิกัด (เดิมคิดแค่ 20 อู่แรก อู่ที่เหลือโชว์ระยะเส้นตรง ผู้ใช้สับสน 8/12/2569)
+    // แล้วเรียงทุกอู่ใหม่ด้วยเวลาขับ เพราะใกล้แบบเส้นตรงไม่ได้แปลว่าไปถึงก่อน (แม่น้ำ/ทางด่วนคั่น)
     if (origin) {
-      const head = items.filter((g) => g.geo).slice(0, TOP)
+      const head = items.filter((g) => g.geo)
       if (head.length) {
         const legs = await roadMatrix(origin, head.map((g) => g.geo!))
         head.forEach((g, i) => { g.roadKm = legs[i]?.km ?? null; g.roadMin = legs[i]?.min ?? null })
@@ -40,7 +39,7 @@ export async function GET(req: NextRequest) {
         const reordered = [...head].sort((a, b) => {
           if (!!a.workUnknown !== !!b.workUnknown) return a.workUnknown ? 1 : -1
           if (a.matchesAll !== b.matchesAll) return a.matchesAll ? -1 : 1
-          if (a.roadMin !== null && b.roadMin !== null) return a.roadMin - b.roadMin
+          if (a.roadMin !== null && b.roadMin !== null) return a.roadMin - b.roadMin || (a.roadKm ?? 0) - (b.roadKm ?? 0)
           if (a.roadMin !== null) return -1
           if (b.roadMin !== null) return 1
           return (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9)

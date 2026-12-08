@@ -294,21 +294,31 @@ export async function resolveShortLink(url: string): Promise<string> {
 export type RoadLeg = { km: number; min: number }
 
 /**
- * ระยะขับจริง + เวลาขับ จากจุดเดียวไปหลายอู่ในคำขอเดียว (OSRM table service — ฟรี ไม่ต้องใช้คีย์)
- * ใช้กับอู่ชุดแรกเท่านั้น (ค่าเริ่มต้น 20 แห่ง) เพราะ url ยาวตามจำนวนจุด และเซิร์ฟเวอร์สาธารณะมีโควตา
- * ล้มเหลว/ช้า → คืน null ทั้งชุด หน้าจอยังใช้ระยะเส้นตรงต่อได้ ไม่พัง
+ * ระยะขับจริง + เวลาขับ จากจุดเดียวไปหลายอู่ (OSRM table service — ฟรี ไม่ต้องใช้คีย์)
+ * แบ่งชุดละ 150 จุด ยิงทีละชุด (เซิร์ฟเวอร์สาธารณะขอไม่ให้ยิงรัว) — 340 อู่ = 3 คำขอ ราว 2-3 วินาที
+ * ชุดไหนล้มเหลว/ช้า → ชุดนั้นเป็น null หน้าจอใช้ระยะเส้นตรงแทน ไม่พัง
  */
+const OSRM_CHUNK = 150
 export async function roadMatrix(
   origin: { lat: number; lng: number },
   dests: { lat: number; lng: number }[],
 ): Promise<(RoadLeg | null)[]> {
+  const out: (RoadLeg | null)[] = []
+  for (let i = 0; i < dests.length; i += OSRM_CHUNK) out.push(...await roadMatrixChunk(origin, dests.slice(i, i + OSRM_CHUNK)))
+  return out
+}
+
+async function roadMatrixChunk(
+  origin: { lat: number; lng: number },
+  dests: { lat: number; lng: number }[],
+): Promise<(RoadLeg | null)[]> {
   if (!dests.length) return []
-  const coords = [origin, ...dests].map((p) => `${p.lng},${p.lat}`).join(";")
+  const coords = [origin, ...dests].map((p) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(";")
   const url = `https://router.project-osrm.org/table/v1/driving/${coords}?sources=0&annotations=duration,distance`
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(9000) })
     if (!r.ok) return dests.map(() => null)
-    const j = await r.json() as { code?: string; durations?: number[][]; distances?: number[][] }
+    const j = await r.json() as { code?: string; durations?: (number | null)[][]; distances?: (number | null)[][] }
     if (j.code !== "Ok" || !j.durations?.[0] || !j.distances?.[0]) return dests.map(() => null)
     const dur = j.durations[0], dis = j.distances[0]
     // ช่องแรกคือจุดตั้งต้นเทียบกับตัวเอง จึงเริ่มอ่านที่ index 1

@@ -19,7 +19,7 @@ import {
   Check, ChevronDown, Copy, Crosshair, Factory, Flag, Fuel, History, Layers, Loader2, LocateFixed,
   MapPin, MoreHorizontal, Phone, Plus, Route, Search, ShieldCheck, Trash2, TriangleAlert, Wrench, X,
 } from "lucide-react"
-import type { Map as LeafletMap, Marker as LeafletMarker, Polyline as LeafletPolyline, LayerGroup as LeafletLayerGroup } from "leaflet"
+import type { Map as LeafletMap, Marker as LeafletMarker, FeatureGroup as LeafletFeatureGroup, LayerGroup as LeafletLayerGroup } from "leaflet"
 import { canApproveVendor } from "@/lib/roles"
 import { swalConfirm, swalError, swalToast } from "@/lib/swal"
 import type { GarageHit } from "@/lib/garage-geo"
@@ -110,7 +110,7 @@ export function GarageMapPage() {
   const layerRef = useRef<{ plants: LeafletLayerGroup | null; fuel: LeafletLayerGroup | null }>({ plants: null, fuel: null })
   const markersRef = useRef<Map<string, LeafletMarker>>(new Map())
   const originMarkerRef = useRef<LeafletMarker | null>(null)
-  const routeRef = useRef<LeafletPolyline | null>(null)
+  const routeRef = useRef<LeafletFeatureGroup | null>(null)
   const [route, setRoute] = useState<{ vendor: string; km: number; min: number } | null>(null)
   const [routing, setRouting] = useState("")
   // ปลายทาง = ชื่ออู่ที่ผู้ใช้เลือกในช่อง "ไปอู่ไหน?" · เส้นทางไปอู่นี้วาดใหม่เองทุกครั้งที่จุดรถเสียเปลี่ยน
@@ -223,7 +223,10 @@ export function GarageMapPage() {
       // preferCanvas: ปั๊มน้ำมัน 884 จุดวาดบน canvas เดียว ไม่ใช่ 884 element
       const map = L.map(boxRef.current, { zoomControl: false, preferCanvas: true }).setView([13.7563, 100.5018], 10)
       L.control.zoom({ position: "topright" }).addTo(map)
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map)
+      // แผนที่สไตล์ Google Maps (CARTO Voyager — สีอ่อน ถนนเด่น ชื่อสถานที่ภาษาไทย ไม่ต้องใช้คีย์)
+      L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+        maxZoom: 20, subdomains: "abcd", attribution: "© OpenStreetMap © CARTO",
+      }).addTo(map)
       // แตะบนแผนที่ = ตั้งจุดรถเสียตรงนั้น (เร็วสุดเมื่อรู้แค่ว่า "แถว ๆ นี้")
       map.on("click", (e: { latlng: { lat: number; lng: number } }) => {
         const v = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`
@@ -327,7 +330,12 @@ export function GarageMapPage() {
       if (!r.ok) throw new Error("วาดเส้นทางไม่ได้ตอนนี้ ดูระยะในใบรายการแทนได้")
       const L = (await import("leaflet")).default
       routeRef.current?.remove()
-      routeRef.current = L.polyline(j.line as [number, number][], { color: C.brand, weight: 5, opacity: .85 }).addTo(map)
+      // เส้นทางแบบ Google Maps: เส้นน้ำเงินหนา มีขอบเข้มรอบ
+      const pts = j.line as [number, number][]
+      routeRef.current = L.featureGroup([
+        L.polyline(pts, { color: "#1a56db", weight: 9, opacity: .9 }),
+        L.polyline(pts, { color: "#4285f4", weight: 6, opacity: 1 }),
+      ]).addTo(map)
       map.fitBounds(routeRef.current.getBounds().pad(0.15))
       setRoute({ vendor: g.name, km: j.km, min: j.min })
     } catch (e) {
