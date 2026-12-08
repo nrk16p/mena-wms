@@ -50,7 +50,7 @@ export const isAtmsSettled = (step: string) => ATMS_SETTLED_STEPS.includes(step)
 export const ATMS_SKIP_STEPS = ["แย็กโม่"]
 export const isAtmsSkipped = (step: string) => ATMS_SKIP_STEPS.includes(step)
 
-/** ใบงานอู่นอกที่ปิดแล้วใน WMS (รถเสร็จ / เคลมอู่ / ชะลองานซ่อม) ของคันที่ Mena-Next ยังขึ้นว่าจอดซ่อม */
+/** ใบงานอู่นอกที่ปิดแล้วใน WMS (รถเสร็จ / เคลมอู่ / ชะลองานซ่อม / ยุติการซ่อม) ของคันที่ Mena-Next ยังขึ้นว่าจอดซ่อม */
 export type ClosedWmsJob = {
   id: string
   mrNo: string

@@ -4,7 +4,7 @@
  */
 import assert from "node:assert"
 import {
-  JOB_TYPE_GARAGE, JOB_TYPE_PARTS, REPAIR_CLAIM_DONE_STATUS, REPAIR_DEFER_STATUS, REPAIR_STATUSES,
+  JOB_TYPE_GARAGE, JOB_TYPE_PARTS, REPAIR_CANCEL_STATUS, REPAIR_CLAIM_DONE_STATUS, REPAIR_DEFER_STATUS, REPAIR_STATUSES,
   normalizeStatus, openJobConflictFilter, requiredFieldsFor, statusQueryValues,
   UPDATE_NOTE_MIN, validateJobUpdate,
 } from "../lib/repair-external"
@@ -186,6 +186,18 @@ check("ชะลอแล้วย้อนสถานะกลับ → ไ�
   assert.match(validateJobUpdate({ status: "รถเข้าซ่อมอู่นอก", stageEta: eta, note, current: paused })!.error, /ย้อนสถานะ/)
 })
 
+console.log("รถยุติการซ่อม — เลิกซ่อม นับเท่ารถเสร็จ ออกจากคิว")
+check("ยุติการซ่อม: ไม่ต้องกรอกอะไรเพิ่ม → ผ่าน", () => {
+  assert.strictEqual(validateJobUpdate({ status: REPAIR_CANCEL_STATUS, stageEta: "", note, current: garage }), null)
+})
+check("ยุติการซ่อม: ไม่บังคับฟิลด์ (ไม่สะสมขั้นก่อน)", () => {
+  assert.strictEqual(requiredFieldsFor(REPAIR_CANCEL_STATUS, JOB_TYPE_GARAGE).length, 0)
+})
+check("ยุติแล้วย้อนสถานะกลับ → ไม่ผ่าน", () => {
+  const stopped = { status: REPAIR_CANCEL_STATUS, jobType: JOB_TYPE_GARAGE }
+  assert.match(validateJobUpdate({ status: "รถเข้าซ่อมอู่นอก", stageEta: eta, note, current: stopped })!.error, /ย้อนสถานะ/)
+})
+
 console.log("กันซ้ำ 1 คัน 1 ใบ — เฉพาะงานอู่นอก")
 const car = { plate: "สบ.71-1111", fleetNo: "ME001" }
 check("อู่นอก: ได้เงื่อนไขค้นหาใบที่ชน (เฉพาะใบอู่นอกที่ยังไม่ปิด)", () => {
@@ -197,7 +209,7 @@ check("อู่นอก: ได้เงื่อนไขค้นหาใ�
 check("อู่นอก: ใบที่ปิดแล้วไม่นับเป็นใบชน (รวมเคลมอู่ + ชะลองานซ่อม)", () => {
   const f = openJobConflictFilter({ ...car, jobType: JOB_TYPE_GARAGE })!
   const nin = (f.status as { $nin: string[] }).$nin
-  for (const s of ["รถเสร็จ", REPAIR_CLAIM_DONE_STATUS, REPAIR_DEFER_STATUS, "ลงคันเสร็จ"]) assert.ok(nin.includes(s), s)
+  for (const s of ["รถเสร็จ", REPAIR_CLAIM_DONE_STATUS, REPAIR_DEFER_STATUS, REPAIR_CANCEL_STATUS, "ลงคันเสร็จ"]) assert.ok(nin.includes(s), s)
 })
 check("อะไหล่ลงคัน: ไม่เช็คซ้ำเลย — คันเดียวเปิดได้หลายใบ และซ้ำกับใบอู่นอกได้", () => {
   assert.strictEqual(openJobConflictFilter({ ...car, jobType: JOB_TYPE_PARTS }), null)

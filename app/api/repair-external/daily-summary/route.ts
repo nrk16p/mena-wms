@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import clientPromise from "@/lib/mongo"
 import { bkkDate, bkkToday } from "@/lib/bkk-time"
 import {
-  DONE_STATUSES, JOB_TYPE_PARTS, OWNER_NO_FLEET, REPAIR_CLAIM_DONE_STATUS, REPAIR_DEFER_STATUS,
+  DONE_STATUSES, JOB_TYPE_PARTS, OWNER_NO_FLEET, REPAIR_CANCEL_STATUS, REPAIR_CLAIM_DONE_STATUS, REPAIR_DEFER_STATUS,
   REPAIR_DONE_NO_PR_STATUS, REPAIR_DONE_STATUS, REPAIR_STATUSES, dropSameDayRepeats, groupQuoteWait, isDoneStatus, normalizeStatus, ownerOfFleet,
   type DailySummary,
 } from "@/lib/repair-external"
@@ -43,7 +43,7 @@ export async function GET() {
   const leftToday = dropSameDayRepeats(leftTodayRaw, (r) => (String(r.status) === REPAIR_DEFER_STATUS ? "defer" : "done"))
 
   const openedBefore = (r: Row) => bkkDate(r.createdAt ?? null) < today
-  const closedToday  = leftToday.filter((r) => [REPAIR_DONE_STATUS, REPAIR_CLAIM_DONE_STATUS].includes(String(r.status)))
+  const closedToday  = leftToday.filter((r) => [REPAIR_DONE_STATUS, REPAIR_CLAIM_DONE_STATUS, REPAIR_CANCEL_STATUS].includes(String(r.status)))
   const deferToday   = leftToday.filter((r) => String(r.status) === REPAIR_DEFER_STATUS)
 
   // ค้างต้นวัน = ที่ยังค้างอยู่ตอนนี้ (เปิดก่อนวันนี้) + ที่ออกจากคิวไปวันนี้ (เปิดก่อนวันนี้)

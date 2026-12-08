@@ -24,6 +24,9 @@ export const REPAIR_STATUSES: RepairStatus[] = [
   // ชะลองานซ่อม — ยังไม่ได้ซ่อม แต่พักไว้ก่อน ไม่ต้องตามงานรายวันแล้ว
   // นับเป็นสถานะจบเหมือนกัน (ออกจากหน้างานค้าง → ไปแท็บรถซ่อมเสร็จ) และไม่กินโควตา 1 คัน 1 ใบ
   { value: "ชะลองานซ่อม",      emoji: "⏸️", cls: "bg-slate-200 text-slate-700 dark:bg-slate-700/40 dark:text-slate-200" },
+  // ยุติการซ่อม — เลิกซ่อมคันนี้ (เช่น ขาย/ซาก/ย้ายไปซ่อมที่อื่น) ผู้ใช้สั่ง 08/12/2569
+  // นับเท่ากับ "รถเสร็จ": ปิดงาน ออกจากคิว ล็อกห้ามย้อน ไม่บังคับกรอกอะไร (เหตุผลอยู่ในข้อความอัพเดทงาน)
+  { value: "รถยุติการซ่อม",    emoji: "⛔", cls: "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300" },
 ]
 
 export const REPAIR_STATUS_VALUES = REPAIR_STATUSES.map((s) => s.value)
@@ -129,6 +132,10 @@ export const REPAIR_CLAIM_DONE_STATUS = "รถเสร็จ(เคลมอ�
 // ไม่ต้องกรอกอะไรเพิ่ม เหตุผลอยู่ในข้อความอัพเดทงานที่ระบบบังคับให้พิมพ์ตอนเปลี่ยนสถานะอยู่แล้ว
 export const REPAIR_DEFER_STATUS = "ชะลองานซ่อม"
 
+// ยุติการซ่อม — ไม่ซ่อมต่อแล้ว นับเป็นงานจบเท่ากับ "รถเสร็จ" (รายงานรายวันนับรวมในยอดเสร็จ)
+// ไม่ต้องกรอกอะไรเพิ่ม ปิดได้จากทุกสถานะ เหมือนชะลองานซ่อม
+export const REPAIR_CANCEL_STATUS = "รถยุติการซ่อม"
+
 // ── ประเภทงาน: อู่นอก (ซ่อมอู่ภายนอก) | อะไหล่ลงคัน (สั่งซื้ออะไหล่มาลงคัน) ──
 // เอกสารเก่าที่ไม่มี field jobType = อู่นอก
 export const JOB_TYPE_GARAGE = "อู่นอก"
@@ -151,7 +158,7 @@ export const PARTS_STATUSES: RepairStatus[] = [
 export const PARTS_DONE_STATUS = "ลงคันเสร็จ"
 
 // สถานะปิดงานของทั้ง 2 ประเภท — ใช้แยก active/done ทุกจุด (list, stats, sync, กันซ้ำ)
-export const DONE_STATUSES = [REPAIR_DONE_STATUS, REPAIR_CLAIM_DONE_STATUS, REPAIR_DEFER_STATUS, PARTS_DONE_STATUS]
+export const DONE_STATUSES = [REPAIR_DONE_STATUS, REPAIR_CLAIM_DONE_STATUS, REPAIR_DEFER_STATUS, REPAIR_CANCEL_STATUS, PARTS_DONE_STATUS]
 export const isDoneStatus = (s: string) => DONE_STATUSES.includes(s)
 
 /**
@@ -366,7 +373,7 @@ export const REPAIR_STATUS_REQUIRED_FIELD: Record<string, { field: RepairField; 
 }
 
 // สถานะจบที่ไม่นับฟิลด์สะสมของขั้นก่อน — ดู requiredFieldsFor
-export const NO_ACCUM_CLOSE = new Set<string>([REPAIR_CLAIM_DONE_STATUS, REPAIR_DEFER_STATUS])
+export const NO_ACCUM_CLOSE = new Set<string>([REPAIR_CLAIM_DONE_STATUS, REPAIR_DEFER_STATUS, REPAIR_CANCEL_STATUS])
 
 // สถานะปลายทาง (ปิดงาน) — ห้ามย้อนสถานะกลับเมื่อถึงสถานะนี้แล้ว (ต่อประเภทดู doneStatusFor/isDoneStatus)
 export const REPAIR_LOCKED_STATUS = "รถเสร็จ"
@@ -628,7 +635,7 @@ export type DailySummary = {
   /** งานที่ยังไม่ปิด ณ ต้นวัน = เปิดก่อนวันนี้ และยังไม่ปิด หรือเพิ่งปิด/ชะลอวันนี้ */
   startOfDay:    number
   openedToday:   number
-  /** ปิดเป็น "รถเสร็จ" หรือ "รถเสร็จ(เคลมอู่)" วันนี้ (นับจากวันที่สถานะเปลี่ยน ไม่ใช่ช่องวันที่ซ่อมเสร็จ) */
+  /** ปิดเป็น "รถเสร็จ" / "รถเสร็จ(เคลมอู่)" / "รถยุติการซ่อม" วันนี้ (นับจากวันที่สถานะเปลี่ยน ไม่ใช่ช่องวันที่ซ่อมเสร็จ) */
   closedToday:   number
   /** "เบอร์รถ (ทะเบียน)" ของคันที่ปิดวันนี้ — รูปแบบเดียวกับรายการที่ชะลอ */
   closedUnits:   string[]
@@ -873,6 +880,7 @@ const WMS_STATUS_STAGE: Record<string, number> = {
   "รถเสร็จ": 5,
   "รถเสร็จ(เคลมอู่)": 5,
   "ชะลองานซ่อม": 4,
+  "รถยุติการซ่อม": 5,
 }
 
 /** 0 = ไม่รู้จัก/เทียบไม่ได้ */
