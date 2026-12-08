@@ -120,6 +120,7 @@ export function GarageMapPage() {
   useEffect(() => { destRef.current = dest }, [dest])
   const destMarkerRef = useRef<LeafletMarker | null>(null)
   // ตัววาดหมุดเรียกวาดเส้นไปปลายทางผ่าน ref (ประกาศก่อน effect ที่ใช้ — ฟังก์ชันจริงผูกด้านล่าง)
+  const routeSeqRef = useRef(0)
   const drawRouteRef = useRef<((g: GarageHit, quiet?: boolean) => Promise<void>) | null>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const shownRef = useRef<GarageHit[]>([])
@@ -276,6 +277,8 @@ export function GarageMapPage() {
           .bindTooltip(`${i + 1}. ${g.name}`, { direction: "top", offset: [0, -14] })
         m.on("click", () => {
           setActive(g.name)
+          // มีจุดรถเสีย → แตะหมุดอู่ไหน วาดเส้นทางไปอู่นั้นเลย
+          if (res.origin) void drawRouteRef.current?.(g, true)
           document.getElementById(`g-${encodeURIComponent(g.name)}`)?.scrollIntoView({ behavior: "smooth", block: "center" })
         })
         markersRef.current.set(g.name, m)
@@ -298,8 +301,13 @@ export function GarageMapPage() {
         map.fitBounds(L.latLngBounds(shownRef.current.map((g) => [g.geo!.lat, g.geo!.lng] as [number, number])).pad(0.15), { maxZoom: 12 })
       }
       // วาดหมุดใหม่ล้างเส้นทางทิ้งทุกครั้ง — ถ้าเลือกปลายทางไว้ วาดเส้นไปอู่นั้นกลับมาให้เอง
+      // ไม่ได้เลือกปลายทาง → วาดเส้นไปอู่อันดับ 1 ให้เห็นทันที (ผู้ใช้ขอ 8/12/2569)
       const d = destRef.current && res.items.find((g) => g.name === destRef.current)
       if (d && d.geo && res.origin) void drawRouteRef.current?.(d, true)
+      else if (res.origin && shownRef.current[0]) {
+        setActive(shownRef.current[0].name)
+        void drawRouteRef.current?.(shownRef.current[0], true)
+      }
     })()
   }, [res, items, carsBy, repairOnly])
 
@@ -317,6 +325,7 @@ export function GarageMapPage() {
   const drawRoute = useCallback(async (g: GarageHit, quiet = false) => {
     const map = mapRef.current
     if (!map || !g.geo || !res?.origin) return
+    const seq = ++routeSeqRef.current // กดหลายอู่รัว ๆ → เอาเฉพาะเส้นล่าสุด
     setRouting(g.name)
     try {
       const qs = new URLSearchParams({
@@ -327,6 +336,7 @@ export function GarageMapPage() {
       const j = await r.json()
       if (!r.ok) throw new Error("วาดเส้นทางไม่ได้ตอนนี้ ดูระยะในใบรายการแทนได้")
       const L = (await import("leaflet")).default
+      if (seq !== routeSeqRef.current) return
       routeRef.current?.remove()
       // เส้นทางแบบ Google Maps: เส้นน้ำเงินหนา มีขอบเข้มรอบ
       const pts = j.line as [number, number][]
@@ -339,7 +349,7 @@ export function GarageMapPage() {
     } catch (e) {
       if (!quiet) void swalError(e instanceof Error ? e.message : String(e))
     } finally {
-      setRouting("")
+      if (seq === routeSeqRef.current) setRouting("")
     }
   }, [res])
   useEffect(() => { drawRouteRef.current = drawRoute }, [drawRoute])
@@ -541,7 +551,9 @@ export function GarageMapPage() {
               routeOn={route?.vendor === g.name}
               onSelect={() => {
                 setActive(g.name)
-                if (g.geo) mapRef.current?.setView([g.geo.lat, g.geo.lng], Math.max(mapRef.current.getZoom(), 13))
+                // มีจุดรถเสีย → แตะใบอู่ = วาดเส้นทางไปอู่นั้น (ซูมให้เห็นทั้งเส้น) · ไม่มีจุด → แค่เลื่อนแผนที่ไปที่อู่
+                if (g.geo && res?.origin) { if (route?.vendor !== g.name) void drawRoute(g, true) }
+                else if (g.geo) mapRef.current?.setView([g.geo.lat, g.geo.lng], Math.max(mapRef.current.getZoom(), 13))
               }}
               onRoute={() => void showRoute(g)}
               onHistory={() => setHistoryFor(g.name)}
