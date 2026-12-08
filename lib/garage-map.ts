@@ -167,6 +167,7 @@ export const MANUAL_COLL = "garage_manual"
 export type ManualGarageDoc = {
   _id?: import("mongodb").ObjectId
   name: string; phone: string; lat: number; lng: number; mapUrl: string
+  nickname?: string; contacts?: { name: string; phone: string }[]; extraWorks?: string[]
   codes: string[]; onsite: boolean; note: string
   address: { province: string; district: string; full: string } | null
   createdBy: string; createdByEmail: string; createdAt: string
@@ -175,9 +176,9 @@ function addManual(items: GarageHit[], docs: ManualGarageDoc[]) {
   for (const d of docs) {
     items.push({
       source: "manual", sources: ["manual"], manualId: String(d._id),
-      fleetWorks: d.onsite ? ["นอกสถานที่"] : [], onsite: !!d.onsite, zone: "",
-      name: d.name, atmsId: null, phone: d.phone ?? "", branch: "", codes: d.codes ?? [],
-      works: [...new Set((d.codes ?? []).map((c) => byCode(c)?.work).filter((w): w is string => !!w))],
+      fleetWorks: [...(d.onsite ? ["นอกสถานที่"] : []), ...(d.extraWorks ?? [])], onsite: !!d.onsite, zone: "",
+      name: d.nickname ? `${d.name} (${d.nickname})` : d.name, atmsId: null, phone: d.phone ?? "", branch: "", codes: d.codes ?? [],
+      works: [...new Set([...(d.codes ?? []).map((c) => byCode(c)?.work).filter((w): w is string => !!w), ...(d.extraWorks ?? [])])],
       status: "เพิ่มเองในแผนที่",
       geo: { lat: d.lat, lng: d.lng, precision: "หน้าอู่", source: `เพิ่มเองโดย ${d.createdBy}` },
       address: d.address?.province ? { full: d.address.full ?? "", subdistrict: "", district: d.address.district ?? "", province: d.address.province } : areaOfPin(d),

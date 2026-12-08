@@ -30,13 +30,23 @@ export async function POST(req: NextRequest) {
     }
     const b = await req.json().catch(() => ({}))
     const name = String(b.name ?? "").replace(/\s+/g, " ").trim().slice(0, 120)
-    const phone = String(b.phone ?? "").trim().slice(0, 60)
+    const nickname = String(b.nickname ?? "").replace(/\s+/g, " ").trim().slice(0, 60)
+    // หลายเบอร์ + ชื่อผู้ติดต่อ (8/12/2569) · ฟอร์มเก่าส่ง phone ช่องเดียวมา ยังรับได้
+    const contacts = (Array.isArray(b.contacts) ? b.contacts : [])
+      .map((c: { name?: unknown; phone?: unknown }) => ({ name: String(c?.name ?? "").trim().slice(0, 40), phone: String(c?.phone ?? "").trim().slice(0, 20) }))
+      .filter((c: { phone: string }) => c.phone)
+      .slice(0, 6) as { name: string; phone: string }[]
+    if (!contacts.length && b.phone) contacts.push({ name: "", phone: String(b.phone).trim().slice(0, 20) })
+    const phone = contacts.map((c) => (c.name ? `${c.name} ${c.phone}` : c.phone)).join(", ").slice(0, 200)
+    const extraWorks = (Array.isArray(b.extraWorks) ? b.extraWorks : []).map(String).filter((w: string) => ["ฟิล์ม"].includes(w))
     const note = String(b.note ?? "").trim().slice(0, 500)
     const input = String(b.at ?? "").trim()
     const codes = (Array.isArray(b.codes) ? b.codes : []).map(String).filter((c: string) => BY_CODE.has(c))
     if (!name) return NextResponse.json({ error: "ใส่ชื่ออู่ก่อน" }, { status: 400 })
 
-    let p = parseLatLng(input)
+    // lat/lng แยกช่อง (ฟอร์มใหม่) หรือลิงก์/พิกัดช่องเดียว (ฟอร์มเก่า)
+    const latN = Number(b.lat), lngN = Number(b.lng)
+    let p = b.lat !== undefined && Number.isFinite(latN) && Number.isFinite(lngN) ? { lat: latN, lng: lngN } : parseLatLng(input)
     if (!p && isShortMapLink(input)) {
       try { p = parseLatLng(await resolveShortLink(input)) } catch { /* แจ้งด้านล่าง */ }
     }
@@ -50,7 +60,7 @@ export async function POST(req: NextRequest) {
     if (dup) return NextResponse.json({ error: `มีอู่ชื่อ "${dup.name}" ในแผนที่แล้ว` }, { status: 409 })
 
     const doc: ManualGarageDoc = {
-      name, phone, lat: p.lat, lng: p.lng, mapUrl: isShortMapLink(input) || /^https?:/.test(input) ? input : "",
+      name, nickname, phone, contacts, extraWorks, lat: p.lat, lng: p.lng, mapUrl: isShortMapLink(input) || /^https?:/.test(input) ? input : "",
       codes: [...new Set(codes)] as string[], onsite: !!b.onsite, note,
       address: await reverseArea(p.lat, p.lng),
       createdBy: by, createdByEmail: email, createdAt: new Date().toISOString(),

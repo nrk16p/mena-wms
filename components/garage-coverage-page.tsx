@@ -5,7 +5,10 @@
 // สีชุด menaIT V.2 · ตัวเลขจาก /api/vendors/coverage
 import { Fragment, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
-import { ChevronDown, ChevronRight, Download, Factory, Loader2, MapPin, Phone, Search, ShieldCheck, Truck, TriangleAlert, Wrench } from "lucide-react"
+import { ChevronDown, ChevronRight, Download, Factory, Loader2, MapPin, Phone, Plus, Search, ShieldCheck, Truck, TriangleAlert, Wrench } from "lucide-react"
+import { useSession } from "next-auth/react"
+import { canApproveVendor } from "@/lib/roles"
+import { AddGarageModal } from "@/components/add-garage-modal"
 import type { CoverageRow } from "@/lib/garage-coverage"
 import { swalError, swalToast } from "@/lib/swal"
 
@@ -45,6 +48,10 @@ export function GarageCoveragePage() {
   const [sort, setSort] = useState<SortKey>("need")
   const [open, setOpen] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const { data: session } = useSession()
+  // สิทธิ์เดียวกับปุ่มเพิ่มอู่ในหน้าแผนที่ (API ตรวจซ้ำอีกชั้น)
+  const canAdd = canApproveVendor(session?.user?.email)
 
   const exportXlsx = async () => {
     if (!data) return
@@ -58,11 +65,11 @@ export function GarageCoveragePage() {
     } finally { setExporting(false) }
   }
 
-  useEffect(() => {
+  const load = () =>
     fetch("/api/vendors/coverage")
       .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setData(j) })
       .catch((e) => setErr(e instanceof Error ? e.message : "โหลดข้อมูลไม่ได้ ลองใหม่อีกครั้ง"))
-  }, [])
+  useEffect(() => { void load() }, [])
 
   const rows = useMemo(() => {
     if (!data) return []
@@ -93,8 +100,18 @@ export function GarageCoveragePage() {
   if (!data) return <Shell><div style={{ color: C.muted, display: "flex", gap: 8, alignItems: "center" }}><Loader2 size={16} className="animate-spin" /> กำลังรวมข้อมูลอู่กับรถทุกจังหวัด…</div></Shell>
 
   const t = data.totals
+  const addBtn = canAdd && (
+    <button onClick={() => setAdding(true)} title="เพิ่มอู่ที่ยังไม่มีในระบบ"
+      style={{ display: "flex", alignItems: "center", gap: 6, border: 0, background: C.brand, color: "#fff", borderRadius: 999, padding: "8px 16px", fontSize: 13.5, fontWeight: 600, cursor: "pointer", fontFamily: DISPLAY, boxShadow: "0 8px 18px -10px rgba(28,110,242,.7)" }}>
+      <Plus size={15} /> เพิ่มอู่
+    </button>
+  )
   return (
-    <Shell>
+    <Shell action={addBtn}>
+      {adding && (
+        <AddGarageModal onClose={() => setAdding(false)}
+          onSaved={(name) => { setAdding(false); void swalToast("success", `เพิ่ม ${name} แล้ว`); void load() }} />
+      )}
       {/* คำตอบหลัก */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12 }}>
         <Kpi icon={<Wrench size={18} />} tone="blue" label="อู่ทั้งหมดในระบบ" value={t.garages.toLocaleString()} sub={`อยู่ใน ${t.provincesWithGarages} จังหวัด`} />
@@ -220,12 +237,15 @@ export function GarageCoveragePage() {
   )
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
   return (
     <div style={{ fontFamily: BODY, color: C.ink, maxWidth: 1280, margin: "0 auto" }}>
-      <div style={{ marginBottom: 14 }}>
+      <div style={{ marginBottom: 14, display: "flex", alignItems: "flex-start", gap: 12 }}>
+        <div style={{ flex: 1 }}>
         <h1 style={{ fontFamily: DISPLAY, fontSize: 22, fontWeight: 600, margin: 0 }}>สรุปอู่รายจังหวัด</h1>
         <div style={{ fontSize: 13, color: C.muted, marginTop: 3 }}>จังหวัดไหนรถเยอะแต่อู่น้อย ให้หาอู่เพิ่มที่นั่นก่อน</div>
+        </div>
+        {action}
       </div>
       {children}
     </div>

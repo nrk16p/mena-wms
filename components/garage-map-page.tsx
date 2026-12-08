@@ -13,6 +13,7 @@
 // สีชุด menaIT V.2 (ฟ้า #1c6ef2 · มินต์ = เชื่อได้ · ส้ม = ต้องโทรถามก่อน)
 // 10/11/2569 ปุ่ม "เพิ่มอู่" (ผู้อนุมัติอู่/แอดมิน) — อู่ที่เพิ่มเองเก็บแยกที่ garage_manual ไม่แตะ AVL
 // 05/11/2569 เพิ่มช่อง "ไปอู่ไหน?" เลือกปลายทางจากอู่ที่มี → วาดเส้นทาง + ระยะ/เวลา · แชร์ลิงก์ได้ด้วย ?to=<ชื่ออู่>
+import { AddGarageModal } from "@/components/add-garage-modal"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSession } from "next-auth/react"
 import {
@@ -1129,99 +1130,6 @@ function SmartSearch({ addr, place, onPick, onClear }: {
               })}
         </div>
       )}
-    </div>
-  )
-}
-
-/** ฟอร์มเพิ่มอู่ — ชื่อ + ตำแหน่งบังคับ ที่เหลือใส่ทีหลังได้ · จังหวัด/อำเภอระบบหาเองจากพิกัด */
-function AddGarageModal({ origin, onClose, onSaved }: {
-  origin: { lat: number; lng: number } | null
-  onClose: () => void; onSaved: (name: string) => void
-}) {
-  const [name, setName] = useState("")
-  const [phone, setPhone] = useState("")
-  const [loc, setLoc] = useState("")
-  const [works, setWorks] = useState<string[]>([])
-  const [onsite, setOnsite] = useState(false)
-  const [note, setNote] = useState("")
-  const [saving, setSaving] = useState(false)
-  const [err, setErr] = useState("")
-  const locOk = !!parseLatLng(loc) || isShortMapLink(loc)
-
-  const save = async () => {
-    if (!name.trim()) { setErr("ใส่ชื่ออู่ก่อน"); return }
-    if (!loc.trim()) { setErr("ใส่ตำแหน่งอู่ก่อน วางลิงก์ Google Maps หรือพิกัด"); return }
-    setSaving(true); setErr("")
-    try {
-      const codes = [...new Set(WORK_CHIPS.filter((c) => works.includes(c.label)).flatMap((c) => c.codes))]
-      const r = await fetch("/api/vendors/map/manual", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, phone, at: loc, codes, onsite, note }),
-      })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(j.error ?? "เพิ่มอู่ไม่สำเร็จ")
-      onSaved(name.trim())
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const label: React.CSSProperties = { fontSize: 12.5, fontWeight: 600, color: C.ink2, marginBottom: 4, display: "block" }
-  const input: React.CSSProperties = { width: "100%", border: `1.5px solid ${C.line}`, borderRadius: 12, padding: "8px 11px", fontSize: 13.5, fontFamily: BODY, color: C.ink, outline: "none", boxSizing: "border-box" }
-
-  return (
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(15,39,72,.35)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="เพิ่มอู่"
-        style={{ width: "100%", maxWidth: 460, maxHeight: "90vh", overflowY: "auto", background: "#fff", borderRadius: 20, padding: "18px 20px", boxShadow: "0 24px 60px -20px rgba(15,39,72,.5)", fontFamily: BODY, color: C.ink }}>
-        <div style={{ display: "flex", alignItems: "center", marginBottom: 4 }}>
-          <h2 style={{ flex: 1, margin: 0, fontFamily: DISPLAY, fontSize: 18, fontWeight: 600 }}>เพิ่มอู่</h2>
-          <button onClick={onClose} aria-label="ปิด" style={{ border: 0, background: "none", cursor: "pointer", color: C.muted, display: "flex" }}><X size={18} /></button>
-        </div>
-        <p style={{ margin: "0 0 14px", fontSize: 12, color: C.muted }}>อู่จะขึ้นบนแผนที่ทันที เป็นอู่ที่ยังไม่ได้ยืนยัน ไม่เข้า AVL หรือ ATMS</p>
-
-        <label style={label}>ชื่ออู่ *</label>
-        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="เช่น อู่ช่างเอก บางนา" style={input} maxLength={120} />
-
-        <label style={{ ...label, marginTop: 12 }}>เบอร์โทร</label>
-        <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="08x-xxx-xxxx" style={input} inputMode="tel" />
-
-        <label style={{ ...label, marginTop: 12 }}>ตำแหน่งอู่ *</label>
-        <input value={loc} onChange={(e) => setLoc(e.target.value)} placeholder="วางลิงก์ Google Maps หรือพิกัด 13.72451, 100.78032"
-          style={{ ...input, borderColor: loc && !locOk ? C.sun : C.line }} />
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, fontSize: 11.5, color: C.muted }}>
-          {loc && !locOk ? <span style={{ color: C.sunText }}>ยังอ่านพิกัดไม่ออก ลองวางลิงก์จากปุ่มแชร์ของ Google Maps</span> : <span>เปิด Google Maps ที่หน้าอู่ กดแชร์ แล้ววางลิงก์ที่นี่</span>}
-          {origin && (
-            <button onClick={() => setLoc(`${origin.lat.toFixed(6)}, ${origin.lng.toFixed(6)}`)}
-              style={{ marginLeft: "auto", border: 0, background: "none", color: C.brand, cursor: "pointer", fontSize: 11.5, whiteSpace: "nowrap", padding: 0 }}>
-              ใช้จุดที่เลือกบนแผนที่
-            </button>
-          )}
-        </div>
-
-        <label style={{ ...label, marginTop: 12 }}>ซ่อมอะไรได้บ้าง</label>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-          {WORK_CHIPS.map((c) => (
-            <Chip key={c.label} on={works.includes(c.label)}
-              onClick={() => setWorks((cur) => (cur.includes(c.label) ? cur.filter((x) => x !== c.label) : [...cur, c.label]))}>{c.label}</Chip>
-          ))}
-          <Chip on={onsite} onClick={() => setOnsite((v) => !v)}>{ONSITE}</Chip>
-        </div>
-
-        <label style={{ ...label, marginTop: 12 }}>หมายเหตุ</label>
-        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="เช่น รับรถใหญ่ได้ เปิด 8 โมง ถึง 5 โมงเย็น" style={{ ...input, resize: "vertical" }} maxLength={500} />
-
-        {err && <div style={{ marginTop: 10, color: C.red, fontSize: 12.5, display: "flex", gap: 5, alignItems: "center" }}><TriangleAlert size={13} /> {err}</div>}
-
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
-          <button onClick={onClose} style={{ border: `1px solid ${C.line}`, background: "#fff", color: C.ink2, borderRadius: 999, padding: "8px 18px", cursor: "pointer", fontFamily: DISPLAY, fontSize: 13.5 }}>ยกเลิก</button>
-          <button onClick={() => void save()} disabled={saving}
-            style={{ display: "flex", alignItems: "center", gap: 6, border: 0, background: C.brand, color: "#fff", borderRadius: 999, padding: "8px 20px", cursor: saving ? "wait" : "pointer", fontFamily: DISPLAY, fontSize: 13.5, opacity: saving ? 0.7 : 1 }}>
-            {saving && <Loader2 size={14} className="animate-spin" />} บันทึกอู่
-          </button>
-        </div>
-      </div>
     </div>
   )
 }
