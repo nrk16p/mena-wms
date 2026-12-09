@@ -87,6 +87,14 @@ export async function POST(req: NextRequest) {
     const db = (await clientPromise).db(DB())
     const key = garageKey(name)
     const existing = await db.collection(PROVISIONAL_COLL).findOne({ key })
+    // reuse = กดเลือกชื่อชั่วคราวที่มีอยู่แล้วจากกล่อง "ชื่อใกล้เคียง" — แค่ผูกใบนี้เพิ่ม ไม่เขียนทับผู้ติดต่อเดิม
+    if (existing && b?.reuse) {
+      if (docNo) await db.collection(PROVISIONAL_COLL).updateOne({ key }, { $addToSet: { docNos: docNo } })
+      return NextResponse.json({
+        ok: true, reused: true, name: String(existing.name ?? name), kind: String(existing.kind ?? ""),
+        contact: existing.contact ?? {}, atmsId: existing.atmsId ? Number(existing.atmsId) : null, atmsName: String(existing.atmsName ?? ""),
+      })
+    }
     if (!existing && !b?.force) {
       const similar = await similarNames(name)
       if (similar.length) return NextResponse.json({ error: "มีชื่อใกล้เคียงอยู่แล้ว", similar }, { status: 409 })

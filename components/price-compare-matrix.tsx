@@ -435,9 +435,15 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
           initialName={newVendorName}
           onClose={() => { setNewVendorFor(null); setNewVendorName("") }}
           onDone={(v) => {
-            patchSupplier(newVendorFor, { name: v.name, provisional: true, atmsId: undefined, garageId: undefined, ...(Object.keys(v.contact).length ? { contact: v.contact } : {}) })
+            // v.atmsId มี = กดเลือกเจ้าที่ขึ้นทะเบียน ATMS แล้วจากกล่องชื่อใกล้เคียง — ผูกทะเบียนมาให้เลย
+            patchSupplier(newVendorFor, { name: v.name, provisional: true, atmsId: v.atmsId, garageId: undefined, ...(Object.keys(v.contact).length ? { contact: v.contact } : {}) })
             setNewVendorFor(null); setNewVendorName("")
-            swalToast("success", `เพิ่มชื่อชั่วคราว "${v.name}" แล้ว`)
+            swalToast("success", v.atmsId ? `ใช้ "${v.name}" (ผูกทะเบียน ATMS แล้ว)` : `เพิ่มชื่อชั่วคราว "${v.name}" แล้ว`)
+          }}
+          onPickAvl={(name) => {
+            patchSupplier(newVendorFor, { name, garageId: undefined, provisional: undefined, atmsId: undefined, contact: undefined })
+            setNewVendorFor(null); setNewVendorName("")
+            swalToast("success", `เลือก "${name}" จากรายชื่อแล้ว`)
           }}
         />
       )}

@@ -35,10 +35,12 @@ function Shell({ title, hint, onClose, children }: { title: string; hint?: strin
 }
 
 /** จองชื่อชั่วคราวให้ช่อง Supplier — onDone ส่งชื่อ+ผู้ติดต่อกลับไปใส่ในใบ */
-export function NewVendorDialog({ docNo, initialName = "", onDone, onClose }: {
+export function NewVendorDialog({ docNo, initialName = "", onDone, onPickAvl, onClose }: {
   docNo: string
   initialName?: string
-  onDone: (v: { name: string; contact: { person?: string; phone?: string; taxId?: string } }) => void
+  onDone: (v: { name: string; contact: { person?: string; phone?: string; taxId?: string }; atmsId?: number }) => void
+  /** กดเลือกชื่อใกล้เคียงที่อยู่ใน AVL — ใส่ช่อง Supplier แบบเดียวกับเลือกจากรายชื่อ */
+  onPickAvl: (name: string) => void
   onClose: () => void
 }) {
   const [name, setName] = useState(initialName)
@@ -64,6 +66,41 @@ export function NewVendorDialog({ docNo, initialName = "", onDone, onClose }: {
       onDone({ name: n, contact: { ...(person ? { person } : {}), ...(phone ? { phone } : {}), ...(taxId ? { taxId } : {}) } })
     } catch (e) {
       swalError(e instanceof Error ? e.message : "บันทึกชื่อชั่วคราวไม่สำเร็จ")
+    } finally { setBusy(false) }
+  }
+
+  // กดเลือกชื่อใกล้เคียง = ใช้เจ้าเดิมแทนการสร้างใหม่ (9/12/2569: เดิมบอกให้ไปเลือกจากรายชื่อ AVL
+  // แต่ชื่อจาก ATMS/ชื่อชั่วคราวไม่อยู่ในรายชื่อนั้น ผู้ใช้เลยหาที่กดไม่เจอ)
+  const pick = async (s: Similar) => {
+    if (s.source === "avl") { onPickAvl(s.name); return }
+    setBusy(true)
+    try {
+      const post = async (body: Record<string, unknown>, method = "POST") => {
+        const res = await fetch("/api/vendors/provisional", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        const d = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(d?.error ?? "เลือกชื่อนี้ไม่สำเร็จ")
+        return d
+      }
+      if (s.source === "provisional") {
+        const d = await post({ name: s.name, docNo, reuse: true, force: true })
+        const c = (d.contact ?? {}) as { person?: string; phone?: string; taxId?: string }
+        onDone({
+          name: String(d.atmsName || d.name || s.name),
+          contact: { ...(c.person ? { person: c.person } : {}), ...(c.phone ? { phone: c.phone } : {}), ...(c.taxId ? { taxId: c.taxId } : {}) },
+          ...(d.atmsId ? { atmsId: Number(d.atmsId) } : {}),
+        })
+        return
+      }
+      // ขึ้นทะเบียน ATMS แล้ว: จองชื่อตาม ATMS ให้ใบนี้ แล้วผูกทะเบียนให้เลย ไม่ต้องมากดผูกทีหลัง
+      await post({ name: s.name, kind, contact: { person, phone, taxId }, docNo, reuse: true, force: true })
+      const d = await post({ name: s.name, atmsId: s.atmsId }, "PATCH")
+      onDone({
+        name: String(d.atmsName || s.name),
+        contact: { ...(person ? { person } : {}), ...(phone ? { phone } : {}), ...(taxId ? { taxId } : {}) },
+        atmsId: Number(d.atmsId ?? s.atmsId),
+      })
+    } catch (e) {
+      swalError(e instanceof Error ? e.message : "เลือกชื่อนี้ไม่สำเร็จ")
     } finally { setBusy(false) }
   }
 
@@ -101,14 +138,18 @@ export function NewVendorDialog({ docNo, initialName = "", onDone, onClose }: {
             </div>
             <ul className="mb-2 space-y-1 text-xs">
               {similar.map((s, i) => (
-                <li key={i} className="flex items-center justify-between gap-2">
-                  <span className="truncate">{s.name}</span>
-                  <span className="shrink-0 rounded bg-white/70 px-1.5 py-0.5 text-[10px] text-amber-800 dark:bg-black/20 dark:text-amber-200">{SOURCE_TH[s.source]}</span>
+                <li key={i}>
+                  <button type="button" disabled={busy || (s.source === "atms" && !s.atmsId)} onClick={() => void pick(s)} title="ใช้เจ้านี้แทนการสร้างใหม่"
+                    className="flex w-full items-center justify-between gap-2 rounded-md border border-amber-200 bg-white px-2 py-1.5 text-left hover:border-[#1B8C4B] hover:bg-[#F0FDF4] disabled:opacity-50 dark:border-amber-500/30 dark:bg-black/20 dark:hover:bg-emerald-900/20">
+                    <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                    <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-800 dark:bg-black/20 dark:text-amber-200">{SOURCE_TH[s.source]}</span>
+                    <span className="shrink-0 font-medium text-[#1B8C4B]">ใช้เจ้านี้</span>
+                  </button>
                 </li>
               ))}
             </ul>
             <p className="text-xs text-amber-800 dark:text-amber-200">
-              ถ้าเป็นเจ้าเดียวกัน ให้ปิดกล่องนี้แล้วเลือกจากรายชื่อ (AVL) แทน — ถ้าเป็นเจ้าใหม่จริง กดยืนยันด้านล่าง
+              ถ้าเป็นเจ้าเดียวกัน กด “ใช้เจ้านี้” ที่ชื่อนั้นได้เลย ถ้าเป็นเจ้าใหม่จริง กดยืนยันด้านล่าง
             </p>
           </div>
         )}

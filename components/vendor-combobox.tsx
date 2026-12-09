@@ -15,6 +15,8 @@ const STATUS_TH: Record<VendorName["status"], { th: string; cls: string }> = {
   pending:  { th: "รอพิจารณา",  cls: "bg-gray-100 text-gray-500" },
 }
 
+const loose = (s: string) => s.toLowerCase().replace(/[\u0E47-\u0E4E\s.\-()]/g, "")
+
 /** โหลดรายชื่อครั้งเดียวต่อหน้า (module cache) — ช่อง S1–S4 ใช้ชุดเดียวกัน */
 let cache: Promise<VendorName[]> | null = null
 export function loadVendorNames(): Promise<VendorName[]> {
@@ -55,8 +57,9 @@ export function VendorCombobox({ value, onChange, placeholder, disabled, onCreat
     return () => document.removeEventListener("mousedown", onDoc)
   }, [])
 
-  const q = text.trim().toLowerCase()
-  const filtered = useMemo(() => (q ? list.filter((v) => v.vendor.toLowerCase().includes(q)) : list).slice(0, 80), [list, q])
+  // ไม่สนวรรณยุกต์ การันต์ ช่องว่าง จุด — "เอ็นจิเนียริ่ง" ต้องเจอ "เอ็นจิเนียริง" (ผู้ใช้ค้นไม่เจอ 9/12/2569)
+  const q = loose(text)
+  const filtered = useMemo(() => (q ? list.filter((v) => loose(v.vendor).includes(q)) : list).slice(0, 80), [list, q])
   // ชื่อที่ค้างในใบเก่าแต่ไม่อยู่ใน AVL — โชว์ให้รู้ แต่เลือกใหม่ได้เฉพาะจากรายชื่อ
   const notInList = !!value && list.length > 0 && !list.some((v) => v.vendor === value)
 
