@@ -5,7 +5,7 @@ import { useSession } from "next-auth/react"
 import { X } from "lucide-react"
 import { swalConfirm, swalError, swalToast } from "@/lib/swal"
 import {
-  AP_DOC_FIELDS, AP_FILES_MAX, AP_LEGACY_DOC_FIELDS, AP_NO_FIELDS, AP_NO_MAX, AP_NOS_MAX, AP_TICK_FIELDS,
+  AP_DOC_FIELDS, AP_FILES_MAX, AP_LEGACY_DOC_FIELDS, AP_NO_FIELDS, AP_DOC_NO_RULE_KEYS, missingDocNos, AP_NO_MAX, AP_NOS_MAX, AP_TICK_FIELDS,
   AP_PAY_TYPES, AP_REVIEW_NOTE_MAX, AP_REVIEW_STATUSES, CREDIT_TERMS, apPaySchedule, apPayRecalc, isWeekendISO, longCreditCutoffBase,
   billingCutoff, ictDate, isShortCredit, payThursday, payThursdayChoices,
   AP_LOCKED_MSG, apLockedAfterPass,
@@ -192,6 +192,18 @@ export function ApTrackingDetail({
   const draftStatus = apStatusOf(draftDocs, sent.date)
   const missing     = missingDocLabels(draftDocs)
   const fileCounts  = useMemo(() => apFilesByDoc(files), [files])
+  // ติ๊กแล้วต้องมีเลขที่คู่กัน (ผู้ใช้สั่ง 10/12/2026) — นับช่องที่ไฟล์แนบใหม่จะติ๊กให้อัตโนมัติด้วย
+  // ตรวจเฉพาะตอนมีการแก้ติ๊ก/ไฟล์/เลขคู่ติ๊ก ให้ตรงกับด่านฝั่ง API · ใบเก่าที่เปิดมาแก้อย่างอื่นไม่โดน
+  const noGaps = useMemo(() => {
+    const eff: ApDocs = { ...draftDocs }
+    const had = new Set(savedFiles.map((f) => f.webpUrl))
+    for (const f of files) {
+      if (f.docType && !had.has(f.webpUrl)) eff[f.docType] = { checked: true, by: "", at: "" }
+    }
+    return missingDocNos(eff, nos)
+  }, [draftDocs, files, savedFiles, nos])
+  const docsTouched = changed.length > 0 || filesChanged || nosChangedKeys.some((k) => AP_DOC_NO_RULE_KEYS.includes(k))
+  const noGapMsg = (k: ApNoKey) => noGaps.find((g) => g.no === k)?.message
   // แม่แบบของผู้ขาย — บอกว่าช่องไหน "ต้องมี" แต่ไม่ใช่กติกาครบชุด (ผู้ใช้เลือก 22/09/2026)
   const tplDocs     = useMemo(() => data?.docTemplate?.docs ?? [], [data])
   const hasTpl      = tplDocs.length > 0
@@ -384,6 +396,9 @@ export function ApTrackingDetail({
 
   const save = async (passOpts?: { payType: ApPayType; creditTerm: string; payDate: string; manualDate?: string }) => {
     if (!dirty || saving) return
+    if (docsTouched && noGaps.length) {
+      setTab("docs"); swalError(noGaps.map((g) => g.message).join("\n")); return
+    }
     if (reviewNeedsNote(review.status, review.note)) {
       setTab("money"); swalError("ตีกลับต้องระบุเหตุผลว่าไม่ผ่านเพราะอะไร"); return
     }
@@ -750,7 +765,9 @@ export function ApTrackingDetail({
                 })}
                 <div className="text-xs">
                   {isDocSetComplete(draftDocs)
-                    ? <span className="text-emerald-700 dark:text-emerald-400">ครบชุดแล้ว — ส่งบัญชีได้</span>
+                    ? noGaps.length
+                      ? <span className="text-rose-600 dark:text-rose-400">ยังขาดเลขที่เอกสาร: {noGaps.map((g) => apDocLabel(g.no)).join(", ")}</span>
+                      : <span className="text-emerald-700 dark:text-emerald-400">ครบชุดแล้ว — ส่งบัญชีได้</span>
                     : <span className="text-gray-500">ยังขาด: {missing.join(", ")}</span>}
                 </div>
                 {/* แม่แบบเป็นตัวช่วยบอก ไม่บล็อกการส่งบัญชี — จึงใช้สีเหลืองเตือน ไม่ใช่แดง */}
@@ -777,11 +794,14 @@ export function ApTrackingDetail({
                   {AP_NO_FIELDS.filter((f) => f.key !== "voucherNos").map((f) => {
                     const list = nos[f.key]
                     const edited = nosChangedKeys.includes(f.key)
+                    const gap = noGapMsg(f.key)
                     return (
-                      <div key={f.key} className="space-y-1">
+                      <div key={f.key} className={`space-y-1 ${gap ? "rounded-lg border border-rose-400 bg-rose-50/60 p-2 dark:border-rose-500/60 dark:bg-rose-900/10" : ""}`}>
                         <div className={`text-xs font-medium ${edited ? "text-amber-700 dark:text-amber-400" : "text-gray-600 dark:text-gray-300"}`}>
                           {f.label}{list.length > 1 ? ` (${list.length})` : ""}
+                          {gap && <span className="ml-1 text-rose-600 dark:text-rose-400">*</span>}
                         </div>
+                        {gap && <div className="text-[11px] text-rose-600 dark:text-rose-400">{gap}</div>}
                         {list.map((v, i) => (
                           <div key={i} className="flex items-center gap-1">
                             <input value={v} maxLength={AP_NO_MAX} placeholder={f.label} disabled={locked} title={lockTip}

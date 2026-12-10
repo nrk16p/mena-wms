@@ -144,6 +144,32 @@ export function missingDocLabels(docs: ApDocs): string[] {
   return isDocSetComplete(docs) ? [] : ["เอกสารการเงินอย่างน้อย 1 ใบ"]
 }
 
+// ── ติ๊กเอกสารแล้วต้องมีเลขที่เอกสารคู่กัน (ผู้ใช้สั่ง 10/12/2026) ─────────────────
+// เดิมช่องติ๊กกับช่องเลขที่ไม่ผูกกัน ติ๊กใบวางบิลแล้วไม่ใส่เลขก็บันทึก/ส่งบัญชีได้ (LBDD26120188)
+// ใบแจ้งหนี้กับใบกำกับภาษีใช้ช่องเลขเดียวกัน — ไม่มีช่อง "เลขที่ใบแจ้งหนี้" แยก
+// ใบส่งของ/ใบเสร็จ/ใบรับสภาพหนี้ ไม่มีช่องเลขคู่ จึงไม่บังคับ
+// กันตอนกดบันทึก (ผู้ใช้เลือก) และเฉพาะคำขอที่แตะติ๊ก/เลข/ไฟล์แนบ — ใบเก่าที่ติ๊กไว้ไม่มีเลข
+// ไม่ถูกดึงสถานะกลับ จนกว่าจะมีคนเปิดมาแก้ส่วนนี้
+export const AP_DOC_NO_RULES: { docs: ApDocKey[]; no: ApNoKey }[] = [
+  { docs: ["invoice", "taxInvoice"], no: "taxInvoiceNos" },
+  { docs: ["billingNote"],           no: "billingNoteNos" },
+  { docs: ["cashBill"],              no: "cashBillNos" },
+]
+export const AP_DOC_NO_RULE_KEYS: ApNoKey[] = AP_DOC_NO_RULES.map((r) => r.no)
+
+export type ApDocNoGap = { no: ApNoKey; message: string }
+
+// ช่องเลขที่ที่ยังขาด เทียบกับช่องที่ติ๊กไว้ — ใช้ตัวเดียวกันทั้งหน้าเว็บ (กรอบแดง) และ API (400)
+export function missingDocNos(docs: ApDocs, nos: Partial<Record<ApNoKey, unknown>> | null | undefined): ApDocNoGap[] {
+  const out: ApDocNoGap[] = []
+  for (const r of AP_DOC_NO_RULES) {
+    const ticked = r.docs.filter((k) => isOn(docs[k]))
+    if (!ticked.length || cleanDocNos(nos?.[r.no]).length) continue
+    out.push({ no: r.no, message: `ติ๊ก${ticked.map(apDocLabel).join(" / ")}แล้ว ต้องใส่${apDocLabel(r.no)}` })
+  }
+  return out
+}
+
 // ── บัญชีตรวจเอกสาร ──────────────────────────────────────────────────────────
 // ขั้นตอนหลังจากจัดชุดเอกสารเสร็จ: บัญชีตรวจแล้วชี้ขาดว่าผ่านหรือไม่ผ่าน
 // "ไม่ผ่าน" ต้องมีเหตุผลทุกครั้ง ไม่งั้นคนจัดเอกสารไม่รู้ว่าต้องแก้อะไร

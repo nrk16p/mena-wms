@@ -4,7 +4,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import clientPromise from "@/lib/mongo"
 import {
-  AP_FILES_MAX, AP_NO_FIELDS, AP_PAY_TYPES, AP_REVIEW_NOTE_MAX, AP_REVIEW_STATUSES,
+  AP_FILES_MAX, AP_NO_FIELDS, AP_DOC_NO_RULE_KEYS, missingDocNos, AP_PAY_TYPES, AP_REVIEW_NOTE_MAX, AP_REVIEW_STATUSES,
   AP_WRITABLE_DOC_KEYS, CREDIT_TERMS, apDocLabel, apPaySchedule, ictDate, longCreditCutoffBase, resolveCreditTerm,
   apManualPayDateError, applyManualPayDate,
   apLockedAfterPass, apPaidConfirmed, AP_LOCKED_MSG, apSentMarkPatch, AP_RESUBMIT_ACTION,
@@ -484,6 +484,17 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ code: str
         nextDocs[k] = { checked: true, by, at }
         log.push({ action: "ติ๊กอัตโนมัติจากไฟล์แนบ", field: k, by, byEmail, at })
       }
+    }
+  }
+
+  // ติ๊กเอกสารแล้วต้องมีเลขที่เอกสารคู่กัน (ผู้ใช้สั่ง 10/12/2026) — ตรวจหลังรวมติ๊กจากไฟล์แนบแล้ว
+  // เฉพาะคำขอที่แตะติ๊ก/ไฟล์/เลขคู่ติ๊ก · คำขออื่น (หมายเหตุ ผลตรวจ ส่งบัญชี) ไม่โดน ใบเก่าจึงไม่ค้าง
+  if ((body?.docs && typeof body.docs === "object") || body?.files !== undefined
+    || AP_DOC_NO_RULE_KEYS.some((k) => body?.[k] !== undefined)) {
+    const nextNos = Object.fromEntries(AP_DOC_NO_RULE_KEYS.map((k) => [k, set[k] ?? current?.[k]]))
+    const gaps = missingDocNos(nextDocs, nextNos)
+    if (gaps.length) {
+      return NextResponse.json({ error: gaps.map((g) => g.message).join(" · "), missingDocNos: gaps.map((g) => g.no) }, { status: 400 })
     }
   }
 

@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import {
   parseDmy, parseAmount, dueDateOf, overdueDays, nextThursday,
   isDocSetComplete, apStatusOf, termDays, AP_DOC_FIELDS, AP_LEGACY_DOC_FIELDS, AP_TICK_FIELDS, FINANCE_DOC_KEYS, docChecked, thaiDate,
-  missingDocLabels, todayICT, ICT_OFFSET_MS, thaiDateTime,
+  missingDocLabels, missingDocNos, todayICT, ICT_OFFSET_MS, thaiDateTime,
   AP_GO_LIVE, inApScope, monthInApScope, apSinceOf,
   apDocLabel, apItemKeys, apItemsDone, apItemVerification, apFilesByDoc, upcomingThursdays, addDays,
   apStage, apStageMeta, AP_STAGES, apTimeline,
@@ -715,5 +715,18 @@ assert.equal(thaiDateTime("2026-08-16T18:30:00.000Z"), "17 ส.ค. 69 01:30", "
 assert.equal(thaiDateTime("2026-08-17T17:05:00.000Z"), "18 ส.ค. 69 00:05", "เที่ยงคืนไทย = วันถัดไป")
 assert.equal(thaiDateTime(""), "—")
 assert.equal(thaiDateTime("ไม่ใช่เวลา"), "—")
+
+// --- missingDocNos (ติ๊กแล้วต้องมีเลขที่คู่กัน — 10/12/2026) ---
+assert.deepEqual(missingDocNos({}, {}), [], "ไม่ติ๊กอะไร = ไม่บังคับเลข")
+assert.deepEqual(missingDocNos({ deliveryNote: mark, receipt: mark, debtAck: mark }, {}), [], "ช่องที่ไม่มีเลขคู่ไม่บังคับ")
+assert.deepEqual(missingDocNos({ invoice: mark }, {}).map((g) => g.no), ["taxInvoiceNos"], "ใบแจ้งหนี้ใช้ช่องเลขใบกำกับ")
+assert.deepEqual(missingDocNos({ taxInvoice: mark }, { taxInvoiceNos: ["  "] }).map((g) => g.no), ["taxInvoiceNos"], "ช่องว่างไม่นับว่ากรอก")
+assert.deepEqual(missingDocNos({ invoice: mark, taxInvoice: mark }, { taxInvoiceNos: ["INO26110809"] }), [])
+assert.deepEqual(missingDocNos({ invoice: mark, taxInvoice: mark, billingNote: mark }, { taxInvoiceNos: ["INO26110809"] }).map((g) => g.no),
+  ["billingNoteNos"], "เคส LBDD26120188 — ติ๊กใบวางบิลแต่ไม่มีเลข")
+assert.equal(missingDocNos({ billingNote: mark }, null)[0].message, "ติ๊กใบวางบิลแล้ว ต้องใส่เลขที่ใบวางบิล")
+assert.equal(missingDocNos({ invoice: mark, taxInvoice: mark }, {})[0].message, "ติ๊กใบแจ้งหนี้ / ต้นฉบับใบกำกับภาษีแล้ว ต้องใส่เลขที่ใบกำกับภาษี")
+assert.deepEqual(missingDocNos({ cashBill: mark }, { cashBillNos: [] }).map((g) => g.no), ["cashBillNos"])
+assert.deepEqual(missingDocNos({ billingNote: { ...mark, checked: false } }, {}), [], "เอาติ๊กออกแล้วไม่บังคับ")
 
 console.log("✅ ap-tracking logic ผ่านทั้งหมด")
