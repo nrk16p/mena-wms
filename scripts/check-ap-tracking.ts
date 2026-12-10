@@ -726,7 +726,7 @@ assert.deepEqual(missingDocNos({ invoice: mark, taxInvoice: mark, billingNote: m
   ["billingNoteNos"], "เคส LBDD26120188 — ติ๊กใบวางบิลแต่ไม่มีเลข")
 assert.equal(missingDocNos({ billingNote: mark }, null)[0].message, "ติ๊กใบวางบิลแล้ว ต้องใส่เลขที่ใบวางบิล")
 assert.equal(missingDocNos({ invoice: mark, taxInvoice: mark }, {})[0].message, "ติ๊กใบแจ้งหนี้ / ต้นฉบับใบกำกับภาษีแล้ว ต้องใส่เลขที่ใบกำกับภาษี")
-assert.deepEqual(missingDocNos({ cashBill: mark }, { cashBillNos: [] }).map((g) => g.no), ["cashBillNos"])
+assert.deepEqual(missingDocNos({ cashBill: mark }, { cashBillNos: [] }), [], "บิลเงินสดไม่บังคับเลข — ร้านธรรมดาไม่รันเลขที่")
 assert.deepEqual(missingDocNos({ billingNote: { ...mark, checked: false } }, {}), [], "เอาติ๊กออกแล้วไม่บังคับ")
 
 console.log("✅ ap-tracking logic ผ่านทั้งหมด")
