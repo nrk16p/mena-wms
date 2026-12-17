@@ -17,6 +17,7 @@ type Row = ApSupplierYearRow & { creditTerm: string }
 const MIN_YEAR = Number(AP_GO_LIVE.slice(0, 4))
 const thaiYear = (y: string) => String(Number(y) + 543)
 const nfmt = (v: number) => v.toLocaleString("th-TH")
+const SUMMARY_WIDTHS = [34, 10, 7, 7, ...AP_STAGES.map(() => 11), 14, 14, 10, 11, 11].map((w) => ({ wch: w }))
 
 export function ApSupplierYearPanel({
   warehouse, q, onPick,
@@ -113,10 +114,61 @@ export function ApSupplierYearPanel({
     } finally { setExporting("") }
   }
 
+  // Excel ทุกเจ้าทั้งปี (ผู้ใช้สั่ง 17/12/2026) — รายใบของทุกเจ้าที่อยู่ในตาราง (ตามคลัง/คำค้นที่กรองอยู่)
+  // ทั้งปีทั้งฐาน ~20k แถว ≈ 12MB ยิงครั้งเดียวชนเพดาน 4.5MB ของ Vercel จึงดึงทีละเดือน (?month= ไม่มี carryover
+  // = กรอง received_at เดือนนั้นเดือนเดียว ชุดเดียวกับโหมด year ของ export รายเจ้า) แล้วต่อกันฝั่ง client
+  // ไฟล์: ชีต "สรุปรายเจ้า" + ชีต "รายใบทุกเจ้า" เรียงตามชื่อเจ้า แล้ววันที่รับของ (390 ชีตรายเจ้าเปิดไม่ไหว)
+  const [allProgress, setAllProgress] = useState("")   // "" = ไม่ได้กำลังดึง · อื่น ๆ = ข้อความความคืบหน้า
+  const exportAll = async () => {
+    if (allProgress || exporting) return
+    const last = y === thisYear ? Number(todayICT().slice(5, 7)) : 12
+    const months = Array.from({ length: last }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`)
+    const keep = new Set(shown.map((r) => r.supplier))
+    const all: ApRow[] = []
+    let cut = false
+    try {
+      for (const [i, m] of months.entries()) {
+        setAllProgress(`กำลังดึง ${thaiMonthLabel(m)} (${i + 1}/${months.length})`)
+        const params = new URLSearchParams({ month: m })
+        if (warehouse) params.set("warehouse", warehouse)
+        const res = await fetch(`/api/ap-tracking?${params}`, { cache: "no-store" })
+        const d = await res.json()
+        if (!res.ok) throw new Error(d?.error ?? `ดึงรายใบเดือน ${thaiMonthLabel(m)} ไม่สำเร็จ`)
+        if (d.summary?.truncated) cut = true
+        for (const r of (d.rows ?? []) as ApRow[]) if (keep.has(r.supplier)) all.push(r)
+      }
+      if (!all.length) { swalToast("info", "ไม่มีใบในปีที่เลือก"); return }
+      if (cut) swalToast("warning", "บางเดือนข้อมูลถูกตัดที่เพดานแถว ไฟล์อาจยังไม่ครบทั้งปี")
+
+      setAllProgress("กำลังสร้างไฟล์…")
+      all.sort((a, b) => a.supplier.localeCompare(b.supplier, "th") || a.receivedAt.localeCompare(b.receivedAt))
+      const XLSX = await import("xlsx")
+      const wb = XLSX.utils.book_new()
+      const sum = XLSX.utils.json_to_sheet(summaryData())
+      sum["!cols"] = SUMMARY_WIDTHS
+      XLSX.utils.book_append_sheet(wb, sum, "สรุปรายเจ้า")
+      const ws = XLSX.utils.json_to_sheet(all.map(apFlatRow))
+      ws["!cols"] = AP_FLAT_WIDTHS
+      if (ws["!ref"]) ws["!autofilter"] = { ref: ws["!ref"] }
+      XLSX.utils.book_append_sheet(wb, ws, "รายใบทุกเจ้า")
+      XLSX.writeFile(wb, `เจ้าหนี้ทุกเจ้า_${thaiYear(year)}${warehouse ? `_${warehouse}` : ""}.xlsx`)
+    } catch (e) {
+      swalError(e instanceof Error ? e.message : "ส่งออกไม่สำเร็จ")
+    } finally { setAllProgress("") }
+  }
+
   // Excel ของตารางสรุปนี้เอง (แถวละเจ้า ตามที่กรองอยู่)
   const exportSummary = async () => {
     const XLSX = await import("xlsx")
-    const data = shown.map((r) => ({
+    const ws = XLSX.utils.json_to_sheet(summaryData())
+    ws["!cols"] = SUMMARY_WIDTHS
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, `รายเจ้าหนี้ ${thaiYear(year)}`)
+    XLSX.writeFile(wb, `สรุปรายเจ้าหนี้_${thaiYear(year)}${warehouse ? `_${warehouse}` : ""}.xlsx`)
+  }
+
+  function summaryData() {
+    return shown.map((r) => ({
       "เจ้าหนี้": r.supplier,
       "เครดิตเทอม": r.creditTerm,
       "DD": r.dd,
@@ -128,11 +180,6 @@ export function ApSupplierYearPanel({
       "ใบแรก": r.firstReceivedAt,
       "ใบล่าสุด": r.lastReceivedAt,
     }))
-    const ws = XLSX.utils.json_to_sheet(data)
-    ws["!cols"] = [34, 10, 7, 7, ...AP_STAGES.map(() => 11), 14, 14, 10, 11, 11].map((w) => ({ wch: w }))
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, `รายเจ้าหนี้ ${thaiYear(year)}`)
-    XLSX.writeFile(wb, `สรุปรายเจ้าหนี้_${thaiYear(year)}${warehouse ? `_${warehouse}` : ""}.xlsx`)
   }
 
   const thisYear = Number(todayICT().slice(0, 4))
@@ -154,6 +201,11 @@ export function ApSupplierYearPanel({
         <button onClick={exportSummary} disabled={loading || shown.length === 0}
           className="ml-auto flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5">
           <FileDown className="h-4 w-4" />Excel ตารางสรุป
+        </button>
+        <button onClick={() => void exportAll()} disabled={loading || shown.length === 0 || Boolean(allProgress)}
+          title={`ส่งออกทุกใบของทุกเจ้าในตาราง (${nfmt(shown.length)} เจ้า) ปี ${thaiYear(year)} เป็นไฟล์เดียว`}
+          className="flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-sm text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+          <FileDown className={`h-4 w-4 ${allProgress ? "animate-pulse" : ""}`} />{allProgress || "Excel ทุกเจ้า (รายใบ)"}
         </button>
       </div>
 
