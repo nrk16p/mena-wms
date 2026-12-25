@@ -44,7 +44,7 @@ export function MrPicker({ mrCode, plate = "", onPick, onClear }: {
       onPick(h.code, rows)
       setQ(""); setOpen(false)
     } catch (e) {
-      setPickErr(e instanceof Error ? e.message : "โหลดรายการใน MR ไม่สำเร็จ")
+      setPickErr(e instanceof TypeError ? "เชื่อมต่อระบบไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่" : e instanceof Error ? e.message : "โหลดรายการใน MR ไม่สำเร็จ")
     } finally { setPicking(false) }
   }
 
@@ -63,6 +63,7 @@ export function MrPicker({ mrCode, plate = "", onPick, onClear }: {
     <div className="relative">
       <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
       <input
+        aria-label="ค้นใบแจ้งซ่อม (MR)"
         className={inputCls}
         placeholder={plate.trim() ? "เลือก MR ของรถคันนี้" : "ค้นเลข MR หรือทะเบียนรถ"}
         value={q}

@@ -35,8 +35,10 @@ const f0 = (v: number | null | undefined) => (v === null || v === undefined || !
 const f4 = (v: number | null | undefined) => (v === null || v === undefined || !isFinite(v) ? "-" : v.toFixed(4))
 const fPct = (v: number | null | undefined) => (v === null || v === undefined || !isFinite(v) ? "-" : `${Math.round(v * 100)}%`)
 
-const ymNow = () => new Date().toISOString().slice(0, 7)
-const ymStartOfYear = () => `${new Date().getFullYear()}-01`
+// เดือนปัจจุบันตามเวลาไทย — toISOString() เป็น UTC วันที่ 1 ก่อน 7 โมงเช้าจะได้เดือนที่แล้ว
+const bkkToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }) // "YYYY-MM-DD"
+const ymNow = () => bkkToday().slice(0, 7)
+const ymStartOfYear = () => `${bkkToday().slice(0, 4)}-01`
 
 export function SheetCpk() {
   const [rows, setRows] = useState<CpkRow[]>([])
@@ -58,7 +60,8 @@ export function SheetCpk() {
       if (to) q.set("to", to)
       const res = await fetch(`/api/tyre-sheet/cpk?${q}`)
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `โหลดไม่สำเร็จ (${res.status})`)
-      setRows((await res.json()).rows ?? [])
+      const d = await res.json().catch(() => ({}))
+      setRows(Array.isArray(d.rows) ? d.rows : [])
     } catch (e) { setErr((e as Error).message) } finally { setLoading(false) }
   }, [from, to])
   useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t) }, [load])
@@ -165,7 +168,7 @@ export function SheetCpk() {
           <select value={sortBy} onChange={(e) => setSortBy(e.target.value as "n" | "cpk")} className={sel}>
             <option value="n">จำนวนเส้นมากสุด</option><option value="cpk">CPK ต่ำสุด</option>
           </select></label>
-        <button onClick={load} disabled={loading} className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 hover:bg-gray-50 dark:hover:bg-white/5">
+        <button onClick={load} disabled={loading} className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-50">
           <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} /> โหลดใหม่
         </button>
         <button onClick={exportXlsx} disabled={!used.length} className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-50">
@@ -174,6 +177,7 @@ export function SheetCpk() {
       </div>
 
       {err && <div className="text-sm text-red-600">{err}</div>}
+      {from && to && from > to && <div className="text-sm text-amber-600">เดือนเริ่มอยู่หลังเดือนสิ้นสุด เลยไม่มีข้อมูล ลองสลับช่วงเดือน</div>}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 max-w-4xl">
         {[
@@ -288,6 +292,9 @@ export function SheetCpk() {
                 </Fragment>
               )
             })}
+            {!pivot.list.length && loading && (
+              <tr><td colSpan={8 + splitValues.length * 2} className="px-3 py-6 text-center text-gray-400">กำลังโหลด…</td></tr>
+            )}
             {!pivot.list.length && !loading && (
               <tr><td colSpan={8 + splitValues.length * 2} className="px-3 py-6 text-center text-gray-500">ไม่มียางกลุ่มอาการปกติในช่วงนี้</td></tr>
             )}

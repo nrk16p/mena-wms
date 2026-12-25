@@ -4,12 +4,17 @@ import clientPromise from "@/lib/mongo"
 const DB   = process.env.MONGO_DB ?? "master_data"
 const COLL = "vehicle_master"
 
+// คำค้นมาจากผู้ใช้ — กันอักขระพิเศษ ( ) + * ฯลฯ ไม่ให้กลายเป็น regex (ประเภทรถบางชนิดมีวงเล็บ เช่น "(น้ำหนักหาง<10000)")
+// ปล่อย "." ไว้ตามเดิม: "สบ.71" ยังเจอ "สบ 71" ได้เหมือนก่อน และไม่ทำให้ query พัง
+const escapeRx = (s: string) => s.replace(/[*+?^${}()|[\]\\]/g, "\\$&")
+
 // GET /api/vehicles?q=สบ71&type=Mixer&limit=50&groups=true
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl
-  const q      = searchParams.get("q")?.trim()     ?? ""
-  const type   = searchParams.get("type")?.trim()  ?? ""
-  const limit  = Math.min(parseInt(searchParams.get("limit") ?? "100"), 500)
+  const q      = escapeRx(searchParams.get("q")?.trim()    ?? "")
+  const type   = escapeRx(searchParams.get("type")?.trim() ?? "")
+  const rawLimit = parseInt(searchParams.get("limit") ?? "100")
+  const limit  = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 100
   const groups = searchParams.get("groups") === "true"
   const plates = searchParams.get("plates")?.split(",").map((p) => p.trim()).filter(Boolean) ?? []
 
@@ -60,7 +65,7 @@ export async function GET(req: NextRequest) {
     .find(filter)
     .sort({ vehicleType: 1, plate: 1 })
     .limit(limit)
-    .project({ plate: 1, fleetNo: 1, fleet: 1, brand: 1, model: 1, vehicleType: 1, fuelType: 1, year: 1, branch: 1, engineNo: 1, chassisNo: 1, isTrailer: 1, hasPump: 1 })
+    .project({ plate: 1, fleetNo: 1, fleet: 1, brand: 1, model: 1, vehicleType: 1, fuelType: 1, year: 1, branch: 1, engineNo: 1, chassisNo: 1, isTrailer: 1, hasPump: 1, ownership: 1, note: 1 })
     .toArray()
 
   return NextResponse.json(items)
@@ -68,16 +73,18 @@ export async function GET(req: NextRequest) {
 
 // POST /api/vehicles — add new vehicle
 export async function POST(req: NextRequest) {
-  const body = await req.json()
-  const { plate } = body
-  if (!plate?.trim()) return NextResponse.json({ error: "plate is required" }, { status: 400 })
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const body: any = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
+  const plate = typeof body.plate === "string" ? body.plate : ""
+  if (!plate.trim()) return NextResponse.json({ error: "กรุณาใส่ทะเบียนรถ" }, { status: 400 })
 
   const client = await clientPromise
   const col    = client.db(DB).collection(COLL)
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const existing = await col.findOne({ plate: plate.trim() } as any)
-  if (existing) return NextResponse.json({ error: `ทะเบียน ${plate} มีอยู่แล้ว` }, { status: 409 })
+  if (existing) return NextResponse.json({ error: `ทะเบียน ${plate.trim()} มีอยู่แล้ว` }, { status: 409 })
 
   const doc = {
     plate:        plate.trim(),

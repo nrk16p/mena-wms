@@ -4,6 +4,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import clientPromise from "@/lib/mongo"
 import { invalidateCache, CACHE_TAGS } from "@/lib/shared-cache"
+import { requestStatusLabel } from "@/lib/tire-request-status"
 
 const DB   = process.env.MONGO_DB ?? "master_data"
 const COLL = "tire_change_request"
@@ -13,12 +14,13 @@ type Params = { params: Promise<{ id: string }> }
 // การกระทำระดับ "ใบคำขอ" เท่านั้น · อนุมัติ/ปฏิเสธย้ายไปอยู่ที่ items/[itemId] แล้ว (ตอบ 410)
 export async function PATCH(req: NextRequest, { params }: Params) {
   const { id } = await params
-  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 })
+  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "รหัสคำขอไม่ถูกต้อง" }, { status: 400 })
 
-  const body   = await req.json()
+  const body   = await req.json().catch(() => ({}))
   const action = String(body.action ?? "")
   const session = await getServerSession(authOptions)
-  const by = session?.user?.name || String(body.by ?? "")
+  // มี session = ใช้ชื่อจาก session เสมอ (ห้ามเชื่อ body.by) · body.by ไว้ให้แอปที่ถือ x-api-key
+  const by = session?.user ? (session.user.name || session.user.email || "") : String(body.by ?? "")
 
   const client = await clientPromise
   const col    = client.db(DB).collection(COLL)
@@ -87,7 +89,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
     case "appointment": {
       if (status !== "approved" && status !== "appointment") {
-        return NextResponse.json({ error: `นัดหมายได้หลังอนุมัติแล้วเท่านั้น (ปัจจุบัน: ${status})` }, { status: 409 })
+        return NextResponse.json({ error: `นัดหมายได้หลังอนุมัติแล้วเท่านั้น (ตอนนี้: ${requestStatusLabel(status)})` }, { status: 409 })
       }
       if (undecided.length) {
         return NextResponse.json(
@@ -107,7 +109,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
 
     case "done":
-      if (status !== "appointment") return NextResponse.json({ error: `ปิดงานได้หลังนัดหมายแล้วเท่านั้น (ปัจจุบัน: ${status})` }, { status: 409 })
+      if (status !== "appointment") return NextResponse.json({ error: `ปิดงานได้หลังนัดหมายแล้วเท่านั้น (ตอนนี้: ${requestStatusLabel(status)})` }, { status: 409 })
       // ปิดงานทับเส้นที่ยังไม่ตัดสิน = ทางตันถาวร — นี่คือจังหวะที่ทำให้ สบ.70-5556 พัง
       // (คนขับยื่น RB1/RB2 เวลา 07:46 แล้วมีคนกดปิดงานใบเดิม 07:51)
       if (undecided.length) {

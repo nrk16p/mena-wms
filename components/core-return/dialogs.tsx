@@ -156,14 +156,15 @@ export function ReturnDialog({ row, onClose, onDone }: { row: Row | null; onClos
             )}
             {choice && (
               <Field label={noQty && reason === "อื่นๆ" ? "หมายเหตุ (ต้องใส่)" : "หมายเหตุ (ถ้ามี)"}>
-                <textarea className={FIELD.area} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+                <textarea className={FIELD.area} rows={2} value={note} onChange={(e) => setNote(e.target.value)} required={noQty && reason === "อื่นๆ"} />
               </Field>
             )}
             <div className="flex flex-col gap-1" data-testid="return-attach">
               <AttachPicker variant="tiles" no={row.row_key} apiBase={attachApi(row.row_key)} context="return" items={files} onChange={(f) => setFiles(f)} label="รูปซาก (ถ้ามี)" hint="ไม่เกิน 8 รูป · รูปละไม่เกิน 10 MB" />
               {files.length > 0 && <p className={`text-xs ${TXT.muted}`}>รูปที่แนบแล้วลบไม่ได้ ดูให้ตรงก่อนกดบันทึก</p>}
             </div>
-            <Footer busy={busy} wait={uploading} onCancel={onClose} label={uploading ? "รอรูปอัปโหลด" : choice === "sell" ? (needPickup && row.garageType !== "อู่ใน" ? "บันทึกคืนซาก · แจ้งจัดซื้อ" : "บันทึกคืนซาก · นำส่งบัญชี") : "บันทึกคืนซาก"} error={error || ""} />
+            {!choice && <p className={`-mt-1.5 text-xs ${TXT.muted}`}>เลือกก่อนว่าซากนี้จะไปทางไหน แล้วค่อยกดบันทึก</p>}
+            <Footer busy={busy} wait={uploading || !choice || (!noQty && over)} onCancel={onClose} label={uploading ? "รอรูปอัปโหลด" : choice === "sell" ? (needPickup && row.garageType !== "อู่ใน" ? "บันทึกคืนซาก · แจ้งจัดซื้อ" : "บันทึกคืนซาก · นำส่งบัญชี") : "บันทึกคืนซาก"} error={error || ""} />
           </form>
         )}
     </Modal>
@@ -289,7 +290,7 @@ export function ReceiveDialog({ row, onClose, onDone }: { row: Row | null; onClo
             )}
             <Field label="หมายเหตุ (ถ้ามี)"><input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
             <p className={`-mt-1.5 text-xs ${TXT.muted}`}>รับเข้าแล้วซากจะอยู่คลังซากรอขาย และนำเข้ารอบขายได้</p>
-            <Footer busy={busy} onCancel={onClose} label="บันทึกรับเข้าคลังซาก" error={error} />
+            <Footer busy={busy} wait={over} onCancel={onClose} label="บันทึกรับเข้าคลังซาก" error={error} />
           </form>
         )}
     </Modal>

@@ -1331,7 +1331,7 @@ export const COMPONENT_L3: Record<string, Record<string, Record<string, {th: str
         "en": "Evaporator Fan Motor"
       },
       "EXV": {
-        "th": "วาล์ว膨張 (TXV)",
+        "th": "วาล์วแอร์ (TXV)",
         "en": "Expansion Valve (TXV)"
       }
     },
@@ -1564,7 +1564,7 @@ export const COMPONENT_L3: Record<string, Record<string, Record<string, {th: str
       "ASY": {"th": "ชุด Receiver-Drier (ทั้งชุด)", "en": "Receiver-Drier Assembly"}
     },
     "EXV": {
-      "TXV": {"th": "วาล์ว膨張 (Thermal)", "en": "Thermal Expansion Valve"},
+      "TXV": {"th": "วาล์วแอร์แบบเทอร์มอล (Thermal)", "en": "Thermal Expansion Valve"},
       "ORI": {"th": "Orifice Tube", "en": "Orifice Tube"},
       "EEV": {"th": "Electronic Expansion Valve", "en": "Electronic Expansion Valve"}
     },

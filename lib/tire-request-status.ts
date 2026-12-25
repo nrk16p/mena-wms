@@ -13,6 +13,12 @@ export type RequestItemLike = {
   appointmentDate?: Date | string | null
 }
 
+/** ชื่อสถานะภาษาไทยสำหรับข้อความ error ฝั่ง API — คำเดียวกับ STATUS_LABEL ใน components/tire/shared.tsx */
+export const REQUEST_STATUS_LABEL: Record<string, string> = {
+  pending: "รออนุมัติ", approved: "อนุมัติแล้ว", appointment: "รอเปลี่ยน", done: "เปลี่ยนแล้ว", rejected: "ปฏิเสธ",
+}
+export const requestStatusLabel = (s: string) => REQUEST_STATUS_LABEL[s] ?? s
+
 /** ยางที่ถูก "ปิดงาน" ไปแล้วรายเส้น — จบแล้วเหมือน rejected ไม่นับเป็นงานค้าง */
 export const ITEM_DONE = "done"
 

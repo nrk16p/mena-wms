@@ -11,7 +11,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!s?.user) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const { id } = await params
   const inv = await getInvite(id)
-  if (!inv) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!inv) return NextResponse.json({ error: "ไม่พบใบขอราคานี้" }, { status: 404 })
   try {
     const by = { name: `${s.user.name || s.user.email || "จัดซื้อ"} (จัดซื้ออัปโหลดแทน)`, email: s.user.email || "" }
     const r = await runImport(inv, await req.formData(), by)

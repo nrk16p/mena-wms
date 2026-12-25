@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
-import { ObjectId } from "mongodb"
+import { ObjectId, type Collection } from "mongodb"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import clientPromise from "@/lib/mongo"
 import { invalidateCache, CACHE_TAGS } from "@/lib/shared-cache"
-import { itemAppointment, rollupRequestStatus } from "@/lib/tire-request-status"
+import { itemAppointment, requestStatusLabel, rollupRequestStatus } from "@/lib/tire-request-status"
 
 const DB   = process.env.MONGO_DB ?? "master_data"
 const COLL = "tire_change_request"
@@ -18,6 +18,16 @@ const CARRY_FIELDS = [
   "fleet", "plant", "vehicleType", "requestedBy", "requestedByEmail", "source",
 ] as const
 
+/**
+ * ยางทุกเส้นของใบ อ่านใหม่หลังเขียนรายเส้นแล้ว — ใช้คิดสถานะใบ
+ * ถ้าคิดจากสำเนาที่อ่านไว้ก่อนเขียน สองคนตัดสินคนละเส้นพร้อมกันจะได้สถานะใบผิด
+ * (เช่น อนุมัติครบทั้งสองเส้นแล้ว แต่ใบค้าง "รออนุมัติ" เพราะต่างคนต่างเห็นอีกเส้นยัง pending)
+ */
+async function freshItems(col: Collection, id: string, fallback: Item[]): Promise<Item[]> {
+  const d = await col.findOne({ _id: new ObjectId(id) }, { projection: { items: 1 } })
+  return Array.isArray(d?.items) ? (d.items as Item[]) : fallback
+}
+
 // PATCH /api/tire-change-request/[id]/items/[itemId] — { action: "approve" | "reject" | "editJob" | "appointment" | "done" | "split", reason?, jobNo?, date? }
 // อนุมัติ/ปฏิเสธยางรายเส้น แล้วคำนวณ status ของ request อัตโนมัติ — หรือแก้ไขเลข Job ของเส้นที่อนุมัติ/ปิดงานแล้ว (ไม่กระทบ status)
 // นัดหมายเป็นรายเส้น (แต่ละล้อนัดคนละวันได้) — request จะขึ้นเป็น appointment เมื่อยางที่อนุมัติมีวันนัดครบทุกเส้น
@@ -26,14 +36,14 @@ const CARRY_FIELDS = [
 export async function PATCH(req: NextRequest, { params }: Params) {
   const { id, itemId } = await params
   if (!ObjectId.isValid(id) || !ObjectId.isValid(itemId)) {
-    return NextResponse.json({ error: "Invalid id" }, { status: 400 })
+    return NextResponse.json({ error: "รหัสคำขอไม่ถูกต้อง" }, { status: 400 })
   }
 
-  const body   = await req.json()
+  const body   = await req.json().catch(() => ({}))
   const action = String(body.action ?? "")
   const ACTIONS = ["approve", "reject", "editJob", "appointment", "done", "split"]
   if (!ACTIONS.includes(action)) {
-    return NextResponse.json({ error: `action must be ${ACTIONS.join(" / ")}` }, { status: 400 })
+    return NextResponse.json({ error: `ไม่รู้จักคำสั่งนี้ (action ต้องเป็น ${ACTIONS.join(" / ")})` }, { status: 400 })
   }
 
   const jobNo = String(body.jobNo ?? "").trim()
@@ -42,7 +52,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   const session = await getServerSession(authOptions)
-  const by = session?.user?.name || String(body.by ?? "")
+  // มี session = ใช้ชื่อจาก session เสมอ (ห้ามเชื่อ body.by) · body.by ไว้ให้แอปที่ถือ x-api-key
+  const by = session?.user ? (session.user.name || session.user.email || "") : String(body.by ?? "")
   const now = new Date()
 
   const client = await clientPromise
@@ -171,7 +182,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     )
 
     // roll up ขึ้น request จากทุกเส้น (นัดครบ + ไม่มีเส้นค้างตัดสิน = appointment)
-    const nextItems = items.map((it) => (String(it._id) === itemId ? { ...it, appointmentDate: date } : it))
+    const nextItems = await freshItems(col, id, items.map((it) => (String(it._id) === itemId ? { ...it, appointmentDate: date } : it)))
     const scheduled = nextItems
       .filter((it) => (it.status ?? "pending") === "approved" && !!it.appointmentDate)
       .map((it) => new Date(it.appointmentDate as Date).getTime())
@@ -206,7 +217,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       { $set: { "items.$.status": "done", "items.$.doneBy": by, "items.$.doneAt": now } }
     )
 
-    const nextItems = items.map((it) => (String(it._id) === itemId ? { ...it, status: "done" } : it))
+    const nextItems = await freshItems(col, id, items.map((it) => (String(it._id) === itemId ? { ...it, status: "done" } : it)))
     const requestStatus = rollupRequestStatus(nextItems, doc.appointmentDate)
     // ปิดครบทุกเส้นแล้วค่อยปั๊ม doneBy/doneAt ระดับใบ — รายงานเดิมที่อ่านสองฟิลด์นี้
     // จะได้ยังหมายถึง "ทั้งใบจบแล้ว" เหมือนตอนที่ปิดงานได้ทีเดียวทั้งใบ
@@ -238,10 +249,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "นัดหมายไปแล้ว — ยกเลิกอนุมัติไม่ได้ กรุณาปิดงานหรือแก้ไขวันนัดแทน" }, { status: 409 })
     }
     if (targetStatus === "pending" && (reqStatus === "appointment" || reqStatus === "done")) {
-      return NextResponse.json({ error: `แก้ไขไม่ได้ — คำขออยู่สถานะ ${reqStatus} แล้ว` }, { status: 409 })
+      return NextResponse.json({ error: `แก้ไขไม่ได้ — คำขออยู่สถานะ "${requestStatusLabel(reqStatus)}" แล้ว` }, { status: 409 })
     }
+  } else if (targetStatus === "done") {
+    // อนุมัติซ้ำเส้นที่ปิดงานแล้ว = สถานะถอยจาก "เปลี่ยนแล้ว" กลับไป "อนุมัติแล้ว" โดยไม่ตั้งใจ
+    return NextResponse.json({ error: "ยางเส้นนี้ปิดงานไปแล้ว — อนุมัติซ้ำไม่ได้" }, { status: 409 })
   } else if (reqStatus === "appointment" || reqStatus === "done") {
-    return NextResponse.json({ error: `แก้ไขไม่ได้ — คำขออยู่สถานะ ${reqStatus} แล้ว` }, { status: 409 })
+    return NextResponse.json({ error: `แก้ไขไม่ได้ — คำขออยู่สถานะ "${requestStatusLabel(reqStatus)}" แล้ว` }, { status: 409 })
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -259,11 +273,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   // สถานะใบคิดใหม่จากยางทุกเส้น — เส้นที่เหลือมีวันนัดครบอยู่แล้วจะกลับเป็น appointment เอง
   // ไม่ต้องให้คนกดนัดหมายซ้ำเพียงเพื่อปลดล็อกปุ่มปิดงาน
-  const nextItems = items.map((it) =>
+  const nextItems = await freshItems(col, id, items.map((it) =>
     String(it._id) === itemId
       ? { ...it, status: action === "approve" ? "approved" : "rejected", appointmentDate: action === "reject" ? null : it.appointmentDate }
       : it
-  )
+  ))
   const newStatus = rollupRequestStatus(nextItems, doc.appointmentDate)
 
   await col.updateOne({ _id: new ObjectId(id) }, { $set: { status: newStatus, updatedAt: now } })

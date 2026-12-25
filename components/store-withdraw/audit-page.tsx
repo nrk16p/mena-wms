@@ -1,13 +1,13 @@
 "use client"
 
 // ตรวจสอบย้อนหลังงานเบิก: เลือกช่วงวันที่ → ตารางใบ → กดแถวดูไทม์ไลน์ + ไฟล์แนบ + สถานะโซ่ log · Export Excel
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Download, FileText, Loader2, Search, ShieldAlert, ShieldCheck } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { WORK_TYPE_LABEL } from "@/lib/store-withdraw/core"
 import { HUB_ACTION_LABEL } from "@/lib/store-withdraw/hub-core"
 import type { SwStatus } from "@/lib/store-withdraw/types"
-import { StatusChip } from "./status-chip"
+import { StatusChip, statusLabel } from "./status-chip"
 
 type Row = {
   no: string; createdAt: string; workType: string; workTypeLabel: string; status: string; requester: string; plate: string; mr: string | null
@@ -35,7 +35,21 @@ const fmt = (iso: string) => {
   return isNaN(d.getTime()) ? iso : d.toLocaleString("th-TH", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" })
 }
 const inputCls = "rounded-xl border border-[#E2E8E4] bg-white px-3 py-2.5 text-sm dark:border-white/10 dark:bg-[#0f1117]"
-const STATUSES = ["NEW", "PREPARING", "READY", "ISSUING", "ISSUED", "ISSUE_FAILED", "RECEIVED", "REJECTED", "CANCELLED", "HANDED_OUT", "SUMMARIZED", "SETTLING", "SETTLE_FAILED", "SETTLED"]
+const STATUSES: SwStatus[] = ["NEW", "PREPARING", "READY", "ISSUING", "ISSUED", "ISSUE_FAILED", "RECEIVED", "REJECTED", "CANCELLED"]
+const PM_STATUSES: SwStatus[] = ["HANDED_OUT", "SUMMARIZED", "SETTLING", "SETTLE_FAILED", "SETTLED"]
+const MAX_DAYS = 93
+/** เช็กช่วงวันที่ก่อนยิง (กติกาเดียวกับเซิร์ฟเวอร์) · คืน "" = ผ่าน */
+const rangeError = (from: string, to: string) => {
+  if (!from || !to) return "เลือกวันที่ให้ครบทั้งสองช่อง"
+  const days = Math.round((new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / 86_400_000) + 1
+  if (isNaN(days)) return "วันที่ไม่ถูกต้อง"
+  if (days < 1) return "วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่ม"
+  if (days > MAX_DAYS) return `ช่วงวันที่ยาวเกิน ${MAX_DAYS} วัน แบ่งดูทีละช่วง`
+  return ""
+}
+/** fetch พังเพราะเน็ต (TypeError) → บอกเป็นภาษาคน */
+const errText = (e: unknown, fallback: string) => (e instanceof TypeError ? "เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่" : e instanceof Error ? e.message : fallback)
+const stLabel = (s: string | null) => (s ? statusLabel(s as SwStatus) : "-")
 const CTX: Record<string, string> = { return: "ขอคืน", reject: "ปฏิเสธ", summary: "สรุปการใช้", receipt: "รับของ", other: "หลักฐานอื่น" }
 
 export function ChainBadge({ ok, brokenAt }: { ok: boolean; brokenAt?: number }) {
@@ -55,6 +69,7 @@ export function AuditPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [open, setOpen] = useState<string | null>(null)
+  const seq = useRef(0) // กันผลค้นรอบเก่ามาทับรอบใหม่ (กดค้นติดกัน)
 
   const qs = useCallback(() => {
     const p = new URLSearchParams({ from, to })
@@ -65,15 +80,21 @@ export function AuditPage() {
   }, [from, to, workType, status, q])
 
   const search = useCallback(async () => {
+    const bad = rangeError(from, to)
+    if (bad) { setError(bad); return }
+    const my = ++seq.current
     setLoading(true); setError("")
     try {
       const r = await fetch(`/api/store-withdraw/audit?${qs()}`)
       const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(j.error || "โหลดรายการไม่สำเร็จ")
-      setRows(j.rows as Row[]); setTruncated(!!j.truncated)
-    } catch (e) { setError(e instanceof Error ? e.message : "โหลดรายการไม่สำเร็จ"); setRows(null) }
-    finally { setLoading(false) }
-  }, [qs])
+      if (!r.ok) throw new Error(j.error || "โหลดรายการไม่สำเร็จ ลองใหม่อีกครั้ง")
+      if (my !== seq.current) return
+      setRows(Array.isArray(j.rows) ? (j.rows as Row[]) : []); setTruncated(!!j.truncated)
+    } catch (e) {
+      if (my !== seq.current) return
+      setError(errText(e, "โหลดรายการไม่สำเร็จ ลองใหม่อีกครั้ง")); setRows(null); setTruncated(false)
+    } finally { if (my === seq.current) setLoading(false) }
+  }, [qs, from, to])
 
   useEffect(() => { const t = setTimeout(() => { void search() }, 0); return () => clearTimeout(t) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -95,7 +116,8 @@ export function AuditPage() {
         <label className="text-xs text-gray-500">สถานะ
           <select aria-label="สถานะ" className={`${inputCls} mt-1 w-full`} value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">ทั้งหมด</option>
-            {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+            <optgroup label="เบิกปกติ">{STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}</optgroup>
+            <optgroup label="Mobile/PM สรุปทีหลัง">{PM_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}</optgroup>
           </select></label>
         <label className="text-xs text-gray-500 lg:col-span-1">ค้นหา
           <input aria-label="ค้นหา" className={`${inputCls} mt-1 w-full`} placeholder="เลขใบ ทะเบียน MR WD ผู้ขอ" value={q} onChange={(e) => setQ(e.target.value)} /></label>
@@ -103,7 +125,8 @@ export function AuditPage() {
           <button type="submit" disabled={loading} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#1B8C4B] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-60">
             {loading ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}ค้นหา
           </button>
-          <a href={`/api/store-withdraw/audit/export?${qs()}`} data-testid="export" className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[#E2E8E4] px-3.5 py-2.5 text-sm text-gray-700 hover:text-[#1B8C4B] dark:border-white/10 dark:text-gray-200"><Download size={14} />Export</a>
+          <a href={`/api/store-withdraw/audit/export?${qs()}`} data-testid="export"
+            onClick={(e) => { const bad = rangeError(from, to); if (bad) { e.preventDefault(); setError(bad) } }} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[#E2E8E4] px-3.5 py-2.5 text-sm text-gray-700 hover:text-[#1B8C4B] dark:border-white/10 dark:text-gray-200"><Download size={14} />Export</a>
         </div>
       </form>
 
@@ -164,7 +187,7 @@ function DetailDialog({ no, onClose }: { no: string; onClose: () => void }) {
     let live = true
     fetch(`/api/store-withdraw/audit/${encodeURIComponent(no)}`)
       .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "โหลดรายละเอียดไม่สำเร็จ"); if (live) setD(j as Detail) })
-      .catch((e) => { if (live) setErr(e instanceof Error ? e.message : "โหลดรายละเอียดไม่สำเร็จ") })
+      .catch((e) => { if (live) setErr(errText(e, "โหลดรายละเอียดไม่สำเร็จ")) })
     return () => { live = false }
   }, [no])
   return (
@@ -172,7 +195,7 @@ function DetailDialog({ no, onClose }: { no: string; onClose: () => void }) {
       <DialogContent className="max-h-[90vh] overflow-auto sm:max-w-3xl">
         <DialogHeader><DialogTitle>{no}</DialogTitle></DialogHeader>
         {err && <p role="alert" className="text-sm text-red-600">{err}</p>}
-        {!d && !err && <p className="text-sm text-gray-500">กำลังโหลด</p>}
+        {!d && !err && <p className="inline-flex items-center gap-1.5 text-sm text-gray-500"><Loader2 size={14} className="animate-spin" />กำลังโหลด…</p>}
         {d && (
           <div className="space-y-4 text-sm" data-testid="audit-detail">
             <div className="flex flex-wrap items-center gap-2">
@@ -242,7 +265,7 @@ function DetailDialog({ no, onClose }: { no: string; onClose: () => void }) {
                 {d.timeline.map((t, i) => (
                   <li key={i} className="text-xs">
                     <span className="font-semibold text-gray-800 dark:text-gray-100"><span title={t.action}>{HUB_ACTION_LABEL[t.action] ?? t.action}</span></span>
-                    {t.from !== t.to && <span className="text-gray-500"> · {t.from ?? "-"} → {t.to ?? "-"}</span>}
+                    {t.from !== t.to && <span className="text-gray-500" title={`${t.from ?? "-"} → ${t.to ?? "-"}`}> · {stLabel(t.from)} → {stLabel(t.to)}</span>}
                     <span className="block text-gray-500">{fmt(t.at)} · {t.actor} ({t.via}){t.seq ? ` · ลำดับ ${t.seq}` : ""}</span>
                     {t.note && <span className="block break-words text-gray-700 dark:text-gray-300">{t.note}</span>}
                   </li>

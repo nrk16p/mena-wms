@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { validateLineEdit } from "@/lib/store-withdraw/core"
 import { api, type QItem } from "./queue-types"
+import { fmtQty } from "./ticket-card"
 
 type Row = { checked: boolean; qty: string; short: boolean }
 type Stock = Record<string, { qty: number; live: boolean }>
@@ -60,7 +61,7 @@ export function PrepareDialog({ item, onClose, onReady }: { item: QItem; onClose
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !busy) onClose() }}>
       <DialogContent className="max-h-[90vh] max-w-xl overflow-auto">
-        <DialogHeader><DialogTitle>จัดของ {item.no} · {item.plate}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>จัดของ {item.no}{item.plate ? ` · ${item.plate}` : ""}</DialogTitle></DialogHeader>
         <p className="text-xs text-gray-500 dark:text-gray-400">ติ๊กเมื่อหยิบของแล้ว ถ้าของไม่พอแก้จำนวนแล้วติ๊ก &quot;ของขาด&quot; จ่ายตามที่มีจริง</p>
         <ul className="divide-y divide-[#EEF2F0] dark:divide-white/10">
           {item.lines.map((l, i) => {
@@ -71,8 +72,8 @@ export function PrepareDialog({ item, onClose, onReady }: { item: QItem; onClose
                 <div className="min-w-0 flex-1 basis-40">
                   <p className="truncate text-sm text-gray-900 dark:text-white">{l.skuName}</p>
                   <p className="text-xs text-gray-500">
-                    {l.skuCode} · ขอ {l.requestedQty}
-                    {st && <span className={st.qty < l.requestedQty ? "text-amber-600" : ""}> · คงเหลือ {st.qty}{st.live ? "" : " (ล่าสุดที่ซิงก์)"}</span>}
+                    {l.skuCode} · ขอ {fmtQty(l.requestedQty)}
+                    {st && <span className={st.qty < l.requestedQty ? "text-amber-600" : ""}> · คงเหลือ {fmtQty(st.qty)}{st.live ? "" : " (ล่าสุดที่ซิงก์)"}</span>}
                   </p>
                   {problems[i] && <p className="text-xs text-red-600">{problems[i]}</p>}
                 </div>

@@ -117,7 +117,9 @@ export async function GET(req: NextRequest) {
     // ~1,550 PR อนุมัติ/เดือน · หลัง backfill 25/08/2026 มีปี 2568 ครบด้วย (29,661 ใบ ม.ค.68–ส.ค.69)
     // 5000 จึงไม่ใช่ "ทั้งหมด" อีกแล้ว แต่เรียงวันที่ใหม่สุดก่อน หน้าแรกจึงยังเป็นของล่าสุดเหมือนเดิม
     // และช่องค้นหากรองใน $match ก่อน sort ใบเก่าจึงยังค้นเจอ — เพิ่ม limit ได้ถึง 10000 ถ้าต้องการ
-    const limit     = Math.min(parseInt(searchParams.get("limit") ?? "5000"), 10000)
+    // limit ที่ไม่ใช่ตัวเลข (เช่น ?limit=abc) เคยกลายเป็น NaN แล้ว $limit พังทั้งหน้า → ใช้ค่าตั้งต้น
+    const limitRaw  = parseInt(searchParams.get("limit") ?? "5000", 10)
+    const limit     = Math.min(Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 5000, 10000)
 
     const client = await clientPromise
     const db     = client.db("atms")
@@ -157,18 +159,19 @@ async function buildPrList(
   if (warehouse) prFilter["คลังสินค้า"] = warehouse
   if (dept)      prFilter["แผนก"]       = dept
   if (q) {
+    // escape อักขระพิเศษก่อนทำ regex — เดิมช่องที่ใช้ q ดิบ พิมพ์ "(" หรือ "[" แล้ว Mongo ตอบ 500
+    const rxq = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const or: Record<string, any>[] = [
-      { [PR_KEY]:      { $regex: q, $options: "i" } },
-      { "ทะเบียน":     { $regex: q, $options: "i" } },
-      { "ผู้ขอซื้อ":    { $regex: q, $options: "i" } },
-      { "หมายเหตุ":    { $regex: q, $options: "i" } },
-      { "คลังสินค้า":   { $regex: q, $options: "i" } },
-      { "แผนก":        { $regex: q, $options: "i" } },
+      { [PR_KEY]:      rxq },
+      { "ทะเบียน":     rxq },
+      { "ผู้ขอซื้อ":    rxq },
+      { "หมายเหตุ":    rxq },
+      { "คลังสินค้า":   rxq },
+      { "แผนก":        rxq },
     ]
     // ค้นด้วย "เบอร์รถ" — PR เก็บแค่ทะเบียน จึงแปลงเบอร์รถ → ทะเบียนก่อน
     // logic เดียวกับฟอร์มซ่อม: vehicle_daily (snapshot ล่าสุด) เป็นหลัก + vehiclemaster เผื่อรถเก่า
-    const rxq = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" }
     const [platesDaily, platesVm] = await Promise.all([
       db.collection("vehicle_daily").distinct("ทะเบียน", { "เบอร์รถ": rxq }) as Promise<unknown[]>,
       db.collection("vehiclemaster").distinct("ทะเบียน", { "เลขรถ": rxq }) as Promise<unknown[]>,

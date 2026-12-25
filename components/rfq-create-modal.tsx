@@ -2,7 +2,7 @@
 // modal สร้างลิงก์ขอราคา: ชื่อรอบ · วันปิดรับ · ตาราง อู่ × ชีต (ค่าตั้งต้นจากช่องที่ติ๊ก) · ส่วน ค่าแรง/อะไหล่ → ลิงก์รายอู่ + ข้อความ LINE
 import { Fragment, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
-import { Copy, X } from "lucide-react"
+import { Copy, Loader2, X } from "lucide-react"
 import { swalError, swalToast } from "@/lib/swal"
 import { bkkToday } from "@/lib/bkk-time"
 import { sheetsForVendor, addDays, SHEET_ORDER, SVC_SHEET, type RfqSection } from "@/lib/rfq-core"
@@ -40,10 +40,14 @@ export function RfqCreateModal({ vendors, onClose }: { vendors: { vendor: string
   const [sheets, setSheets] = useState<Record<string, Set<string>>>(() => Object.fromEntries(vendors.map((v) => [v.vendor, new Set(sheetsForVendor(v.codes))])))
   const [busy, setBusy] = useState(false)
   const [created, setCreated] = useState<Created[] | null>(null)
+  const [catState, setCatState] = useState<"loading" | "ok" | "error">("loading")
   useEffect(() => {
-    void fetch("/api/rfq/catalog").then((r) => r.json())
-      .then((d) => { setCatalog(d.sheets ?? []); setJobs(d.jobs ?? []) })
-      .catch(() => { setCatalog([]); setJobs([]) })
+    let cancelled = false
+    fetch("/api/rfq/catalog", { cache: "no-store" })
+      .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d?.error); return d })
+      .then((d) => { if (cancelled) return; setCatalog(d.sheets ?? []); setJobs(d.jobs ?? []); setCatState("ok") })
+      .catch(() => { if (cancelled) return; setCatalog([]); setJobs([]); setCatState("error") })
+    return () => { cancelled = true }
   }, [])
   const cols = useMemo(() => SHEET_ORDER.filter((s) => catalog.some((c) => c.sheet === s)), [catalog])
   const jobsOf = (sheetSet: Set<string>) => jobs.filter((j) => sheetSet.has(j.sheet))
@@ -88,6 +92,9 @@ export function RfqCreateModal({ vendors, onClose }: { vendors: { vendor: string
   async function create() {
     if (!title.trim()) { swalError("กรุณาตั้งชื่อรอบ"); return }
     if (!sections.length) { swalError("เลือกอย่างน้อย 1 ส่วน (ค่าแรง/อะไหล่)"); return }
+    if (!deadline) { swalError("กรุณาเลือกวันปิดรับ"); return }
+    if (deadline < bkkToday()) { swalError("วันปิดรับต้องไม่ก่อนวันนี้"); return }
+    if (catState !== "ok") { swalError("ยังโหลดรายการชีตไม่เสร็จ รอสักครู่หรือปิดแล้วเปิดใหม่"); return }
     setBusy(true)
     try {
       const r = await fetch("/api/rfq", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, deadline, invites: vendors.map((v) => ({ vendor: v.isNew ? newName.trim() : v.vendor, ...(v.isNew ? { newVendor: true } : {}), sheets: [...sheets[v.vendor]], sections, jobCodes: pickInfo(v.vendor).codes, customJobs: (custom[v.vendor] ?? []).filter((c) => sheets[v.vendor].has(c.sheet)) })) }) })
@@ -98,26 +105,32 @@ export function RfqCreateModal({ vendors, onClose }: { vendors: { vendor: string
   }
   const isNewRound = vendors.some((v) => v.isNew)
   const lineText = (c: Created) => `เรียน ${c.vendor || "ผู้ประกอบการ"}\nMena Transport ขอเชิญเสนอราคา ${title}\nกรอกได้ที่ลิงก์นี้ (เปิดจากมือถือได้ ไม่ต้องสมัคร${isNewRound ? " เปิดลิงก์แล้วกรอกชื่ออู่ของท่านก่อน" : ""}): ${c.url}\nปิดรับ ${thDate(deadline)}\nขอบคุณครับ/ค่ะ — ฝ่ายจัดซื้อ`
-  const copy = (t: string) => { void navigator.clipboard.writeText(t); swalToast("success", "คัดลอกแล้ว") }
+  const copy = async (t: string) => {
+    try { await navigator.clipboard.writeText(t); swalToast("success", "คัดลอกแล้ว") }
+    catch { swalError("คัดลอกไม่สำเร็จ ลองลากคลุมลิงก์แล้วกด Ctrl+C แทน") }
+  }
+  const close = () => { if (!busy) onClose() }
   const inp = { ...mitr, padding: "8px 10px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13 }
   return (
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.35)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+    <div onClick={close} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.35)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div onClick={(e) => e.stopPropagation()} style={{ ...mitr, background: "#fff", borderRadius: 14, padding: 18, width: "100%", maxWidth: 960, maxHeight: "90vh", overflow: "auto" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
           <div style={{ fontSize: 17, fontWeight: 600 }}>{created ? `สร้างลิงก์แล้ว ${created.length} อู่` : isNewRound ? "ขอราคา — อู่ใหม่ (ยังไม่อยู่ใน AVL)" : `ขอราคา — ${vendors.length} อู่`}</div>
-          <button onClick={onClose} style={{ marginLeft: "auto", border: "none", background: "transparent", cursor: "pointer" }}><X size={18} /></button>
+          <button onClick={close} aria-label="ปิด" title="ปิด" style={{ marginLeft: "auto", border: "none", background: "transparent", cursor: "pointer" }}><X size={18} /></button>
         </div>
         {!created ? (
           <>
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "end", marginBottom: 12 }}>
               <label style={{ flex: 2, minWidth: 220 }}><div style={{ fontSize: 12, fontWeight: 600 }}>ชื่อรอบ</div><input value={title} onChange={(e) => setTitle(e.target.value)} style={{ ...inp, width: "100%", boxSizing: "border-box" }} maxLength={120} /></label>
-              <label><div style={{ fontSize: 12, fontWeight: 600 }}>ปิดรับ</div><input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} style={inp} /></label>
+              <label><div style={{ fontSize: 12, fontWeight: 600 }}>ปิดรับ</div><input type="date" value={deadline} min={bkkToday()} onChange={(e) => setDeadline(e.target.value)} style={inp} /></label>
               <div><div style={{ fontSize: 12, fontWeight: 600 }}>ส่วนที่ให้เสนอ</div>
                 {(["labour", "parts"] as const).map((s) => <label key={s} style={{ marginRight: 12, fontSize: 13 }}><input type="checkbox" checked={sections.includes(s)} onChange={(e) => setSections((c) => e.target.checked ? [...new Set([...c, s])] : c.filter((x) => x !== s))} /> {s === "labour" ? "ค่าแรง" : "อะไหล่"}</label>)}
               </div>
             </div>
             {isNewRound && <div style={{ fontSize: 12.5, color: "#92400E", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 8, padding: "8px 10px", marginBottom: 8 }}>ลิงก์สำหรับอู่ที่ยังไม่อยู่ใน AVL (ยังไม่เปิดเครดิต) · อู่จะกรอกชื่ออู่ของตัวเองตอนเปิดลิงก์ · ติ๊กชีตที่อยากให้เสนอราคาในตารางด้านล่าง · ราคาที่ได้ใช้เทียบได้เหมือนอู่อื่น แต่ระบบจะไม่เพิ่มอู่นี้เข้า AVL ให้เอง</div>}
             <div style={{ fontSize: 12, color: "#6B7C72", marginBottom: 6 }}>ค่าตั้งต้นของชีตมาจากช่องที่ติ๊กในตารางความสามารถ · SVC (งานพื้นฐาน) ให้ทุกอู่ · คลิก ✓ เพื่อเพิ่ม/ลดทั้งชีต · <b>คลิกตัวเลขใต้ ✓ (เช่น 28/28) เพื่อเลือกส่งเฉพาะบางงาน</b></div>
+            {catState === "loading" && <div style={{ fontSize: 12.5, color: "#9AA8A0", marginBottom: 6 }}>กำลังโหลดรายการชีต…</div>}
+            {catState === "error" && <div style={{ fontSize: 12.5, color: "#B91C1C", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 8, padding: "8px 10px", marginBottom: 6 }}>โหลดรายการชีตไม่สำเร็จ ปิดหน้าต่างนี้แล้วเปิดใหม่อีกครั้ง</div>}
             <div style={{ overflowX: "auto", border: "1px solid #E5E7EB", borderRadius: 10 }}>
               <table style={{ borderCollapse: "collapse", fontSize: 12, minWidth: 760 }}>
                 <thead><tr style={{ background: "#F6FAF7" }}>
@@ -189,7 +202,7 @@ export function RfqCreateModal({ vendors, onClose }: { vendors: { vendor: string
                                       <div key={idx} style={{ display: "flex", gap: 6, alignItems: "flex-start", fontSize: 11.5, padding: "3px 6px", marginTop: 2, background: "#FFFBEB", borderRadius: 6 }}>
                                         <span style={{ color: "#B45309", fontWeight: 700 }}>+</span>
                                         <span style={{ flex: 1 }}>{c.name}{c.scope && <span style={{ display: "block", color: "#92400E" }}>ขอบเขต: {c.scope}</span>}{c.tierCriteria && <span style={{ display: "block", color: "#92400E" }}>เกณฑ์: {c.tierCriteria}</span>}</span>
-                                        <button type="button" onClick={() => removeCustom(v.vendor, idx)} title="ลบหัวข้อนี้" style={{ border: "none", background: "transparent", color: "#B91C1C", cursor: "pointer", fontSize: 12 }}>✕</button>
+                                        <button type="button" onClick={() => removeCustom(v.vendor, idx)} title="ลบหัวข้อนี้" aria-label={`ลบหัวข้อ ${c.name}`} style={{ border: "none", background: "transparent", color: "#B91C1C", cursor: "pointer", fontSize: 12 }}>✕</button>
                                       </div>
                                     ))}
                                     {(() => {
@@ -219,23 +232,23 @@ export function RfqCreateModal({ vendors, onClose }: { vendors: { vendor: string
               </table>
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
-              <button onClick={onClose} style={{ ...inp, background: "#fff", cursor: "pointer" }}>ยกเลิก</button>
-              <button disabled={busy} onClick={() => void create()} style={{ ...mitr, padding: "8px 16px", borderRadius: 8, border: "none", background: "#1B8C4B", color: "#fff", fontWeight: 600, cursor: "pointer", opacity: busy ? .6 : 1 }}>สร้างลิงก์</button>
+              <button onClick={close} disabled={busy} style={{ ...inp, background: "#fff", cursor: busy ? "not-allowed" : "pointer" }}>ยกเลิก</button>
+              <button disabled={busy || catState !== "ok"} onClick={() => void create()} style={{ ...mitr, display: "inline-flex", gap: 6, alignItems: "center", padding: "8px 16px", borderRadius: 8, border: "none", background: "#1B8C4B", color: "#fff", fontWeight: 600, cursor: busy ? "wait" : catState !== "ok" ? "not-allowed" : "pointer", opacity: busy || catState !== "ok" ? .6 : 1 }}>{busy && <Loader2 size={14} className="animate-spin" />}{busy ? "กำลังสร้าง…" : "สร้างลิงก์"}</button>
             </div>
           </>
         ) : (
           <>
             <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-              <button onClick={() => copy(created.map(lineText).join("\n\n"))} style={{ ...mitr, display: "inline-flex", gap: 6, alignItems: "center", padding: "8px 14px", borderRadius: 8, border: "none", background: "#1B8C4B", color: "#fff", fontWeight: 600, cursor: "pointer" }}><Copy size={14} /> คัดลอกข้อความ LINE ทั้งหมด</button>
-              <Link href="/rfq" style={{ ...inp, textDecoration: "none", color: "#14271C" }}>ไปหน้าใบขอราคาอู่</Link>
+              <button onClick={() => void copy(created.map(lineText).join("\n\n"))} style={{ ...mitr, display: "inline-flex", gap: 6, alignItems: "center", padding: "8px 14px", borderRadius: 8, border: "none", background: "#1B8C4B", color: "#fff", fontWeight: 600, cursor: "pointer" }}><Copy size={14} /> คัดลอกข้อความ LINE ทั้งหมด</button>
+              <Link href="/rfq" onClick={onClose} style={{ ...inp, textDecoration: "none", color: "#14271C" }}>ไปหน้าใบขอราคาอู่</Link>
             </div>
             {created.map((c) => (
               <div key={c.id} style={{ border: "1px solid #E5E7EB", borderRadius: 10, padding: 10, marginBottom: 8 }}>
                 <div style={{ fontWeight: 600 }}>{c.vendor || "อู่ใหม่ (อู่กรอกชื่อเองตอนเปิดลิงก์)"}</div>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4 }}>
                   <code style={{ fontSize: 12, background: "#F6FAF7", padding: "4px 8px", borderRadius: 6, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.url}</code>
-                  <button onClick={() => copy(c.url)} style={{ ...inp, cursor: "pointer" }}>ลิงก์</button>
-                  <button onClick={() => copy(lineText(c))} style={{ ...inp, cursor: "pointer" }}>ข้อความ LINE</button>
+                  <button onClick={() => void copy(c.url)} style={{ ...inp, cursor: "pointer" }}>ลิงก์</button>
+                  <button onClick={() => void copy(lineText(c))} style={{ ...inp, cursor: "pointer" }}>ข้อความ LINE</button>
                 </div>
               </div>
             ))}

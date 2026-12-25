@@ -12,6 +12,9 @@ import { attachGarageId } from "@/lib/atms-garage"
 const DB   = process.env.MONGO_DB ?? "master_data"
 const COLL = "repair_external"
 
+// ช่องค้นหาพิมพ์อะไรมาก็ได้ — กันตัวอักษรพิเศษของ regex เช่น "(" "+" ทำให้ query พังเป็น 500
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 /** สถานะต้องอยู่ใน workflow ของประเภทงานนั้น — คืนข้อความ error ถ้าไม่ผ่าน (null = ผ่าน) */
 export function validateStatus(jobType: string, status: string): string | null {
   if (!status) return null
@@ -80,7 +83,7 @@ export async function GET(req: NextRequest) {
   const plate    = searchParams.get("plate")?.trim()    ?? ""
   const dateFrom = searchParams.get("dateFrom")?.trim() ?? ""
   const dateTo   = searchParams.get("dateTo")?.trim()   ?? ""
-  const limit    = Math.min(parseInt(searchParams.get("limit") ?? "500"), 2000)
+  const limit    = Math.min(Math.max(parseInt(searchParams.get("limit") ?? "500") || 500, 1), 2000)
 
   const client = await clientPromise
   const col    = client.db(DB).collection(COLL)
@@ -97,22 +100,23 @@ export async function GET(req: NextRequest) {
   if (fleet)     filter.fleet     = fleet
   if (createdBy) filter.createdBy = createdBy
   if (editedBy)  filter.editedBy  = editedBy
-  if (plate)  filter.plate  = { $regex: plate, $options: "i" }
+  if (plate)  filter.plate  = { $regex: escapeRegex(plate), $options: "i" }
   if (dateFrom || dateTo) {
     filter.receivedDate = {}
     if (dateFrom) filter.receivedDate.$gte = dateFrom
     if (dateTo)   filter.receivedDate.$lte = dateTo
   }
   if (q) {
+    const rx = escapeRegex(q)
     filter["$or"] = [
-      { mrNo:    { $regex: q, $options: "i" } },
-      { plate:   { $regex: q, $options: "i" } },
-      { fleetNo: { $regex: q, $options: "i" } },
-      { symptom: { $regex: q, $options: "i" } },
-      { garage:  { $regex: q, $options: "i" } },
-      { prCode:  { $regex: q, $options: "i" } },
-      { poCode:  { $regex: q, $options: "i" } },
-      { note:    { $regex: q, $options: "i" } },
+      { mrNo:    { $regex: rx, $options: "i" } },
+      { plate:   { $regex: rx, $options: "i" } },
+      { fleetNo: { $regex: rx, $options: "i" } },
+      { symptom: { $regex: rx, $options: "i" } },
+      { garage:  { $regex: rx, $options: "i" } },
+      { prCode:  { $regex: rx, $options: "i" } },
+      { poCode:  { $regex: rx, $options: "i" } },
+      { note:    { $regex: rx, $options: "i" } },
     ]
   }
 
@@ -127,10 +131,14 @@ export async function GET(req: NextRequest) {
 
 // POST /api/repair-external — เพิ่มรายการซ่อมใหม่
 export async function POST(req: NextRequest) {
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง ลองใหม่อีกครั้ง" }, { status: 400 })
   const doc  = await attachGarageId(buildDoc(body))
   if (!doc.plate)  return NextResponse.json({ error: "กรุณาระบุทะเบียนรถ" }, { status: 400 })
   if (!doc.status) return NextResponse.json({ error: "กรุณาเลือกสถานะ" }, { status: 400 })
+  // ใบใหม่ต้องใช้สถานะใน workflow ของประเภทงานนั้น (กติกาเดียวกับ POST /sync)
+  const statusErr = validateStatus(doc.jobType, doc.status)
+  if (statusErr) return NextResponse.json({ error: statusErr }, { status: 400 })
   const dateErr = badDateError(doc)
   if (dateErr) return NextResponse.json({ error: dateErr }, { status: 400 })
 

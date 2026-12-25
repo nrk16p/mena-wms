@@ -35,6 +35,9 @@ const TABS: { key: Action; label: string; hint: string; cls: string }[] = [
   { key: "old",      label: "ก่อนปี 69 / ไม่พบใน ATMS", hint: "เลข DD ไม่มีใน ATMS (ข้อมูล ATMS เริ่มปี 69) — ข้าม",                       cls: "border-gray-200 bg-white text-gray-500 dark:border-white/10 dark:bg-transparent dark:text-gray-400" },
 ]
 const SHOW_MAX = 300
+// fetch ล้มระดับเครือข่ายโยน TypeError ("Failed to fetch") — แปลเป็นภาษาคนก่อนโชว์
+const errText = (e: unknown, fallback: string) =>
+  e instanceof TypeError ? "ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่" : e instanceof Error ? e.message : fallback
 const stageLabel = (k: string) => AP_STAGES.find((s) => s.key === k)?.label ?? (k || "—")
 
 export function ApPaymentImportDialog({ onClose, onDone, onRoundFile }: {
@@ -58,9 +61,16 @@ export function ApPaymentImportDialog({ onClose, onDone, onRoundFile }: {
     setSheet(null); setReply(null); setError(""); setFileName(file.name); setQ(""); setTab("pay"); setMonth(null); setView("list")
     setBusy(true)
     try {
-      const XLSX = await import("xlsx")
-      const wb = XLSX.read(await file.arrayBuffer())
-      const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" })
+      // อ่านไฟล์พังให้บอกเป็นภาษาคน — ข้อความจากไลบรารี xlsx เป็นภาษาอังกฤษ
+      let rows: unknown[][]
+      try {
+        const XLSX = await import("xlsx")
+        const wb = XLSX.read(await file.arrayBuffer())
+        rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" })
+      } catch {
+        setError("อ่านไฟล์ไม่สำเร็จ — ต้องเป็นไฟล์ Excel (.xlsx/.xls) รายงานจ่ายชำระเจ้าหนี้")
+        return
+      }
       // ไม่ใช่รายงานจ่ายชำระ = น่าจะเป็นใบปะหน้ารอบโอนแบบเดิม — ไดอะล็อกเดิมตรวจรูปแบบและบอกเหตุผลเองถ้าไม่ใช่
       if (!isApPaymentReport(rows)) { onRoundFile(file); return }
       const parsed = parseApPaymentReport(rows)
@@ -76,7 +86,7 @@ export function ApPaymentImportDialog({ onClose, onDone, onRoundFile }: {
       const first = TABS.find((t) => (data as Reply).summary[t.key] > 0)
       if (first) setTab(first.key)
     } catch (e) {
-      setError(e instanceof Error ? e.message : "อ่านไฟล์ไม่สำเร็จ")
+      setError(errText(e, "ตรวจสอบไม่สำเร็จ"))
     } finally {
       setBusy(false)
     }
@@ -147,20 +157,23 @@ export function ApPaymentImportDialog({ onClose, onDone, onRoundFile }: {
       onDone()
       swalToast("success", `บันทึกแล้ว ${(data as Reply).written ?? 0} ใบ`)
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ")
+      swalError(errText(e, "บันทึกไม่สำเร็จ"))
     } finally {
       setSaving(false)
     }
   }
 
+  // กำลังบันทึกอยู่ห้ามปิด — ปิดกลางทางแล้วไม่รู้ว่าบันทึกไปกี่ใบ
+  const close = () => { if (!saving) onClose() }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={close}>
       <div onClick={(e) => e.stopPropagation()}
         className="flex max-h-[92vh] w-full max-w-6xl flex-col gap-3 overflow-hidden rounded-2xl border border-gray-200/80 bg-white p-4 dark:border-white/10 dark:bg-[#161a23]">
         <div className="flex items-center gap-2">
           <h2 className="text-base font-bold text-[#14271C] dark:text-white" style={mitr}>นำเข้าการจ่าย</h2>
           <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[11px] font-semibold text-teal-800 dark:bg-teal-900/40 dark:text-teal-200">การเงิน</span>
-          <button onClick={onClose} aria-label="ปิด" className="ml-auto rounded-lg p-1.5 hover:bg-gray-100 dark:hover:bg-white/10"><X className="h-4 w-4" /></button>
+          <button onClick={close} aria-label="ปิด" className="ml-auto rounded-lg p-1.5 hover:bg-gray-100 dark:hover:bg-white/10"><X className="h-4 w-4" /></button>
         </div>
 
         <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -278,7 +291,7 @@ export function ApPaymentImportDialog({ onClose, onDone, onRoundFile }: {
                 <span className="text-xs text-gray-500 dark:text-gray-400">{meta.hint}{month !== null ? ` · ${monthLabel(month)}` : ""}</span>
                 <label className="ml-auto flex items-center gap-1.5 rounded-lg border border-gray-200 px-2 py-1 text-sm dark:border-white/10">
                   <Search className="h-3.5 w-3.5 text-gray-400" />
-                  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา DD / ซัพพลายเออร์ / PV / ตั้งหนี้" className="w-60 bg-transparent outline-none" />
+                  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา DD / ซัพพลายเออร์ / PV / ตั้งหนี้" aria-label="ค้นหาในผลตรวจ" className="w-60 bg-transparent outline-none" />
                 </label>
               </div>
 
@@ -353,7 +366,7 @@ export function ApPaymentImportDialog({ onClose, onDone, onRoundFile }: {
               <FileDown className="h-4 w-4" />Export Excel
             </button>
           )}
-          <button onClick={onClose} className={`${reply ? "" : "ml-auto "}rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5`}>ปิด</button>
+          <button onClick={close} disabled={saving} className={`${reply ? "" : "ml-auto "}rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5`}>ปิด</button>
           <button onClick={() => void confirmPaid()} disabled={!(writeCount + pvCount) || saving || busy}
             className="rounded-lg bg-teal-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50">
             {saving ? "กำลังบันทึก…" : `ยืนยันจ่ายแล้ว ${writeCount.toLocaleString()} ใบ${pvCount ? ` + PV ${pvCount.toLocaleString()}` : ""}`}

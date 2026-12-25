@@ -5,7 +5,7 @@ import type { NextRequest } from "next/server"
 import { authOptions } from "@/lib/auth"
 import { atLeast, type Access, type Level } from "@/lib/access-policy"
 import { err, getActor, isResponse, HttpError } from "./http"
-import { ConflictError, type Actor } from "./db"
+import { ConflictError, stampBkk, type Actor } from "./db"
 import { getHubSite, hubCols, listHubMoves, listHubStock, receiveHub, searchHubItems, type HubMove } from "./hub-db"
 
 type Params = URLSearchParams
@@ -228,7 +228,7 @@ export async function hubMovesXlsx(rows: Awaited<ReturnType<typeof hubMovesRows>
     { header: "รหัส", key: "code", width: 16 }, { header: "จำนวน", key: "qty", width: 10 }, { header: "เลขอ้างอิง", key: "ref", width: 20 },
     { header: "โดย", key: "by", width: 26 },
   ]
-  for (const r of rows) ws.addRow({ at: r.at.toISOString(), ty: MOVE_LABEL[r.type], sub: r.vendorName, code: r.skuCode, qty: r.qty, ref: r.refNo, by: r.by.name || r.by.email })
+  for (const r of rows) ws.addRow({ at: stampBkk(new Date(r.at)), ty: MOVE_LABEL[r.type], sub: r.vendorName, code: r.skuCode, qty: r.qty, ref: r.refNo, by: r.by.name || r.by.email })
   ws.getRow(1).font = { bold: true }
   return Buffer.from(await wb.xlsx.writeBuffer())
 }

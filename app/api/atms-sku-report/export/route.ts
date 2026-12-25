@@ -20,7 +20,8 @@ export async function GET(req: NextRequest) {
     const selected = (req.nextUrl.searchParams.get("warehouse") ?? "").split(",").map((s) => s.trim()).filter(Boolean)
 
     const match: Record<string, unknown> = { month }
-    if (selected.length) match.warehouse = { $in: selected }
+    // "ไม่ระบุ" = warehouse ว่างในฐาน (ป้ายเดียวกับที่หน้ารายงานนับให้) — เติม null ด้วย ไม่งั้นได้ไฟล์ว่าง
+    if (selected.length) match.warehouse = { $in: selected.includes("ไม่ระบุ") ? [...selected, null] : selected }
 
     const client = await clientPromise
     const rows = await client.db(DB).collection("atms_sku_add_events")

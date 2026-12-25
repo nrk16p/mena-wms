@@ -8,7 +8,7 @@ import { sanitizeMediaFilename, MEDIA_MAX_BYTES } from "@/lib/media"
 // (presign-api ภายนอกรับเฉพาะรูป — PDF ใช้เส้นทางนี้แทน)
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  if (!session?.user?.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  if (!session?.user?.email) return NextResponse.json({ error: "หลุดจากระบบ เข้าสู่ระบบใหม่อีกครั้ง" }, { status: 401 })
 
   const body = await req.json().catch(() => ({}))
   const filename = String(body.filename ?? "").trim()

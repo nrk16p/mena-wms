@@ -5,7 +5,7 @@ import { authOptions } from "@/lib/auth"
 import clientPromise from "@/lib/mongo"
 import { fetchPrSnapshots } from "@/lib/pr-snapshot"
 import { normalizeImages } from "@/lib/media"
-import { OT_DONE_STATUS, statusFromSnapshot, normalizeOtStatus, cleanLinks } from "@/lib/order-tracking"
+import { OT_DONE_STATUS, OT_STATUSES, statusFromSnapshot, normalizeOtStatus, cleanLinks } from "@/lib/order-tracking"
 import { deptScope, canUseDept } from "@/lib/dept-access"
 import type { Session } from "next-auth"
 
@@ -89,6 +89,14 @@ export async function PUT(req: NextRequest, { params }: Params) {
   }
   if (!set.title) return NextResponse.json({ error: "กรุณาระบุเรื่องที่ขอ" }, { status: 400 })
 
+  // ย้ายเรื่องไปแผนกอื่นได้เฉพาะแผนกในสิทธิ์ตัวเอง (กติกาเดียวกับตอนเปิดเรื่อง)
+  if (set.dept && set.dept !== s(existing.dept)) {
+    const myScope = deptScope(session?.user?.employee, session?.user?.role)
+    if (!canUseDept(myScope, set.dept)) {
+      return NextResponse.json({ error: `เลือกแผนกได้เฉพาะแผนกของตนเอง (${set.dept} อยู่นอกสิทธิ์)` }, { status: 403 })
+    }
+  }
+
   // 1 เรื่อง : 1 PR — เลข PR ห้ามชนกับเรื่องเปิดอยู่เรื่องอื่น
   if (prCode && prCode !== s(existing.prCode)) {
     const dup = await col.findOne({ _id: { $ne: _id }, prCode, status: { $ne: OT_DONE_STATUS } })
@@ -96,7 +104,10 @@ export async function PUT(req: NextRequest, { params }: Params) {
   }
 
   // sync สถานะจาก PR (ถ้ามีเลข) — ไม่มีเลขให้คงสถานะ manual (แจ้งเรื่อง/รับเรื่องแล้ว หรือปิดงาน manual)
-  let status = normalizeOtStatus(s(body.status ?? existing.status), s(existing.acceptedBy))
+  // รับเฉพาะชื่อสถานะที่มีจริง — ค่าแปลก ๆ ให้คงสถานะเดิม
+  const reqStatus = s(body.status)
+  const baseStatus = reqStatus && OT_STATUSES.some((st) => st.value === reqStatus) ? reqStatus : s(existing.status)
+  let status = normalizeOtStatus(baseStatus, s(existing.acceptedBy))
   if (prCode) {
     const snaps = await fetchPrSnapshots(client, [prCode])
     const snap  = snaps.get(prCode) ?? null

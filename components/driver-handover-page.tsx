@@ -4,11 +4,11 @@
 // ข้อมูลคน: Google Sheet Onboarding Mixer (เขียนสถานะ/เบอร์รถกลับได้)
 // ข้อมูลรถ: fleet/current + repair-board/open-jobs (สถานะซ่อมสด)
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   RefreshCw, Search, Truck, UserRound, X, History, CircleAlert, ArrowRight, Filter,
 } from "lucide-react"
-import { swalToast, swalError } from "@/lib/swal"
+import { swalToast, swalError, swalConfirm } from "@/lib/swal"
 import {
   type HandoverData, type HandoverDriver, type HandoverTruck,
   ACTIVE_STATUSES, EDITABLE_STATUSES, driverStatusMeta, truckStepMeta, stepMetaFromLabel, bucketLabel,
@@ -24,6 +24,14 @@ function mondayIso(iso: string): string {
   d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7))
   return d.toISOString().slice(0, 10)
 }
+
+/** อ่าน JSON จาก response แบบไม่พัง — เซิร์ฟเวอร์ตอบ HTML/ว่าง (เช่น หมดเวลา, ล็อกอินหลุด) ได้ null */
+async function readJson(res: Response): Promise<{ ok?: boolean; error?: string; [k: string]: unknown } | null> {
+  try { return await res.json() } catch { return null }
+}
+
+/** สถานะที่ทำให้คนหลุดจากคิวส่งมอบ + ลงวันออกในชีต — ถามก่อนบันทึก */
+const LEAVE_STATUSES = ["ลาออก", "ปลด", "ยกเลิกฝึกงาน", "สละสิทธิ์"]
 
 const isActive = (st: string) => (ACTIVE_STATUSES as readonly string[]).includes(st)
 
@@ -91,7 +99,7 @@ function Modal({ title, onClose, children, wide }: {
       >
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-[15px] font-bold text-[#14271C] dark:text-white">{title}</h3>
-          <button onClick={onClose} className="rounded-full p-1.5 text-[#6B7C72] hover:bg-[#EAF6EE] dark:text-white/60 dark:hover:bg-white/10">
+          <button onClick={onClose} aria-label="ปิด" title="ปิด" className="rounded-full p-1.5 text-[#6B7C72] hover:bg-[#EAF6EE] dark:text-white/60 dark:hover:bg-white/10">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -147,24 +155,25 @@ export function DriverHandoverPage() {
   const [statusFor, setStatusFor] = useState<HandoverDriver | null>(null) // เปิด modal อัปเดตสถานะ
   const [timelineFor, setTimelineFor] = useState<{ plate: string; label: string } | null>(null)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false) // กันกดยืนยันซ้ำก่อนปุ่มจะ disable ทัน
 
-  const load = useCallback(() => {
-    setLoading(true)
+  const fetchData = useCallback(() => {
     fetch("/api/driver-handover")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.ok) { setData(d); setLoadError("") }
-        else setLoadError(d?.error ?? "โหลดข้อมูลไม่สำเร็จ")
+      .then(async (r) => {
+        const d = await readJson(r)
+        if (r.ok && d?.ok) { setData(d as unknown as HandoverData); setLoadError("") }
+        else setLoadError(`โหลดข้อมูลไม่สำเร็จ${d?.error ? ` — ${d.error}` : ` (รหัส ${r.status})`} · ลองกดรีเฟรชอีกครั้ง`)
       })
-      .catch((e) => setLoadError(String(e)))
+      .catch(() => setLoadError("ต่อเซิร์ฟเวอร์ไม่ได้ · เช็กอินเทอร์เน็ตแล้วกดรีเฟรชอีกครั้ง"))
       .finally(() => setLoading(false))
   }, [])
-  useEffect(() => { load() }, [load])
+  const load = useCallback(() => { setLoading(true); fetchData() }, [fetchData])
+  useEffect(() => { fetchData() }, [fetchData])
   // เปิดโมดัลให้คนใหม่ = เริ่มจากดูทุกสถานะเสมอ
-  useEffect(() => { setPickSubs(new Set()) }, [pickFor])
+  const openPicker = (d: HandoverDriver) => { setPickFor(d); setPickAllFleet(false); setPickSubs(new Set()) }
 
-  const drivers = data?.drivers ?? []
-  const trucks = data?.trucks ?? []
+  const drivers = useMemo(() => data?.drivers ?? [], [data])
+  const trucks = useMemo(() => data?.trucks ?? [], [data])
 
   /* ---------- แผนรายสัปดาห์: คนในช่วงนั้นแยกตามสถานะรถ ✅เสร็จ 🔧ซ่อมอยู่ 🚫ไม่มีรถ ---------- */
   const weeklyPlan = useMemo(() => {
@@ -364,8 +373,9 @@ export function DriverHandoverPage() {
 
   /* ---------- actions ---------- */
   const doAssign = async (t: HandoverTruck) => {
-    if (!pickFor || saving) return
+    if (!pickFor || savingRef.current) return
     if (t.reservedBy) { swalError(`รถ ${t.trucknum} ถูกจองให้ ${t.reservedBy} แล้ว`); return }
+    savingRef.current = true
     setSaving(true)
     try {
       const res = await fetch("/api/driver-handover", {
@@ -375,16 +385,26 @@ export function DriverHandoverPage() {
           trucknum: t.trucknum, plate: t.plate,
         }),
       })
-      const d = await res.json()
-      if (!res.ok) { swalError(d?.error ?? "บันทึกไม่สำเร็จ"); return }
+      const d = await readJson(res)
+      if (!res.ok || !d?.ok) { swalError(d?.error ?? `บันทึกไม่สำเร็จ (รหัส ${res.status}) ลองใหม่อีกครั้ง`); return }
       swalToast("success", `ยืนยันรถ ${t.trucknum} ให้ ${pickFor.name} แล้ว — บันทึกลงชีตเรียบร้อย`)
       setPickFor(null)
       load()
-    } finally { setSaving(false) }
+    } catch {
+      swalError("ต่อเซิร์ฟเวอร์ไม่ได้ ยังไม่ได้บันทึก ลองใหม่อีกครั้ง")
+    } finally { savingRef.current = false; setSaving(false) }
   }
 
   const doUpdateStatus = async (toStatus: string, note: string) => {
-    if (!statusFor || saving) return
+    if (!statusFor || savingRef.current) return
+    if (LEAVE_STATUSES.includes(toStatus)) {
+      const ok = await swalConfirm(
+        `เปลี่ยน ${statusFor.name} เป็น "${toStatus}"?`,
+        "ชีตจะลงวันที่ออกเป็นวันนี้ และชื่อนี้จะหายจากคิวส่งมอบ",
+      )
+      if (!ok.isConfirmed) return
+    }
+    savingRef.current = true
     setSaving(true)
     try {
       const res = await fetch("/api/driver-handover", {
@@ -394,12 +414,14 @@ export function DriverHandoverPage() {
           fromStatus: statusFor.status, toStatus, note,
         }),
       })
-      const d = await res.json()
-      if (!res.ok) { swalError(d?.error ?? "บันทึกไม่สำเร็จ"); return }
+      const d = await readJson(res)
+      if (!res.ok || !d?.ok) { swalError(d?.error ?? `บันทึกไม่สำเร็จ (รหัส ${res.status}) ลองใหม่อีกครั้ง`); return }
       swalToast("success", `อัปเดต ${statusFor.name} → ${toStatus} แล้ว`)
       setStatusFor(null)
       load()
-    } finally { setSaving(false) }
+    } catch {
+      swalError("ต่อเซิร์ฟเวอร์ไม่ได้ ยังไม่ได้บันทึก ลองใหม่อีกครั้ง")
+    } finally { savingRef.current = false; setSaving(false) }
   }
 
   /* ================================================================ */
@@ -413,7 +435,7 @@ export function DriverHandoverPage() {
             <h1 className="text-[20px] font-bold text-[#14271C] dark:text-white">ส่งมอบรถ พจส.ใหม่ 🚛</h1>
             <p className="text-[12.5px] text-[#6B7C72] dark:text-white/50">
               จับคู่คนขับใหม่กับรถให้พร้อมตรงกัน · คนจากชีต Onboarding · สถานะรถสดจาก Mena-Next
-              {data && <> · อัปเดต {new Date(data.fetchedAt).toLocaleTimeString("th-TH")}</>}
+              {data && <> · อัปเดต {new Date(data.fetchedAt).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok" })}</>}
             </p>
           </div>
           <button
@@ -568,7 +590,7 @@ export function DriverHandoverPage() {
               ? "bg-amber-500 text-white"
               : "bg-white text-amber-600 ring-1 ring-amber-200 hover:bg-amber-50 dark:bg-white/5 dark:text-amber-300 dark:ring-amber-500/30"}`}
           >🚨 ยังไม่มีรถ ({noTruckCount})</button>
-          {staleCount > 0 && (
+          {(staleCount > 0 || staleOnly) && (
             <button
               onClick={() => setStaleOnly(!staleOnly)}
               title="ครบกำหนดฝึกงานแล้ว แต่สถานะในชีตยังไม่ถูกอัปเดต — กดดูรายชื่อแล้วอัปเดตสถานะได้เลย"
@@ -577,7 +599,7 @@ export function DriverHandoverPage() {
                 : "bg-white text-orange-600 ring-1 ring-orange-200 hover:bg-orange-50 dark:bg-white/5 dark:text-orange-300 dark:ring-orange-500/30"}`}
             >⏰ ครบฝึกแต่สถานะค้าง ({staleCount})</button>
           )}
-          {blankCustCount > 0 && (
+          {(blankCustCount > 0 || blankCustOnly) && (
             <button
               onClick={() => setBlankCustOnly(!blankCustOnly)}
               title="ช่องลูกค้าในชีตว่าง — จับคู่รถไม่ได้จนกว่าจะเติมข้อมูล"
@@ -603,13 +625,16 @@ export function DriverHandoverPage() {
             </button>
           )}
           <select
-            value={filterFleet}
+            value={filterFleet} aria-label="กรองตามฟลีท"
             onChange={(e) => setFilterFleet(e.target.value)}
             className={`ml-auto rounded-full border py-1.5 pl-3 pr-8 text-[12.5px] font-semibold outline-none focus:border-[#1B8C4B] ${filterFleet
               ? "border-[#1B8C4B] bg-[#EAF6EE] text-[#1B8C4B] dark:border-emerald-400/50 dark:bg-emerald-500/10 dark:text-emerald-300"
               : "border-[#EEF2F0] bg-white text-[#6B7C72] dark:border-white/10 dark:bg-white/5 dark:text-white/60"}`}
           >
             <option value="">ทุกฟลีท</option>
+            {filterFleet && !fleetOptions.some(([f]) => f === filterFleet) && (
+              <option value={filterFleet}>{filterFleet}</option>
+            )}
             {fleetOptions.map(([f, n]) => (
               <option key={f} value={f}>{f}{n > 0 ? ` (${n} คน)` : ""}</option>
             ))}
@@ -618,6 +643,7 @@ export function DriverHandoverPage() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9AA8A0]" />
             <input
               value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ / รหัส / แพล้นท์ / เบอร์รถ"
+              aria-label="ค้นหาชื่อ รหัส แพล้นท์ หรือเบอร์รถ"
               className="w-64 rounded-full border border-[#EEF2F0] bg-white py-1.5 pl-9 pr-3 text-[12.5px] text-[#14271C] outline-none focus:border-[#1B8C4B] dark:border-white/10 dark:bg-white/5 dark:text-white"
             />
           </div>
@@ -642,7 +668,7 @@ export function DriverHandoverPage() {
               const ss = subStatusMeta(t.subStatus, t.subStatusLabel)
               const waitingHere = waitingNoTruckByFleet.get(t.fleetKey) ?? 0
               return (
-                <div key={t.plate}
+                <div key={t.plate || t.trucknum}
                   className="grid min-w-[860px] items-center gap-3 border-b border-[#F1F5F2] px-4 py-3 text-[12.5px] last:border-0 dark:border-white/5"
                   style={{ gridTemplateColumns: "90px 120px 0.8fr 0.6fr 1fr 1.1fr 0.8fr 1fr 110px" }}>
                   <div className="font-mono text-[13px] font-bold text-[#14271C] dark:text-white">{t.trucknum}</div>
@@ -686,8 +712,11 @@ export function DriverHandoverPage() {
           {loading && !data && (
             <div className="px-4 py-10 text-center text-[13px] text-[#9AA8A0]">กำลังโหลดข้อมูลจากชีต + Mena-Next…</div>
           )}
-          {!loading && shownDrivers.length === 0 && (
-            <div className="px-4 py-10 text-center text-[13px] text-[#9AA8A0]">ไม่พบรายการตามเงื่อนไข</div>
+          {!loading && !data && loadError && (
+            <div className="px-4 py-10 text-center text-[13px] text-[#9AA8A0]">ยังโหลดรายชื่อไม่ได้ — กดรีเฟรชด้านบน</div>
+          )}
+          {!loading && data && shownDrivers.length === 0 && (
+            <div className="px-4 py-10 text-center text-[13px] text-[#9AA8A0]">ไม่พบรายการตามเงื่อนไข — ลองล้างตัวกรองหรือคำค้น</div>
           )}
 
           {shownDrivers.map((d) => {
@@ -761,7 +790,7 @@ export function DriverHandoverPage() {
                 <div className="flex justify-end gap-1.5">
                   {isActive(d.status) && (
                     <button
-                      onClick={() => { setPickFor(d); setPickAllFleet(false) }}
+                      onClick={() => openPicker(d)}
                       className="inline-flex items-center gap-1 rounded-full bg-[#1B8C4B] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:opacity-90"
                     ><Truck className="h-3 w-3" /> {d.truckNum ? "เปลี่ยนรถ" : "เลือกรถ"}</button>
                   )}
@@ -782,7 +811,7 @@ export function DriverHandoverPage() {
 
       {/* ---------- modal เลือกรถ ---------- */}
       {pickFor && (
-        <Modal wide title={`เลือกรถให้ ${pickFor.name} · ${pickFor.fleetKey} · ${pickFor.site}`} onClose={() => setPickFor(null)}>
+        <Modal wide title={`เลือกรถให้ ${pickFor.name} · ${pickFor.fleetKey}${pickFor.site ? ` · ${pickFor.site}` : ""}`} onClose={() => setPickFor(null)}>
           <div className="mb-3 flex items-center justify-between">
             <div className="text-[12px] text-[#6B7C72] dark:text-white/50">
               {pickFor.status === "รอรับรถ" ? `รอมาแล้ว ${pickFor.waitDays} วัน` : pickFor.trainDue ? `ครบฝึก ${pickFor.trainDue}` : ""}
@@ -835,7 +864,7 @@ export function DriverHandoverPage() {
               const m = truckStepMeta(t)
               const ss = subStatusMeta(t.subStatus, t.subStatusLabel)
               return (
-                <div key={t.plate}
+                <div key={t.plate || t.trucknum}
                   className={`rounded-[12px] border px-3.5 py-2.5 ${t.reservedBy
                     ? "border-[#F1F5F2] bg-[#FAFBFA] opacity-60 dark:border-white/5 dark:bg-white/[0.02]"
                     : "border-[#EEF2F0] bg-white hover:border-[#1B8C4B]/40 dark:border-white/10 dark:bg-white/[0.04]"}`}>
@@ -873,7 +902,7 @@ export function DriverHandoverPage() {
                         <button
                           onClick={() => doAssign(t)} disabled={saving}
                           className="inline-flex items-center gap-1 rounded-full bg-[#1B8C4B] px-3 py-1.5 text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
-                        >ยืนยัน <ArrowRight className="h-3 w-3" /></button>
+                        >{saving ? <><RefreshCw className="h-3 w-3 animate-spin" /> กำลังบันทึก…</> : <>ยืนยัน <ArrowRight className="h-3 w-3" /></>}</button>
                       )}
                     </div>
                   </div>
@@ -934,7 +963,7 @@ function StatusModal({ driver, saving, onClose, onSave }: {
         })}
       </div>
       <input
-        value={note} onChange={(e) => setNote(e.target.value)} placeholder="หมายเหตุ (ถ้ามี)"
+        value={note} onChange={(e) => setNote(e.target.value)} placeholder="หมายเหตุ (ถ้ามี)" aria-label="หมายเหตุ"
         className="mb-4 w-full rounded-[10px] border border-[#EEF2F0] bg-white px-3 py-2 text-[12.5px] text-[#14271C] outline-none focus:border-[#1B8C4B] dark:border-white/10 dark:bg-white/5 dark:text-white"
       />
       {toStatus === "รับรถแล้ว" && !driver.truckNum && (
@@ -947,7 +976,7 @@ function StatusModal({ driver, saving, onClose, onSave }: {
         <button
           onClick={() => onSave(toStatus, note)} disabled={saving || toStatus === driver.status}
           className="rounded-full bg-[#1B8C4B] px-4 py-2 text-[13px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
-        >{saving ? "กำลังบันทึก…" : "บันทึกลงชีต"}</button>
+        >{saving ? <span className="inline-flex items-center gap-1.5"><RefreshCw className="h-3.5 w-3.5 animate-spin" /> กำลังบันทึก…</span> : "บันทึกลงชีต"}</button>
       </div>
     </Modal>
   )
@@ -960,9 +989,11 @@ function TimelineModal({ plate, label, onClose }: { plate: string; label: string
   const [loading, setLoading] = useState(true)
   useEffect(() => {
     fetch(`/api/driver-handover/timeline?plate=${encodeURIComponent(plate)}`)
-      .then((r) => r.json())
-      .then((d) => setTl(d?.ok ? d.data : { error: d?.error }))
-      .catch((e) => setTl({ error: String(e) }))
+      .then(async (r) => {
+        const d = await readJson(r)
+        setTl(r.ok && d?.ok ? d.data : { error: `โหลดประวัติซ่อมไม่สำเร็จ${d?.error ? ` — ${d.error}` : ` (รหัส ${r.status})`}` })
+      })
+      .catch(() => setTl({ error: "ต่อเซิร์ฟเวอร์ไม่ได้ ลองปิดแล้วเปิดใหม่อีกครั้ง" }))
       .finally(() => setLoading(false))
   }, [plate])
 
@@ -974,9 +1005,12 @@ function TimelineModal({ plate, label, onClose }: { plate: string; label: string
       {!loading && !tl?.error && (
         <>
           <div className="mb-3 text-[12.5px] text-[#6B7C72] dark:text-white/60">
-            {items.length} งานซ่อมปี {new Date().getFullYear()}
-            {tl?.total_repair_amount ? <> · ยอดซ่อมรวม {Number(tl.total_repair_amount).toLocaleString()} บาท</> : null}
+            {items.length} งานซ่อมปี {todayIso().slice(0, 4)}
+            {tl?.total_repair_amount ? <> · ยอดซ่อมรวม {Number(tl.total_repair_amount).toLocaleString("th-TH", { maximumFractionDigits: 2 })} บาท</> : null}
           </div>
+          {items.length === 0 && (
+            <div className="py-6 text-center text-[13px] text-[#9AA8A0]">ยังไม่มีงานซ่อมของคันนี้ในปีนี้</div>
+          )}
           <div className="space-y-2">
             {[...items].reverse().map((mr: any) => (
               <div key={mr.code} className="rounded-[12px] border border-[#EEF2F0] px-3.5 py-2.5 dark:border-white/10">

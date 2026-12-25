@@ -37,7 +37,8 @@ export async function GET(req: NextRequest) {
   // ?q=... → ค้นหารายการ (autocomplete ทะเบียน/เบอร์รถ) จาก vehicle_daily + เติมด้วยรถร่วมของ mena-partner
   const q = req.nextUrl.searchParams.get("q")?.trim() ?? ""
   if (q) {
-    const limit = Math.min(parseInt(req.nextUrl.searchParams.get("limit") ?? "20"), 50)
+    const rawLimit = parseInt(req.nextUrl.searchParams.get("limit") ?? "20")
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 50) : 20
     const rx = looseRegex(q)
     const rows = await col
       .find({ $or: [{ "ทะเบียน": rx }, { "เบอร์รถ": rx }] })

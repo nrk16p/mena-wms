@@ -22,6 +22,7 @@ const CHG_COLL  = "tire_change"
 
 const REJECT_AFTER_DAYS = 30
 const REJECT_AFTER_MS   = REJECT_AFTER_DAYS * 86_400_000
+const BKK_OFFSET_MS     = 7 * 3_600_000
 
 const ATMS_ACTOR         = "ระบบ (ATMS)"
 const AUTO_REJECT_ACTOR  = "ระบบ"
@@ -244,8 +245,11 @@ export async function autoResolveTireRequests(opts: AutoResolveOptions = {}): Pr
       const appt = itemAppointment(afterClose, it, doc.appointmentDate)
       const apptDate = appt ? asDate(appt) : null
       if (apptDate) {
-        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-        if (apptDate.getTime() >= todayStart.getTime()) return it // ยังรอถึงวันนัด — ไม่แตะ
+        // ต้นวันตามเวลาไทย — server (Vercel) เป็น UTC ถ้าใช้ getDate() ตรง ๆ หลัง 07:00 น.
+        // นัด "วันนี้" (เก็บเป็นเที่ยงคืนไทย = 17:00 UTC เมื่อวาน) จะถูกมองว่าเลยวันนัดแล้วโดนปฏิเสธ
+        const bkkNow     = new Date(now.getTime() + BKK_OFFSET_MS)
+        const todayStart = Date.UTC(bkkNow.getUTCFullYear(), bkkNow.getUTCMonth(), bkkNow.getUTCDate()) - BKK_OFFSET_MS
+        if (apptDate.getTime() >= todayStart) return it // ยังรอถึงวันนัด — ไม่แตะ
       }
 
       touched = true

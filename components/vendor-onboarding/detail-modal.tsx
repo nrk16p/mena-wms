@@ -24,6 +24,9 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "history", label: "ประวัติ" },
 ]
 
+/** swal ช่อง html แสดงเป็น HTML — ชื่อบริษัทมาจากฟอร์มสาธารณะ ต้อง escape ก่อน (กันสคริปต์แฝง) */
+const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
+
 /** บทบาทนี้กด action นี้ได้ไหม — reject: reviewer หรือ approver */
 function roleCan(roles: ActorRole[], a: OnboardingAction) {
   const need = ACTIONS[a].role
@@ -118,23 +121,29 @@ function Detail({ id, initial, doc0, threshold, onClose, onChanged }: {
   const pending = useRef<ScoreItem[] | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirty = useRef(false)
+  // บันทึกทีละรอบ — ถ้ายิงซ้อนกัน server จะเห็นว่าใบถูกแก้ระหว่างทาง (409) แล้วคะแนนไม่ถูกบันทึก
+  const inflight = useRef<Promise<void>>(Promise.resolve())
 
-  const flush = useCallback(async () => {
+  const flush = useCallback(() => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null }
-    const s = pending.current
-    if (!s) return
-    pending.current = null
-    setSave((x) => ({ ...x, state: "saving" }))
-    try {
-      const r = await patchScores(id, s)
-      if (r?.doc) setDoc((d) => ({ ...d, ...r.doc, scores: s }))
-      else setDoc((d) => ({ ...d, scores: s }))
-      dirty.current = true
-      setSave({ state: "saved", at: new Date().toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }), msg: "" })
-    } catch (e) {
-      pending.current = pending.current ?? s
-      setSave({ state: "error", at: "", msg: errMsg(e) })
-    }
+    const job = inflight.current.then(async () => {
+      const s = pending.current
+      if (!s) return
+      pending.current = null
+      setSave((x) => ({ ...x, state: "saving" }))
+      try {
+        const r = await patchScores(id, s)
+        if (r?.doc) setDoc((d) => ({ ...d, ...r.doc, scores: s }))
+        else setDoc((d) => ({ ...d, scores: s }))
+        dirty.current = true
+        setSave({ state: "saved", at: new Date().toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }), msg: "" })
+      } catch (e) {
+        pending.current = pending.current ?? s
+        setSave({ state: "error", at: "", msg: errMsg(e) })
+      }
+    })
+    inflight.current = job
+    return job
   }, [id])
 
   const flushRef = useRef(flush)
@@ -158,8 +167,8 @@ function Detail({ id, initial, doc0, threshold, onClose, onChanged }: {
   const sendCheck = canSendReview(live)
 
   function closeAll() {
-    void flush()
-    if (dirty.current) onChanged()
+    // รอคะแนนรอบสุดท้ายบันทึกก่อน ค่อยโหลดตารางใหม่ (ไม่งั้นตารางยังโชว์คะแนนเก่า)
+    void flush().then(() => { if (dirty.current) onChanged() })
     onClose()
   }
 
@@ -167,7 +176,7 @@ function Detail({ id, initial, doc0, threshold, onClose, onChanged }: {
   async function setDocStatus(slot: DocSlot, status: "passed" | "redo") {
     let note: string | undefined
     if (status === "redo") {
-      const r = await swalTextInput({ title: "ขอเอกสารใหม่", html: slot.label, label: "บอกผู้ส่งมอบว่าต้องแก้อะไร", placeholder: "เช่น รูปไม่ชัด, หนังสือรับรองเกิน 6 เดือน", required: true, confirmText: "บันทึก" })
+      const r = await swalTextInput({ title: "ขอเอกสารใหม่", html: escHtml(slot.label), label: "บอกผู้ส่งมอบว่าต้องแก้อะไร", placeholder: "เช่น รูปไม่ชัด, หนังสือรับรองเกิน 6 เดือน", required: true, confirmText: "บันทึก" })
       if (!r.isConfirmed) return
       note = String(r.value ?? "").trim()
     }
@@ -192,7 +201,7 @@ function Detail({ id, initial, doc0, threshold, onClose, onChanged }: {
     let note: string | undefined
     if (meta.needsNote) {
       const r = await swalTextInput({
-        title: meta.label, html: doc.profile.companyName, label: "เหตุผล (บันทึกในประวัติ)", required: true,
+        title: meta.label, html: escHtml(doc.profile.companyName), label: "เหตุผล (บันทึกในประวัติ)", required: true,
         confirmText: meta.label, danger: a === "reject" || a === "cancel",
       })
       if (!r.isConfirmed) return
@@ -280,7 +289,7 @@ function Detail({ id, initial, doc0, threshold, onClose, onChanged }: {
         </div>
       )}
 
-      {doc.status === "approved" && <VendorCodeBox id={id} value={doc.vendorCode} canEdit={isOfficer || roles.includes("approver")} onSaved={(v) => { setDoc((d) => ({ ...d, vendorCode: v })); dirty.current = true }} />}
+      {doc.status === "approved" && <VendorCodeBox id={id} value={doc.vendorCode} canEdit={isOfficer} onSaved={(v) => { setDoc((d) => ({ ...d, vendorCode: v })); dirty.current = true }} />}
 
       <div role="tablist" aria-label="ส่วนของใบสมัคร" className="flex gap-1 rounded-xl bg-white p-1 ring-1 ring-[#E8EEEA] dark:bg-[#151a10] dark:ring-white/8">
         {TABS.map((t) => {
@@ -338,7 +347,7 @@ function LinkBanner({ url, expiresAt }: { url: string; expiresAt?: string }) {
       <div className="flex gap-2">
         <label htmlFor="vo-link-url" className="sr-only">ลิงก์</label>
         <input id="vo-link-url" readOnly value={url} onFocus={(e) => e.currentTarget.select()} className={`${inputCls} font-mono text-[12px]`} />
-        <button type="button" className={btn.primary} onClick={async () => { try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1800) } catch { /* ไม่ให้คัดลอก — กดเลือกในช่องแล้วคัดลอกเอง */ } }}>
+        <button type="button" className={btn.primary} onClick={async () => { try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1800) } catch { (document.getElementById("vo-link-url") as HTMLInputElement | null)?.select() /* ไม่ให้คัดลอก — เลือกข้อความให้ กด Ctrl+C เอง */ } }}>
           {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />} {copied ? "คัดลอกแล้ว" : "คัดลอก"}
         </button>
       </div>

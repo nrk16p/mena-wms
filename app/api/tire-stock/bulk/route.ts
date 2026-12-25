@@ -10,8 +10,10 @@ type Skipped = { serialNo: string; reason: string }
 // POST /api/tire-stock/bulk — { branch, items: [...] }
 // Inserts valid rows, reports skipped ones (missing/duplicate serial) so nothing is silently dropped.
 export async function POST(req: NextRequest) {
-  const body = await req.json()
-  const branch = body.branch?.trim()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const body: any = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
+  const branch = typeof body.branch === "string" ? body.branch.trim() : ""
   const items: Record<string, unknown>[] = Array.isArray(body.items) ? body.items : []
 
   if (!branch)            return NextResponse.json({ error: "branch is required" }, { status: 400 })

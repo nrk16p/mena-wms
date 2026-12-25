@@ -7,7 +7,7 @@ import { AI_MIXER_ALLOWED_EMAILS, resolveKbConfig, kbListSymptoms } from "@/lib/
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
   if (!AI_MIXER_ALLOWED_EMAILS.includes(session?.user?.email ?? "")) {
-    return NextResponse.json({ error: "forbidden" }, { status: 403 })
+    return NextResponse.json({ error: "ไม่มีสิทธิ์ใช้หน้านี้" }, { status: 403 })
   }
 
   const body = await req.json().catch(() => null)

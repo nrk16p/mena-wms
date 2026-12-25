@@ -259,7 +259,10 @@ export async function suggestTaxonomy(
   }
   const conf = Number(reply.confidence)
   push(reply.l1, reply.l2, reply.l3, reply.why, Number.isFinite(conf) ? Math.min(1, Math.max(0, conf)) : 0.6)
-  for (const a of reply.alternatives ?? []) push(a.l1, a.l2, a.l3, a.why, 0.4)
+  // LLM บางรอบตอบ alternatives เป็น object/null แทน array — วนตรง ๆ แล้ว TypeError ทั้งคำขอ
+  for (const a of Array.isArray(reply.alternatives) ? reply.alternatives : []) {
+    if (a && typeof a === "object") push(a.l1, a.l2, a.l3, a.why, 0.4)
+  }
 
   if (!options.length) {
     return lexicalResult(cands, "AI ตอบรหัสที่ไม่มีในผังสินค้า — แสดงผลจากการเทียบชื่อแทน", Date.now() - t0)

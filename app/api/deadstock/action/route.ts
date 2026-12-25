@@ -22,8 +22,11 @@ export async function GET() {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const body = await req.json().catch(() => ({}))
-    const key = String(body.key ?? "").trim()
+    // body เป็น null / ไม่ใช่ object ได้ (เช่นส่ง "null") — กันไว้ให้ตอบ 400 แทน 500
+    const raw: unknown = await req.json().catch(() => null)
+    const body = (raw && typeof raw === "object" ? raw : {}) as { key?: unknown; action?: unknown; note?: unknown }
+    // คีย์จริงคือ "เลข DD|รหัสสินค้า|วันที่" ไม่ยาวเกิน 200 ตัว — กันขยะยาว ๆ เข้า DB
+    const key = String(body.key ?? "").trim().slice(0, 200)
     const action = String(body.action ?? "").trim()
     const note = String(body.note ?? "").trim().slice(0, 500)
 

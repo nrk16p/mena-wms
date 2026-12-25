@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import clientPromise from "@/lib/mongo"
-import { PLAN_STATUS_VALUES, PLAN_CANCELLED } from "@/lib/repair-plan"
+import { PLAN_STATUS_VALUES, PLAN_CANCELLED, readPlanBody } from "@/lib/repair-plan"
 import { attachGarageId } from "@/lib/atms-garage"
 
 const DB   = process.env.MONGO_DB ?? "master_data"
@@ -23,12 +23,16 @@ export function buildPlanDoc(body: Record<string, unknown>) {
   }
 }
 
+const YMD = /^\d{4}-\d{2}-\d{2}$/
+
 // ตรวจฟิลด์บังคับ + ลำดับวัน — คืนข้อความ error (null = ผ่าน)
 export function validatePlan(doc: ReturnType<typeof buildPlanDoc>): string | null {
   if (!doc.plate)         return "กรุณาระบุทะเบียนรถ"
   if (!doc.repairItems)   return "กรุณาระบุรายการที่ต้องซ่อม"
   if (!doc.garage)        return "กรุณาระบุอู่"
   if (!doc.plannedInDate) return "กรุณาระบุวันนัดเข้าอู่"
+  if (!YMD.test(doc.plannedInDate)) return "วันนัดเข้าอู่ไม่ถูกต้อง"
+  if (doc.plannedOutDate && !YMD.test(doc.plannedOutDate)) return "วันคาดว่าเสร็จไม่ถูกต้อง"
   if (doc.plannedOutDate && doc.plannedOutDate < doc.plannedInDate) return "วันคาดว่าเสร็จต้องไม่ก่อนวันนัดเข้าอู่"
   return null
 }
@@ -50,7 +54,8 @@ export async function GET(req: NextRequest) {
 // linkedRepairId มาตอนสร้างได้เลย (แผนที่ดึงจากใบแจ้งซ่อมเดิม) — ไม่อยู่ใน buildPlanDoc
 // เพราะ PUT ใช้ buildPlanDoc แก้ฟอร์มทั้งใบ ถ้ารวมไว้จะโดนฟอร์มที่ไม่มี field นี้ล้างค่าทิ้ง
 export async function POST(req: NextRequest) {
-  const body = await req.json()
+  const body = await readPlanBody(req)
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
   const doc  = await attachGarageId(buildPlanDoc(body))
   const err  = validatePlan(doc)
   if (err) return NextResponse.json({ error: err }, { status: 400 })

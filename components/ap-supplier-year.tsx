@@ -44,11 +44,14 @@ export function ApSupplierYearPanel({
       const params = new URLSearchParams({ year })
       if (warehouse) params.set("warehouse", warehouse)
       const res = await fetch(`/api/ap-tracking/by-supplier?${params}`, { signal: ac.signal, cache: "no-store" })
-      const d = await res.json()
-      if (!res.ok) throw new Error(d?.error ?? "โหลดข้อมูลไม่สำเร็จ")
+      // เซิร์ฟเวอร์หมดเวลาอาจตอบเป็น HTML — อย่าให้ "Unexpected token" หลุดถึงผู้ใช้
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d?.error ?? "โหลดข้อมูลไม่สำเร็จ ลองเปลี่ยนปีแล้วกลับมาอีกครั้ง")
       setRows(d.rows ?? []); setDataAsOf(d.dataAsOf ?? "")
     } catch (e) {
       if (ac.signal.aborted) return
+      // ล้างแถวเดิม — ไม่งั้นตารางยังโชว์ตัวเลขของปี/คลังก่อนหน้าใต้หัว "ปี" ใหม่
+      setRows([]); setDataAsOf("")
       swalError(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ")
     } finally {
       if (!ac.signal.aborted) setLoading(false)
@@ -79,14 +82,14 @@ export function ApSupplierYearPanel({
 
   // Excel ของเจ้าเดียวทั้งปี: ชีต "รวม" + ชีตรายเดือน (ตามวันที่รับของ) คอลัมน์เดียวกับ export รายเดือน
   const exportSupplier = async (name: string) => {
-    if (exporting) return
+    if (exporting || allProgress) return
     setExporting(name)
     try {
       const params = new URLSearchParams({ year, supplier: name })
       if (warehouse) params.set("warehouse", warehouse)
       const res = await fetch(`/api/ap-tracking?${params}`, { cache: "no-store" })
-      const d = await res.json()
-      if (!res.ok) throw new Error(d?.error ?? "ดึงรายใบไม่สำเร็จ")
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d?.error ?? "ดึงรายใบไม่สำเร็จ ลองใหม่อีกครั้ง")
       const all = (d.rows ?? []) as ApRow[]
       if (!all.length) { swalToast("info", "เจ้านี้ไม่มีใบในปีที่เลือก"); return }
       if (d.summary?.truncated) swalToast("warning", `ข้อมูลถูกตัดที่ ${nfmt(d.summary.limit)} แถว — ไฟล์ยังไม่ครบทั้งปี`)
@@ -132,7 +135,7 @@ export function ApSupplierYearPanel({
         const params = new URLSearchParams({ month: m })
         if (warehouse) params.set("warehouse", warehouse)
         const res = await fetch(`/api/ap-tracking?${params}`, { cache: "no-store" })
-        const d = await res.json()
+        const d = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(d?.error ?? `ดึงรายใบเดือน ${thaiMonthLabel(m)} ไม่สำเร็จ`)
         if (d.summary?.truncated) cut = true
         for (const r of (d.rows ?? []) as ApRow[]) if (keep.has(r.supplier)) all.push(r)
@@ -159,12 +162,16 @@ export function ApSupplierYearPanel({
 
   // Excel ของตารางสรุปนี้เอง (แถวละเจ้า ตามที่กรองอยู่)
   const exportSummary = async () => {
-    const XLSX = await import("xlsx")
-    const ws = XLSX.utils.json_to_sheet(summaryData())
-    ws["!cols"] = SUMMARY_WIDTHS
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, `รายเจ้าหนี้ ${thaiYear(year)}`)
-    XLSX.writeFile(wb, `สรุปรายเจ้าหนี้_${thaiYear(year)}${warehouse ? `_${warehouse}` : ""}.xlsx`)
+    try {
+      const XLSX = await import("xlsx")
+      const ws = XLSX.utils.json_to_sheet(summaryData())
+      ws["!cols"] = SUMMARY_WIDTHS
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, `รายเจ้าหนี้ ${thaiYear(year)}`)
+      XLSX.writeFile(wb, `สรุปรายเจ้าหนี้_${thaiYear(year)}${warehouse ? `_${warehouse}` : ""}.xlsx`)
+    } catch {
+      swalError("สร้างไฟล์ Excel ไม่สำเร็จ ลองโหลดหน้าใหม่แล้วกดอีกครั้ง")
+    }
   }
 
   function summaryData() {
@@ -202,7 +209,7 @@ export function ApSupplierYearPanel({
           className="ml-auto flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5">
           <FileDown className="h-4 w-4" />Excel ตารางสรุป
         </button>
-        <button onClick={() => void exportAll()} disabled={loading || shown.length === 0 || Boolean(allProgress)}
+        <button onClick={() => void exportAll()} disabled={loading || shown.length === 0 || Boolean(allProgress) || Boolean(exporting)}
           title={`ส่งออกทุกใบของทุกเจ้าในตาราง (${nfmt(shown.length)} เจ้า) ปี ${thaiYear(year)} เป็นไฟล์เดียว`}
           className="flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-sm text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
           <FileDown className={`h-4 w-4 ${allProgress ? "animate-pulse" : ""}`} />{allProgress || "Excel ทุกเจ้า (รายใบ)"}
@@ -262,8 +269,8 @@ export function ApSupplierYearPanel({
                 </td>
                 <td className={`px-3 py-2.5 text-right text-xs text-gray-500 ${NUM}`}>{sp.lastReceivedAt ? thaiDate(sp.lastReceivedAt) : "—"}</td>
                 <td className="px-3 py-2.5 text-center">
-                  <button onClick={() => void exportSupplier(sp.supplier)} disabled={Boolean(exporting)}
-                    title={`ส่งออกทุกใบของ ${sp.supplier} ปี ${thaiYear(year)}`} aria-label="ส่งออก Excel"
+                  <button onClick={() => void exportSupplier(sp.supplier)} disabled={Boolean(exporting) || Boolean(allProgress)}
+                    title={`ส่งออกทุกใบของ ${sp.supplier} ปี ${thaiYear(year)}`} aria-label={`ส่งออก Excel ของ ${sp.supplier}`}
                     className="rounded-md border border-gray-200 p-1.5 hover:bg-emerald-50 disabled:opacity-40 dark:border-white/10 dark:hover:bg-emerald-900/20">
                     <FileDown className={`h-4 w-4 ${exporting === sp.supplier ? "animate-pulse text-emerald-600" : ""}`} />
                   </button>

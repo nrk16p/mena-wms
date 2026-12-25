@@ -13,8 +13,19 @@ import { NAV_SEARCH_FOCUS } from "@/lib/nav-search-store"
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const [navOpen, setNavOpen] = useState(false)
-  // ปิด drawer อัตโนมัติเมื่อเปลี่ยนหน้า
-  useEffect(() => { setNavOpen(false) }, [pathname])
+  // ปิด drawer อัตโนมัติเมื่อเปลี่ยนหน้า (เทียบ path ตอน render แทน effect — ไม่ต้อง render ซ้ำ)
+  const [lastPath, setLastPath] = useState(pathname)
+  if (lastPath !== pathname) {
+    setLastPath(pathname)
+    setNavOpen(false)
+  }
+  // กด Esc ปิด drawer (มือถือ)
+  useEffect(() => {
+    if (!navOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) setNavOpen(false) }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [navOpen])
   // มีคนขอโฟกัสช่องค้นหาเมนู (⌘K / ปุ่มในการ์ดแจ้งเปลี่ยนเมนู) → มือถือเปิด drawer ให้เห็นช่องค้นหา
   useEffect(() => {
     const openOnMobile = () => { if (window.innerWidth < 1024) setNavOpen(true) }

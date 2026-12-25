@@ -132,6 +132,10 @@ function wheelGradient(t: TireRow | undefined): string {
   return "from-gray-500/70 to-transparent"
 }
 
+// ข้อความจาก ATMS (ซีเรียล/ชื่อตำแหน่ง) ไปแสดงใน html ของ Swal — ต้อง escape ก่อน กันโค้ดแฝงมากับข้อมูล
+const escHtml = (v: unknown) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
+
 // resize photo to max 1280px JPEG before upload
 function resizeImage(file: File, maxSize = 1280): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -241,6 +245,7 @@ export function TireFleetPage() {
     )
     setPendingBadge(totals.reduce((a: number, b: number) => a + b, 0))
   }, [scope.ready, branchKey])
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดตัวเลข badge จาก API เมื่อรู้สิทธิ์สาขา
   useEffect(() => { loadBadge() }, [loadBadge])
 
   const TABS = [
@@ -510,17 +515,29 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
   // กรองตำแหน่งยาง: หัว (รถ) / หาง (พ่วง) — null = อัตโนมัติ (หัวถ้ามี ไม่งั้นหาง)
   const [unitChoice, setUnitChoice] = useState<"head" | "trailer" | "all" | null>(null)
 
+  // กดเปลี่ยนไมล์ติดกันเร็ว ๆ → ผลที่ตอบกลับช้ากว่าห้ามทับผลรอบล่าสุด
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     setLoading(true)
     const qs = new URLSearchParams({ branch, plate })
     if (odoOverride > 0) qs.set("odometer", String(odoOverride))
-    const d = await fetch(`/api/tire-fleet/vehicle?${qs}`).then((r) => r.json()).catch(() => null)
+    const d = await fetch(`/api/tire-fleet/vehicle?${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+    if (seq !== loadSeq.current) return
     setData(d && !d.error ? d : null)
     setLoading(false)
   }, [branch, plate, odoOverride])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดข้อมูลรถจาก API ตอนเปิดหน้า/เปลี่ยนไมล์อ้างอิง
   useEffect(() => { load() }, [load])
-  useEffect(() => { setOdoDraft(data?.odometer ? String(data.odometer) : "") }, [data?.odometer])
+  // ไมล์ในช่องกรอกตามค่าที่ API ตอบกลับ (ปรับระหว่าง render แทน effect)
+  const [odoSeen, setOdoSeen] = useState<number | undefined>(undefined)
+  if (data && data.odometer !== odoSeen) {
+    setOdoSeen(data.odometer)
+    setOdoDraft(data.odometer ? String(data.odometer) : "")
+  }
 
   const headCount    = (data?.current ?? []).filter((t) => !isTrailerTire(t)).length
   const trailerCount = (data?.current ?? []).length - headCount
@@ -537,18 +554,39 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
 
   const selectedTire = selectedPos ? tireMap[selectedPos] : null
 
+  // ยิง PATCH รายเส้นของคำขอ — ปลดปุ่มเสมอแม้เน็ตหลุด ไม่งั้นปุ่มค้างเทาจนต้องรีเฟรชหน้า
+  async function patchItem(requestId: string, itemId: string, body: Record<string, unknown>, failMsg: string): Promise<boolean> {
+    setActing(true)
+    try {
+      const res = await fetch(`/api/tire-change-request/${requestId}/items/${itemId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) { const d = await res.json().catch(() => ({})); swalError(d.error ?? failMsg); return false }
+      return true
+    } catch {
+      swalError("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง")
+      return false
+    } finally {
+      setActing(false)
+    }
+  }
+
   async function handleApprove(t: TireRow) {
     if (!t.request) return
     // gate: รถกินยาง ต้องปิด MR ก่อน
     if (t.request.reason === "รถกินยาง") {
+      setActing(true)
       const mr: MrSummary | null = await fetch(`/api/tire-mr/latest?branch=${encodeURIComponent(branch)}&plates=${encodeURIComponent(plate)}`)
-        .then((r) => r.json()).then((d) => d[plate] ?? null).catch(() => null)
+        .then((r) => r.json()).then((d) => d?.[plate] ?? null).catch(() => null)
+        .finally(() => setActing(false))
       if (!mr || mr.status !== "completed") {
         await Swal.fire({
           icon: "warning",
           title: "รอ MR ซ่อมเสร็จก่อน",
           html: `ยางเส้นนี้สาเหตุ <b>รถกินยาง</b><br>ต้องปิด MR ก่อนจึงจะอนุมัติได้ — จัดการ MR ได้ที่แท็บ "คำขอ / อนุมัติ"`
-            + `<br><br>สถานะ MR ปัจจุบัน: <b>${mr ? MR_LABEL[mr.status as MrStatus] ?? mr.status : "ยังไม่มี MR"}</b>`,
+            + `<br><br>สถานะ MR ปัจจุบัน: <b>${escHtml(mr ? MR_LABEL[mr.status as MrStatus] ?? mr.status : "ยังไม่มี MR")}</b>`,
           confirmButtonText: "รับทราบ",
         })
         return
@@ -556,7 +594,7 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
     }
     const { value: jobNo, isConfirmed } = await Swal.fire<string>({
       title: "อนุมัติยางเส้นนี้?",
-      html: `<div style="font-size:0.85rem;margin-bottom:6px">${t.positionCode} ${t.positionName} · ${t.serialNo}</div>`,
+      html: `<div style="font-size:0.85rem;margin-bottom:6px">${escHtml(t.positionCode)} ${escHtml(t.positionName)} · ${escHtml(t.serialNo)}</div>`,
       input: "text",
       inputLabel: "เลข Job",
       inputPlaceholder: "ระบุเลข Job",
@@ -567,14 +605,7 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
       reverseButtons: true,
     })
     if (!isConfirmed || !jobNo) return
-    setActing(true)
-    const res = await fetch(`/api/tire-change-request/${t.request.requestId}/items/${t.request.itemId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "approve", jobNo: String(jobNo).trim() }),
-    })
-    setActing(false)
-    if (!res.ok) { const d = await res.json().catch(() => ({})); swalError(d.error ?? "อนุมัติไม่สำเร็จ"); return }
+    if (!await patchItem(t.request.requestId, t.request.itemId, { action: "approve", jobNo: String(jobNo).trim() }, "อนุมัติไม่สำเร็จ")) return
     swalToast("success", `อนุมัติ ${t.positionCode} แล้ว`)
     load(); onChanged()
   }
@@ -583,7 +614,7 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
     if (!t.request) return
     const { value, isConfirmed } = await Swal.fire<string>({
       title: "ปฏิเสธยางเส้นนี้?",
-      html: `<code style="font-size:0.8rem;opacity:0.65">${t.positionCode} ${t.positionName} · ${t.serialNo}</code>`,
+      html: `<code style="font-size:0.8rem;opacity:0.65">${escHtml(t.positionCode)} ${escHtml(t.positionName)} · ${escHtml(t.serialNo)}</code>`,
       input: "textarea",
       inputLabel: "เหตุผลการปฏิเสธ (ไม่บังคับ)",
       inputAttributes: { rows: "3" },
@@ -594,14 +625,7 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
       reverseButtons: true,
     })
     if (!isConfirmed) return
-    setActing(true)
-    const res = await fetch(`/api/tire-change-request/${t.request.requestId}/items/${t.request.itemId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "reject", reason: value ?? "" }),
-    })
-    setActing(false)
-    if (!res.ok) { const d = await res.json().catch(() => ({})); swalError(d.error ?? "ปฏิเสธไม่สำเร็จ"); return }
+    if (!await patchItem(t.request.requestId, t.request.itemId, { action: "reject", reason: value ?? "" }, "ปฏิเสธไม่สำเร็จ")) return
     swalToast("success", `ปฏิเสธ ${t.positionCode} แล้ว`)
     load(); onChanged()
   }
@@ -610,7 +634,7 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
     if (!t.request) return
     const { value: jobNo, isConfirmed } = await Swal.fire<string>({
       title: "แก้ไขเลข Job",
-      html: `<div style="font-size:0.85rem;margin-bottom:6px">${t.positionCode} ${t.positionName} · ${t.serialNo}</div>`,
+      html: `<div style="font-size:0.85rem;margin-bottom:6px">${escHtml(t.positionCode)} ${escHtml(t.positionName)} · ${escHtml(t.serialNo)}</div>`,
       input: "text",
       inputLabel: "เลข Job",
       inputValue: t.request.jobNo ?? "",
@@ -622,14 +646,7 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
       reverseButtons: true,
     })
     if (!isConfirmed || !jobNo) return
-    setActing(true)
-    const res = await fetch(`/api/tire-change-request/${t.request.requestId}/items/${t.request.itemId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "editJob", jobNo: String(jobNo).trim() }),
-    })
-    setActing(false)
-    if (!res.ok) { const d = await res.json().catch(() => ({})); swalError(d.error ?? "อัปเดตไม่สำเร็จ"); return }
+    if (!await patchItem(t.request.requestId, t.request.itemId, { action: "editJob", jobNo: String(jobNo).trim() }, "อัปเดตไม่สำเร็จ")) return
     swalToast("success", `อัปเดตเลข Job ${t.positionCode} แล้ว`)
     load(); onChanged()
   }
@@ -650,14 +667,7 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
     if (!appointTarget) return
     const { requestId, itemId } = appointTarget
     setAppointTarget(null)
-    setActing(true)
-    const res = await fetch(`/api/tire-change-request/${requestId}/items/${itemId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "appointment", date: dateIso }),
-    })
-    setActing(false)
-    if (!res.ok) { const d = await res.json().catch(() => ({})); swalError(d.error ?? "บันทึกนัดหมายไม่สำเร็จ"); return }
+    if (!await patchItem(requestId, itemId, { action: "appointment", date: dateIso }, "บันทึกนัดหมายไม่สำเร็จ")) return
     swalToast("success", "บันทึกนัดหมายแล้ว")
     load(); onChanged()
   }
@@ -713,6 +723,8 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
             onBlur={() => { const n = Number(odoDraft.replace(/,/g, "")) || 0; if (n !== data?.odometer) setOdoOverride(n) }}
             className={inp + " w-28 text-right font-mono"}
             inputMode="numeric"
+            aria-label="ไมล์อ้างอิง (กม.)"
+            placeholder="ไม่ระบุ"
           />
           <span className="text-[11px] text-[#9AA8A0]">
             กม.{data?.odometerSource === "request" ? " (จากคำขอล่าสุด)" : data?.odometerSource === "history" ? " (ประมาณจากประวัติ)" : ""}
@@ -721,9 +733,12 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
       </div>
 
       {loading ? (
-        <div className={card + " px-4 py-16 text-center text-sm text-gray-400"}>กำลังโหลดข้อมูลยาง...</div>
+        <div className={card + " px-4 py-16 text-center text-sm text-gray-400"} style={fontThai}>กำลังโหลดข้อมูลยาง...</div>
       ) : !data ? (
-        <div className={card + " px-4 py-16 text-center text-sm text-gray-400"}>โหลดข้อมูลไม่สำเร็จ</div>
+        <div className={card + " px-4 py-16 text-center text-sm text-gray-400"} style={fontThai}>
+          โหลดข้อมูลรถคันนี้ไม่สำเร็จ
+          <button type="button" onClick={load} className="ml-2 text-[#1B8C4B] underline underline-offset-4 hover:opacity-80">ลองอีกครั้ง</button>
+        </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[360px_1fr]">
           {/* Schematic */}
@@ -860,7 +875,7 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
 
             {/* ยางปัจจุบันแบบตารางย่อ */}
             <div className={card + " overflow-hidden"}>
-              <div>
+              <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className={theadCls}>
@@ -945,7 +960,7 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
             {showHistory ? <ChevronUp size={13} className="ml-auto text-gray-400" /> : <ChevronDown size={13} className="ml-auto text-gray-400" />}
           </button>
           {showHistory && (
-            <div className={" border-t border-[#EEF2F0] dark:border-white/8"}>
+            <div className="overflow-x-auto border-t border-[#EEF2F0] dark:border-white/8">
               <table className="w-full text-sm">
                 <thead>
                   <tr className={theadCls}>
@@ -960,6 +975,11 @@ function VehicleDetail({ branch, plate, onBack, onChanged }: {
                   </tr>
                 </thead>
                 <tbody>
+                  {shownHistory.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-sm text-gray-400" style={fontThai}>ยังไม่มีประวัติการเปลี่ยนยาง</td>
+                    </tr>
+                  )}
                   {shownHistory.map((t, i) => (
                     <tr key={t._id} className={`border-b border-gray-100 dark:border-white/5 last:border-0 ${i % 2 === 1 ? "bg-gray-50/50 dark:bg-white/1" : ""}`}>
                       <td className={tdCls + " font-mono font-bold text-[#14271C] dark:text-white"}>{t.positionCode || t.tirePosition || "—"}</td>
@@ -1043,8 +1063,19 @@ function RequestModal({ branch, plate, tire, odometer, vehicle, onClose, onSaved
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (saving) return
     setSaving(true)
+    try {
+      await submitRequest()
+    } catch {
+      // เน็ตหลุดกลางทาง — ปลดปุ่มให้กดใหม่ได้ ไม่ค้าง "กำลังส่ง..." จนปิดหน้าต่างไม่ได้
+      swalError("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองส่งใหม่อีกครั้ง")
+    } finally {
+      setSaving(false)
+    }
+  }
 
+  async function submitRequest() {
     const odoNum = Number(odo.replace(/,/g, "")) || 0
     const saveRes = await fetch("/api/tire-change-request", {
       method: "POST",
@@ -1062,14 +1093,13 @@ function RequestModal({ branch, plate, tire, odometer, vehicle, onClose, onSaved
       }),
     })
     if (!saveRes.ok) {
-      setSaving(false)
       const d = await saveRes.json().catch(() => ({}))
       swalError(d.error ?? "บันทึกคำขอไม่สำเร็จ")
       return
     }
     const saved = await saveRes.json().catch(() => ({}))
     const rid = saved._id
-    if (!rid) { setSaving(false); swalError("บันทึกคำขอไม่สำเร็จ"); return }
+    if (!rid) { swalError("บันทึกคำขอไม่สำเร็จ"); return }
 
     const usedDistance = odoNum > 0 && tire.mileageStart > 0 ? odoNum - tire.mileageStart : tire.usedDistance ?? 0
     const itemRes = await fetch(`/api/tire-change-request/${rid}/items`, {
@@ -1089,7 +1119,6 @@ function RequestModal({ branch, plate, tire, odometer, vehicle, onClose, onSaved
         usedDistance,
       }),
     })
-    setSaving(false)
     if (!itemRes.ok) {
       const d = await itemRes.json().catch(() => ({}))
       swalError(d.error ?? "ส่งคำขอไม่สำเร็จ")
@@ -1115,7 +1144,7 @@ function RequestModal({ branch, plate, tire, odometer, vehicle, onClose, onSaved
               {tire.serialNo ? <>{" · "}<span className="font-mono">{tire.serialNo}</span></> : null}
             </p>
           </div>
-          <button type="button" onClick={onClose} disabled={saving} className="text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-white">
+          <button type="button" onClick={onClose} disabled={saving} aria-label="ปิด" title="ปิด" className="text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-white">
             <X size={16} />
           </button>
         </div>
@@ -1160,6 +1189,7 @@ function RequestModal({ branch, plate, tire, odometer, vehicle, onClose, onSaved
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={p} alt={`รูปยาง ${pi + 1}`} className="h-20 w-full rounded-lg bg-gray-50 object-cover dark:bg-white/5" />
                 <button type="button" onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== pi))}
+                  aria-label={`ลบรูปที่ ${pi + 1}`} title="ลบรูป"
                   className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80">
                   <X size={11} />
                 </button>
@@ -1181,7 +1211,9 @@ function RequestModal({ branch, plate, tire, odometer, vehicle, onClose, onSaved
 
         <div className="flex gap-2">
           <button type="submit" disabled={saving || !reason} className={btnPrimary + " flex-1"} style={fontThai}>
-            {saving ? "กำลังส่ง..." : "ส่งคำขอ"}
+            {saving
+              ? <span className="inline-flex items-center justify-center gap-1.5"><RefreshCw size={13} className="animate-spin" /> กำลังส่ง...</span>
+              : "ส่งคำขอ"}
           </button>
           <button type="button" onClick={onClose} disabled={saving}
             className="rounded-[11px] border border-gray-200 px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 dark:border-white/10 dark:text-gray-400 dark:hover:bg-white/8" style={fontThai}>
@@ -1222,38 +1254,64 @@ function HistoryTab({ branchFilter }: { branchFilter: string }) {
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState<string | null>(null)
   const [q, setQ]             = useState("")
+  // คำค้นที่ใช้จริง — รอพิมพ์เสร็จ 300ms ค่อยยิง ไม่ยิงทุกตัวอักษร
+  const [query, setQuery]     = useState("")
   const [latestFilter, setLatestFilter] = useState("yes")
+  const [failed, setFailed]   = useState(false)
 
+  // เปลี่ยนสาขาจากด้านบน → กลับไปหน้า 1 (ปรับระหว่าง render ไม่ยิงซ้ำสองรอบ)
+  const [prevBranch, setPrevBranch] = useState(branchFilter)
+  if (prevBranch !== branchFilter) { setPrevBranch(branchFilter); setPage(1) }
+
+  useEffect(() => {
+    if (q.trim() === query) return
+    const t = setTimeout(() => { setQuery(q.trim()); setPage(1) }, 300)
+    return () => clearTimeout(t)
+  }, [q, query])
+
+  // พิมพ์ค้นหาเร็ว ๆ / กดเปลี่ยนหน้าติดกัน → ผลรอบเก่าที่ตอบช้าห้ามทับรอบล่าสุด
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     setLoading(true)
+    let anyFailed = false
     const results = await Promise.all(
       branchesFor(branchFilter).map((b) => {
         const qs = new URLSearchParams({ branch: b, page: String(page), limit: "100" })
-        if (q)            qs.set("q", q)
+        if (query)        qs.set("q", query)
         if (latestFilter) qs.set("latest", latestFilter)
         return fetch(`/api/tire-change?${qs}`)
-          .then((r) => r.json())
-          .catch(() => ({ items: [], total: 0, pages: 1 }))
+          .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json() })
+          .catch(() => { anyFailed = true; return { items: [], total: 0, pages: 1 } })
       })
     )
+    if (seq !== loadSeq.current) return
+    setFailed(anyFailed)
     const merged = results.flatMap((d) => (Array.isArray(d.items) ? d.items : []) as TireChange[])
       .sort((a, b) => new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime())
     setItems(merged)
     setTotal(results.reduce((a, d) => a + (d.total ?? 0), 0))
     setPages(Math.max(...results.map((d) => d.pages ?? 1)))
     setLoading(false)
-  }, [branchFilter, q, latestFilter, page])
+  }, [branchFilter, query, latestFilter, page])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดรายการจาก API เมื่อตัวกรอง/หน้าเปลี่ยน
   useEffect(() => { load() }, [load])
-  useEffect(() => { setPage(1) }, [q, latestFilter, branchFilter])
 
   async function doSync(branch: string, phpsessid?: string) {
     setSyncing(branch)
-    const res = await fetch("/api/tire-change/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ branch, ...(phpsessid ? { phpsessid } : {}) }),
-    })
+    let res: Response
+    try {
+      res = await fetch("/api/tire-change/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ branch, ...(phpsessid ? { phpsessid } : {}) }),
+      })
+    } catch {
+      setSyncing(null)
+      swalError("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง")
+      return
+    }
     setSyncing(null)
     const d = await res.json().catch(() => ({}))
 
@@ -1264,7 +1322,7 @@ function HistoryTab({ branchFilter }: { branchFilter: string }) {
       return
     }
     if (!res.ok) { swalError(d.error ?? "Sync ไม่สำเร็จ"); return }
-    swalToast("success", `Sync ${branchLabel(branch)} สำเร็จ ${(d.count ?? 0).toLocaleString()} รายการ`)
+    swalToast("success", `Sync ${branchLabel(branch)} สำเร็จ ${fmtNum(d.count ?? 0)} รายการ`)
     load()
   }
 
@@ -1273,9 +1331,9 @@ function HistoryTab({ branchFilter }: { branchFilter: string }) {
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="relative min-w-[200px] max-w-sm flex-1">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาทะเบียน / Serial / สินค้า..." className={inp + " w-full pl-8"} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาทะเบียน / Serial / สินค้า..." aria-label="ค้นหาประวัติการเปลี่ยนยาง" className={inp + " w-full pl-8"} />
         </div>
-        <select value={latestFilter} onChange={(e) => setLatestFilter(e.target.value)} className={inp + " max-w-[170px]"} style={fontThai}>
+        <select value={latestFilter} onChange={(e) => { setLatestFilter(e.target.value); setPage(1) }} aria-label="กรองสถานะยาง" className={inp + " max-w-[170px]"} style={fontThai}>
           <option value="">ทั้งหมด</option>
           <option value="yes">เฉพาะยางที่ใช้อยู่</option>
           <option value="no">เฉพาะยางที่ถอดแล้ว</option>
@@ -1298,7 +1356,7 @@ function HistoryTab({ branchFilter }: { branchFilter: string }) {
       </div>
 
       <div className={card + " overflow-hidden"}>
-        <div>
+        <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className={theadCls}>
@@ -1317,14 +1375,17 @@ function HistoryTab({ branchFilter }: { branchFilter: string }) {
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={11} className="px-4 py-14 text-center text-sm text-gray-400">
+                <tr><td colSpan={11} className="px-4 py-14 text-center text-sm text-gray-400" style={fontThai}>
                   <RefreshCw size={18} className="mx-auto mb-2 animate-spin text-gray-300 dark:text-gray-600" />
                   กำลังโหลด...
                 </td></tr>
               ) : items.length === 0 ? (
                 <tr><td colSpan={11} className="px-4 py-14 text-center text-sm text-gray-400" style={fontThai}>
                   <History size={20} className="mx-auto mb-2 text-gray-300 dark:text-gray-600" />
-                  ไม่พบรายการ — กด Sync เพื่อดึงข้อมูลจาก ATMS
+                  {failed ? <>
+                    โหลดรายการไม่สำเร็จ
+                    <button type="button" onClick={load} className="ml-2 text-[#1B8C4B] underline underline-offset-4 hover:opacity-80">ลองอีกครั้ง</button>
+                  </> : query ? `ไม่พบรายการที่ตรงกับ "${query}"` : "ไม่พบรายการ — กด Sync เพื่อดึงข้อมูลจาก ATMS"}
                 </td></tr>
               ) : items.map((t, i) => (
                 <tr key={t._id} className={`border-b border-gray-100 dark:border-white/5 ${i % 2 === 1 ? "bg-gray-50/50 dark:bg-white/1" : ""}`}>

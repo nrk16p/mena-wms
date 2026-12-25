@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
-import { Search, Plus, Pencil, Trash2, X, Wrench, Check, ChevronDown, Flag, Table as TableIcon, Copy, Link2, Megaphone, ClipboardList, Maximize2, Minimize2, Factory } from "lucide-react"
+import { Search, Plus, Pencil, Trash2, X, Wrench, Check, ChevronDown, Flag, Table as TableIcon, Copy, Link2, Megaphone, ClipboardList, Maximize2, Minimize2, Factory, Loader2 } from "lucide-react"
 import { GarageCombobox, type Garage } from "@/components/garage-combobox"
 import { GarageLoadTab } from "@/components/garage-load-tab"
 import { RepairLinePanel, type LineBuild, type LineMessage } from "@/components/repair-line-panel"
@@ -134,8 +134,16 @@ type Stats = {
   garageDupes?: { names: string[]; total: number }[]
 }
 
+const EMPTY_STATS: Stats = { counts: {}, total: 0, overdue: 0, slaBreached: 0, noPr: 0, avgDays: 0, avgByStatus: {}, agingBuckets: { lt8: 0, d8_14: 0, gte15: 0 }, fleetDist: [], garageDist: [], garageDupes: [] }
+
 // "วันนี้" ตามเวลาไทย — เรียกทุกครั้งที่ render (ค่าคงที่ระดับ module จะค้างเมื่อเปิดหน้าข้ามวัน)
 const todayStr = () => bkkToday()
+
+// ข้อความ error ที่โชว์ผู้ใช้ — เน็ตหลุด/เซิร์ฟเวอร์ไม่ตอบ fetch จะโยน TypeError ภาษาอังกฤษ ("Failed to fetch") ให้ใช้ข้อความไทยแทน
+const errText = (e: unknown, fallback: string) =>
+  e instanceof TypeError ? "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจเน็ตแล้วลองใหม่อีกครั้ง"
+  : e instanceof Error && e.message ? e.message
+  : fallback
 
 // คัดลอกข้อความไปคลิปบอร์ด + toast (ข้ามค่าว่าง/"—")
 async function copyValue(v: string) {
@@ -341,11 +349,15 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
   // ดึงสถานะรายวันของทุกทะเบียนในหน้า (ผ่าน proxy → mena-intelligence, cache 5 นาที) — fail-soft
   useEffect(() => {
     const plates = [...new Set(rows.map((r) => r.plate).filter(Boolean))].slice(0, 100)
-    if (!plates.length) { setDailyStatus({}); return }
+    // ไม่มีทะเบียน = ไม่ต้องถาม · ค่าเก่าค้างได้ เพราะอ่านตามทะเบียนของแถวที่แสดงอยู่เท่านั้น
+    if (!plates.length) return
+    // กันผลรอบเก่ามาทับรอบใหม่ — เปลี่ยนตัวกรองเร็ว ๆ คำตอบกลับมาไม่เรียงลำดับ
+    let alive = true
     fetch(`/api/repair-external/daily-status?plates=${encodeURIComponent(plates.join(","))}`)
       .then((res) => res.json())
-      .then((d) => setDailyStatus(d.statuses ?? {}))
+      .then((d) => { if (alive) setDailyStatus(d?.statuses ?? {}) })
       .catch(() => {})
+    return () => { alive = false }
   }, [rows])
 
   // ── เทียบกับ ATMS + รถจอดจริง (fleet) — โหลดตอนเข้าหน้า cache ฝั่ง server 5 นาที (fail-soft) ──
@@ -397,7 +409,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
     setChecking(r._id)
     try {
       const res = await fetch(`/api/repair-external/${r._id}/check`, { method: "POST" })
-      const d = await res.json()
+      const d = await res.json().catch(() => ({}))
       if (!res.ok || !d.ok) throw new Error(d.error || "ยืนยันไม่สำเร็จ")
       const patch = (x: RepairExternal): RepairExternal => ({
         ...x,
@@ -411,7 +423,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       setEditRow((er) => (er && er._id === r._id ? patch(er) : er))
       swalToast("success", `✅ เช็คแล้ว — ${r.fleetNo || r.plate}`)
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "ยืนยันไม่สำเร็จ")
+      swalError(errText(e, "ยืนยันไม่สำเร็จ"))
     } finally {
       setChecking(null)
     }
@@ -421,10 +433,14 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
   const [q, setQ]               = useState("")
   // deep link: /repair-external?q=<ทะเบียน|เบอร์รถ|MR> — ใช้แชร์ลิงก์ให้ทีมเปิดมาเจอคันนั้นทันที
   useEffect(() => {
-    try {
-      const uq = new URLSearchParams(window.location.search).get("q")
-      if (uq) setQ(uq)
-    } catch { /* ignore */ }
+    // setState ใน callback ไม่ใช่ตัว effect (กติกา lint ของรีโป)
+    const t = setTimeout(() => {
+      try {
+        const uq = new URLSearchParams(window.location.search).get("q")
+        if (uq) setQ(uq)
+      } catch { /* ignore */ }
+    }, 0)
+    return () => clearTimeout(t)
   }, [])
   const [fType, setFType]       = useState("")   // "" = ทั้งหมด | อู่นอก | อะไหล่ลงคัน
   const [fStatus, setFStatus]   = useState("")
@@ -516,7 +532,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
   // แผนซ่อม: bump เพื่อให้แท็บแผนโหลดใหม่หลังผูกใบงาน · ref เก็บ id แผนที่กำลังแปลงเป็นใบงาน
   const [planRefreshKey, setPlanRefreshKey] = useState(0)
   const planLinkRef = useRef<string | null>(null)
-  const [stats, setStats] = useState<Stats>({ counts: {}, total: 0, overdue: 0, slaBreached: 0, noPr: 0, avgDays: 0, avgByStatus: {}, agingBuckets: { lt8: 0, d8_14: 0, gte15: 0 }, fleetDist: [], garageDist: [], garageDupes: [] })
+  const [stats, setStats] = useState<Stats>(EMPTY_STATS)
 
   // ตัวกรอง ฟลีท + ค้างเกิน SLA
   const [fFleet, setFFleet]     = useState("")
@@ -528,7 +544,10 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
   const [moreFilters, setMoreFilters] = useState(false)  // แถวตัวกรองเพิ่มเติม (ยุบไว้)
   const [fleetOptions, setFleetOptions] = useState<string[]>([])
 
+  // เลขรอบของการโหลดรายการ — พิมพ์ค้นหา/เปลี่ยนตัวกรองเร็ว ๆ คำตอบรอบเก่าอาจกลับมาทีหลังแล้วทับผลรอบใหม่
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     setLoading(true)
     const p = new URLSearchParams()
     p.set("scope", mode)
@@ -541,12 +560,15 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
     if (dateTo)   p.set("dateTo", dateTo)
     try {
       const res  = await fetch(`/api/repair-external?${p.toString()}`)
-      const data = await res.json()
+      const data = await res.json().catch(() => null)
+      if (seq !== loadSeq.current) return
+      if (!res.ok) throw new Error(data?.error || "")
       setRows(Array.isArray(data) ? data : [])
-    } catch {
-      swalError("โหลดข้อมูลไม่สำเร็จ")
+    } catch (e) {
+      if (seq !== loadSeq.current) return
+      swalError(`โหลดรายการไม่สำเร็จ — ${errText(e, "ลองกดรีเฟรชหน้าอีกครั้ง")}`)
     } finally {
-      setLoading(false)
+      if (seq === loadSeq.current) setLoading(false)
     }
   }, [mode, q, fType, fStatus, fGarage, fFleet, dateFrom, dateTo])
 
@@ -564,7 +586,10 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
     try {
       const res  = await fetch(`/api/repair-external/stats?scope=${mode}${fType ? `&type=${encodeURIComponent(fType)}` : ""}${fBuyer ? `&buyer=${encodeURIComponent(fBuyer)}` : ""}`)
       const data = await res.json()
-      setStats(data && typeof data === "object" && data.counts ? data : { counts: {}, total: 0, overdue: 0, slaBreached: 0, noPr: 0, avgDays: 0, avgByStatus: {}, agingBuckets: { lt8: 0, d8_14: 0, gte15: 0 }, fleetDist: [], garageDist: [], garageDupes: [] })
+      // รวมกับค่าว่างก่อน — ถ้า API ตอบมาไม่ครบช่อง (เช่นไม่มี agingBuckets/fleetDist) หน้าจะไม่พัง
+      setStats(data && typeof data === "object" && data.counts
+        ? { ...EMPTY_STATS, ...data, agingBuckets: { ...EMPTY_STATS.agingBuckets, ...(data.agingBuckets ?? {}) }, fleetDist: Array.isArray(data.fleetDist) ? data.fleetDist : [] }
+        : EMPTY_STATS)
     } catch { /* ignore */ }
   }, [mode, fType, fBuyer])
 
@@ -576,9 +601,10 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
     } catch { /* ignore */ }
   }, [])
 
-  useEffect(() => { loadGarages() }, [loadGarages])
-  useEffect(() => { loadStats() }, [loadStats])
-  useEffect(() => { loadFleets() }, [loadFleets])
+  // เรียกผ่าน setTimeout แบบเดียวกับ load ด้านล่าง — setState อยู่ใน callback ไม่ใช่ตัว effect (กติกา lint ของรีโป)
+  useEffect(() => { const t = setTimeout(loadGarages, 0); return () => clearTimeout(t) }, [loadGarages])
+  useEffect(() => { const t = setTimeout(loadStats, 0);   return () => clearTimeout(t) }, [loadStats])
+  useEffect(() => { const t = setTimeout(loadFleets, 0);  return () => clearTimeout(t) }, [loadFleets])
   // เปิดรายการจากลิงก์แชร์ ?id= (ครั้งเดียวตอนโหลด)
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("id")
@@ -586,19 +612,23 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // เติม ฟลีท/แพล้นท์ อัตโนมัติเมื่อทะเบียนเปลี่ยน (พิมพ์เอง/เลือกก็ได้) — debounce
+  // ใบเดิมที่ยังไม่ได้แก้ทะเบียน/เบอร์รถ → เติมเฉพาะช่องที่ว่าง ไม่ทับฟลีท/แพล้นท์ที่บันทึกไว้
+  // (เดิมเปิดใบไหนก็ทับด้วยข้อมูลรถวันนี้ ใบที่รถย้ายฟลีทไปแล้วจึงขึ้นว่า "แก้ 1 ช่อง" ทั้งที่ไม่ได้แตะ)
+  const savedPlate   = editRow ? (editRow.plate ?? "").trim() : null
+  const savedFleetNo = editRow ? (editRow.fleetNo ?? "").trim() : null
   useEffect(() => {
     if (!open || !form.plate.trim()) return
-    const t = setTimeout(() => fillVehicleDaily(form.plate), 400)
+    const keep = savedPlate !== null && form.plate.trim() === savedPlate
+    const t = setTimeout(() => fillVehicleDaily(form.plate, keep), 400)
     return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, form.plate])
+  }, [open, form.plate, savedPlate])
   // ค้นหาจากเบอร์รถ → เติมทะเบียน/ฟลีท/แพล้นท์ — debounce
   useEffect(() => {
     if (!open || !form.fleetNo.trim()) return
-    const t = setTimeout(() => fillByFleetNo(form.fleetNo), 400)
+    const keep = savedFleetNo !== null && form.fleetNo.trim() === savedFleetNo
+    const t = setTimeout(() => fillByFleetNo(form.fleetNo, keep), 400)
     return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, form.fleetNo])
+  }, [open, form.fleetNo, savedFleetNo])
   useEffect(() => {
     const t = setTimeout(load, 250)
     return () => clearTimeout(t)
@@ -627,7 +657,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       await loadComments(targetId)
       return true
     } catch (e) {
-      swalError(e instanceof Error && e.message ? e.message : "แก้ไขความคิดเห็นไม่สำเร็จ")
+      swalError(errText(e, "แก้ไขความคิดเห็นไม่สำเร็จ"))
       return false
     } finally {
       setPosting(false)
@@ -655,7 +685,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       await loadComments(targetId)
       swalToast("success", "ลบความคิดเห็นแล้ว")
     } catch (e) {
-      swalError(e instanceof Error && e.message ? e.message : "ลบความคิดเห็นไม่สำเร็จ")
+      swalError(errText(e, "ลบความคิดเห็นไม่สำเร็จ"))
     } finally {
       setPosting(false)
     }
@@ -764,7 +794,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       swalToast("success", `ตัด ${name} (${reason}) ถึง ${fmtDateShort(d.until)}`)
       loadAtmsBoard()
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ")
+      swalError(errText(e, "บันทึกไม่สำเร็จ"))
     } finally {
       setSkipBusy("")
     }
@@ -781,7 +811,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       swalToast("success", `${name} กลับมานับแล้ว`)
       loadAtmsBoard()
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "ยกเลิกไม่สำเร็จ")
+      swalError(errText(e, "ยกเลิกไม่สำเร็จ"))
     } finally {
       setSkipBusy("")
     }
@@ -838,7 +868,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       swalToast(d.updated ? "success" : "info", `อัปเดตชื่ออู่ ${d.updated} ใบ${skip.length ? ` · ข้าม ${skip.length} (${skip[0].reason})` : ""}`)
       load(); loadAtmsBoard()
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "อัปเดตชื่ออู่ไม่สำเร็จ")
+      swalError(errText(e, "อัปเดตชื่ออู่ไม่สำเร็จ"))
     } finally {
       setGarageSyncBusy("")
     }
@@ -895,11 +925,12 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       const p = new URLSearchParams({ plate })
       if (a?.mrId) p.set("mr", String(a.mrId))
       const res = await fetch(`/api/repair-external/atms-timeline?${p.toString()}`)
-      const d = await res.json()
-      if (!d?.ok) throw new Error(d?.error || "โหลดไม่สำเร็จ")
+      // ตอบกลับเป็นหน้า HTML (เช่น 502) → json() พัง ได้ข้อความอังกฤษดิบ ๆ — ใช้ข้อความไทยแทน
+      const d = await res.json().catch(() => null)
+      if (!d?.ok) throw new Error(d?.error || "Mena-Next ไม่ตอบ ลองใหม่อีกครั้ง")
       setAtmsTl(d.data?.items ?? [])
     } catch (e) {
-      setAtmsTlErr(e instanceof Error ? e.message : String(e))
+      setAtmsTlErr(errText(e, "Mena-Next ไม่ตอบ ลองใหม่อีกครั้ง"))
     } finally {
       setAtmsTlLoading(false)
     }
@@ -909,20 +940,32 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
   async function openById(id: string) {
     try {
       const res = await fetch(`/api/repair-external/${id}`)
-      if (!res.ok) return
+      // ลิงก์แชร์ของใบที่ถูกลบ/พิมพ์ id ผิด — เดิมเงียบหาย ผู้ใช้ไม่รู้ว่าทำไมไม่เปิด
+      if (res.status === 404 || res.status === 400) { swalError("ไม่พบรายการนี้ — อาจถูกลบไปแล้ว หรือลิงก์ไม่ครบ"); return }
+      if (!res.ok) throw new Error()
       const r = await res.json()
       if (r?._id) openEdit(r)
-    } catch { /* ignore */ }
+    } catch {
+      // เดิมเงียบ — หลังอัพเดทงานแล้วดึงใบใหม่ไม่ได้ ผู้ใช้ไม่รู้ว่าที่เห็นอยู่เป็นค่าเก่า
+      swalError("เปิดรายการไม่สำเร็จ ลองกดใหม่อีกครั้ง")
+    }
   }
 
   // เติม ฟลีท/แพล้นท์ จาก atms.vehicle_daily ตามทะเบียน
-  async function fillVehicleDaily(plate: string) {
+  // keep = ใบเดิมที่ทะเบียนยังเหมือนที่บันทึกไว้ → เติมเฉพาะช่องว่าง
+  async function fillVehicleDaily(plate: string, keep = false) {
     if (!plate.trim()) return
     try {
       const res = await fetch(`/api/vehicle-daily?plate=${encodeURIComponent(plate.trim())}`)
+      if (!res.ok) return
       const d   = await res.json()
       if (d && (d.fleet || d.plant)) {
-        setForm((f) => ({ ...f, fleet: d.fleet || f.fleet, plant: d.plant || f.plant, ...(d.fleetNo && !f.fleetNo ? { fleetNo: d.fleetNo } : {}) }))
+        setForm((f) => ({
+          ...f,
+          fleet: keep ? (f.fleet || d.fleet || "") : (d.fleet || f.fleet),
+          plant: keep ? (f.plant || d.plant || "") : (d.plant || f.plant),
+          ...(d.fleetNo && !f.fleetNo ? { fleetNo: d.fleetNo } : {}),
+        }))
         setVdRef(d.date || "")
       } else {
         setVdRef("")
@@ -931,13 +974,19 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
   }
 
   // ค้นหาจาก "เบอร์รถ" → เติมทะเบียน/ฟลีท/แพล้นท์
-  async function fillByFleetNo(fleetNo: string) {
+  async function fillByFleetNo(fleetNo: string, keep = false) {
     if (!fleetNo.trim()) return
     try {
       const res = await fetch(`/api/vehicle-daily?fleetNo=${encodeURIComponent(fleetNo.trim())}`)
+      if (!res.ok) return
       const d   = await res.json()
       if (d && (d.plate || d.fleet || d.plant)) {
-        setForm((f) => ({ ...f, fleet: d.fleet || f.fleet, plant: d.plant || f.plant, ...(d.plate && !f.plate ? { plate: d.plate } : {}) }))
+        setForm((f) => ({
+          ...f,
+          fleet: keep ? (f.fleet || d.fleet || "") : (d.fleet || f.fleet),
+          plant: keep ? (f.plant || d.plant || "") : (d.plant || f.plant),
+          ...(d.plate && !f.plate ? { plate: d.plate } : {}),
+        }))
         setVdRef(d.date || "")
       }
     } catch { /* ignore */ }
@@ -978,6 +1027,8 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
     try {
       const p   = new URLSearchParams({ scope: "active", status: DONE_NO_PR_STATUS })
       const res = await fetch(`/api/repair-external?${p.toString()}`)
+      // โหลดพัง ≠ ไม่มีรถค้าง — เดิมได้ข้อความ "ไม่มี… 🎉" ทั้งที่ยังไม่รู้ผลจริง
+      if (!res.ok) throw new Error()
       const d   = await res.json()
       list = Array.isArray(d) ? d : []
     } catch { throw new Error("โหลดข้อมูลไม่สำเร็จ") }
@@ -1020,6 +1071,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       const p = new URLSearchParams()
       if (fType) p.set("type", fType)
       const res = await fetch(`/api/repair-external/no-pr?${p.toString()}`)
+      if (!res.ok) throw new Error()
       d = await res.json()
     } catch { throw new Error("โหลดข้อมูลไม่สำเร็จ") }
     const g = buildNoPrByOwner(Array.isArray(d) ? d : [], { today: bkkToday(), origin: window.location.origin })
@@ -1087,12 +1139,13 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       const p = new URLSearchParams({ scope: "active" })
       if (fType) p.set("type", fType)
       const res  = await fetch(`/api/repair-external?${p.toString()}`)
+      if (!res.ok) throw new Error()
       const data = await res.json()
       list = Array.isArray(data) ? data : []
     } catch { throw new Error("โหลดข้อมูลไม่สำเร็จ") }
 
-    const now   = new Date()
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
+    // วันนี้ตามเวลาไทย — เดิมใช้นาฬิกาเครื่อง เครื่องที่ตั้งโซนเวลาอื่นจะนับ "เลยกำหนด" คลาดไปหนึ่งวัน
+    const today = bkkToday()
     const fmtThaiDay = (s: string) => {
       const d = new Date(s)
       return isNaN(d.getTime()) ? s : d.toLocaleDateString("th-TH", { day: "numeric", month: "short" })
@@ -1204,7 +1257,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       load(); loadStats(); loadAtmsBoard()
       setOpen(false)
     } catch (e) {
-      fail(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ")
+      fail(errText(e, "บันทึกไม่สำเร็จ"))
     } finally {
       setSaving(false)
     }
@@ -1226,14 +1279,20 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
   async function remove(r: RepairExternal) {
     const ok = await swalDeleteConfirm(`ลบรายการซ่อมของ ${r.plate || "รถคันนี้"}?`)
     if (!ok.isConfirmed) return
+    setSaving(true)   // กันกดซ้ำ/กดอัพเดทงานระหว่างกำลังลบ
     try {
       const res = await fetch(`/api/repair-external/${r._id}`, { method: "DELETE" })
-      if (!res.ok) throw new Error()
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.error || "")
+      }
       swalToast("success", "ลบแล้ว")
       setOpen(false)   // ลบได้จากในฟอร์มเท่านั้น — ปิดฟอร์มหลังลบ
       load(); loadStats(); loadAtmsBoard()
-    } catch {
-      swalError("ลบไม่สำเร็จ")
+    } catch (e) {
+      swalError(`ลบไม่สำเร็จ — ${errText(e, "ลองใหม่อีกครั้ง")}`)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -1300,9 +1359,10 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
   })()
   const feedShown = feedTab === "all" ? feedItems : feedItems.filter((f) => feedKindOf(f) === feedTab)
 
-  const hasFilter = q || fType || fStatus || fGarage || fFleet || fBuyer || slaOnly || noPrOnly || conflictOnly || nextFilter || etaOverdueOnly || dateFrom || dateTo
+  // "ยังไม่เช็ควันนี้" ต้องนับด้วย — เดิมไม่นับ กรองแล้วว่างจะขึ้นว่า "ยังไม่มีรายการซ่อม" และไม่มีปุ่มล้าง
+  const hasFilter = q || fType || fStatus || fGarage || fFleet || fBuyer || slaOnly || noPrOnly || conflictOnly || uncheckedOnly || nextFilter || etaOverdueOnly || dateFrom || dateTo
   function clearFilters() {
-    setQ(""); setFType(""); setFStatus(""); setFGarage(""); setFFleet(""); setFBuyer(""); setSlaOnly(false); setNoPrOnly(false); setConflictOnly(false); setNextFilter(""); setEtaOverdueOnly(false); setDateFrom(""); setDateTo("")
+    setQ(""); setFType(""); setFStatus(""); setFGarage(""); setFFleet(""); setFBuyer(""); setSlaOnly(false); setNoPrOnly(false); setConflictOnly(false); setUncheckedOnly(false); setNextFilter(""); setEtaOverdueOnly(false); setDateFrom(""); setDateTo("")
   }
 
   // วิเคราะห์ความสอดคล้อง งานซ่อม ↔ สถานะรถรายวันจริง (เฉพาะงานอู่นอกที่ยังไม่ปิด)
@@ -1518,8 +1578,17 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
     pushNext && canPushNext ? "ย้ายอู่ Mena-Next" : "",
   ].filter(Boolean).join(" + ")
 
-  // อัพเดทงาน (ใบเดิม) — ช่องที่แก้ + สถานะ + วันคาด + ข้อความ บันทึกในคำขอเดียว
+  // กันกด "อัพเดทงาน" ซ้ำ — ก่อนตั้ง saving ยังมีช่วงรอเช็คอู่ใน Mena-Next ที่ปุ่มยังกดได้
+  // กดสองทีในช่วงนั้นจะยิงอัพเดทสองรอบ ได้ความคิดเห็น/ประวัติซ้ำ
+  const submitBusy = useRef(false)
   async function submitUpdate() {
+    if (submitBusy.current) return
+    submitBusy.current = true
+    try { await submitUpdateOnce() } finally { submitBusy.current = false }
+  }
+
+  // อัพเดทงาน (ใบเดิม) — ช่องที่แก้ + สถานะ + วันคาด + ข้อความ บันทึกในคำขอเดียว
+  async function submitUpdateOnce() {
     if (!editId || !editRow) return
     setSaveErr(null)
     const fail = (msg: string) => { setSaveErr(msg); swalError(msg) }
@@ -1556,6 +1625,9 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || "อัพเดทไม่สำเร็จ")
+      // บันทึกแล้ว — ล้างข้อความ + ถือสถานะใหม่เป็นสถานะเดิมทันที ถ้าดึงใบใหม่ไม่สำเร็จ จะได้ไม่กดซ้ำจนได้ข้อความ/ประวัติซ้ำ
+      setUpdNote("")
+      setOrigStatus(form.status)
       await linkPlan(editId)
       if (wantPush) await pushGarageToNext(editId)
       else swalToast("success", data.statusChanged ? `อัพเดทเป็น “${form.status}” แล้ว` : "อัพเดทงานแล้ว")
@@ -1563,7 +1635,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       // อยู่ในใบเดิมต่อ — ดึงค่าล่าสุด + ไทม์ไลน์ใหม่ (ล้างข้อความที่พิมพ์ไว้ด้วย)
       openById(editId)
     } catch (e) {
-      fail(e instanceof Error ? e.message : "อัพเดทไม่สำเร็จ")
+      fail(errText(e, "อัพเดทไม่สำเร็จ"))
     } finally {
       setSaving(false)
     }
@@ -1580,7 +1652,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
       setPushNext(false)
       loadAtmsBoard()
     } catch (e) {
-      swalError(`บันทึกใน WMS แล้ว แต่ส่งอู่ไป Mena-Next ไม่สำเร็จ — ${e instanceof Error ? e.message : e} · อู่ใน WMS จะถูกเปลี่ยนกลับตาม Mena-Next จนกว่าจะส่งสำเร็จ (ลองกดอัพเดทงานอีกครั้ง)`)
+      swalError(`บันทึกใน WMS แล้ว แต่ส่งอู่ไป Mena-Next ไม่สำเร็จ — ${errText(e, "ไม่ทราบสาเหตุ")} · อู่ใน WMS จะถูกเปลี่ยนกลับตาม Mena-Next จนกว่าจะส่งสำเร็จ (ลองกดอัพเดทงานอีกครั้ง)`)
     }
   }
 
@@ -1588,6 +1660,11 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
   async function requestClose() {
     if (editId && isDirty) {
       const r = await swalConfirm("ปิดโดยไม่อัพเดทงาน?", "ที่แก้ไว้ยังไม่ได้บันทึก จะหายไป")
+      if (!r.isConfirmed) return
+    }
+    // ใบใหม่ที่เริ่มกรอกแล้ว — กดยกเลิก/ปิดพลาดทีเดียวข้อมูลหายหมด จึงถามก่อนเหมือนใบเดิม
+    if (!editId && (form.symptom.trim() || form.driverName.trim() || form.breakdownLocation.trim() || formImages.length || formQuotImages.length)) {
+      const r = await swalConfirm("ปิดโดยไม่บันทึก?", "ที่กรอกไว้ในใบใหม่นี้จะหายไป")
       if (!r.isConfirmed) return
     }
     setOpen(false)
@@ -1658,7 +1735,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
               {isDone ? "งานเสร็จ" : "อู่นอก & อะไหล่ลงคัน"}
             </h1>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              {isDone ? "รายการที่ปิดงานแล้ว (รถเสร็จ / ลงคันเสร็จ)" : "งานซ่อมอู่นอก + สั่งซื้ออะไหล่ลงคัน ที่กำลังดำเนินการ"} · {rows.length} รายการ
+              {isDone ? "รายการที่ปิดงานแล้ว (รถเสร็จ / ลงคันเสร็จ)" : "งานซ่อมอู่นอก + สั่งซื้ออะไหล่ลงคัน ที่กำลังดำเนินการ"} · {loading ? "กำลังโหลด..." : displayRows.length !== rows.length ? `แสดง ${displayRows.length} จาก ${rows.length} รายการ` : `${rows.length} รายการ`}
             </p>
           </div>
         </div>
@@ -1667,12 +1744,14 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
             <div className="inline-flex rounded-lg border border-gray-200 dark:border-white/10 p-0.5">
               <button
                 onClick={() => setView("table")}
+                aria-pressed={view === "table"}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${view === "table" ? "bg-[#1B8C4B] text-white" : "text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5"}`}
               >
                 <TableIcon size={14} /> ตาราง
               </button>
               <button
                 onClick={() => setView("garage")}
+                aria-pressed={view === "garage"}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${view === "garage" ? "bg-[#1B8C4B] text-white" : "text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5"}`}
               >
                 <Factory size={14} /> ภาระอู่
@@ -1802,6 +1881,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            aria-label="ค้นหางานซ่อม"
             placeholder="ค้นหา MR / ทะเบียน / เบอร์รถ / อาการ / PR / PO"
             className={inputCls + " pl-9"}
           />
@@ -2399,13 +2479,23 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
               const days = ageDays(jobStartDate(r))
               const bkt  = days !== null ? agingBucket(days) : null
               const urgent = (days ?? 0) >= 15
-              const dueOverdue = !!r.dueDate && r.dueDate < todayStr()
+              // งานที่ปิดแล้วไม่ต้องขึ้น "เลยกำหนด!" (หน้างานเสร็จเคยแดงทุกแถวที่ปิดหลังวันกำหนด)
+              const dueOverdue = !isDoneStatus(r.status) && !!r.dueDate && r.dueDate < todayStr()
               return (
                 <div
                   key={r._id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`เปิดรายการ ${r.fleetNo || r.plate || ""}`.trim()}
                   onClick={() => openEdit(r)}
-                  className="group grid cursor-pointer items-start gap-3 border-b border-[#F1F5F2] dark:border-white/5 px-4 py-4 transition-colors hover:bg-[#F6FAF7] dark:hover:bg-white/[0.03]"
-                  style={{ gridTemplateColumns: TABLE_GRID, background: urgent ? "#FFFBFB" : undefined }}
+                  // กด Enter/Space ที่แถวเพื่อเปิด — เฉพาะตอนโฟกัสอยู่ที่แถวเอง ไม่ใช่ปุ่ม/ลิงก์ข้างใน
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return
+                    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openEdit(r) }
+                  }}
+                  // พื้นชมพูอ่อนเฉพาะโหมดสว่าง — เดิมใส่เป็น style ตรง ๆ โหมดมืดจึงได้พื้นเกือบขาวกับตัวหนังสือขาว อ่านไม่ออก
+                  className={`group grid cursor-pointer items-start gap-3 border-b border-[#F1F5F2] dark:border-white/5 px-4 py-4 transition-colors hover:bg-[#F6FAF7] dark:hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1B8C4B] ${urgent ? "bg-[#FFFBFB] dark:bg-red-950/10" : ""}`}
+                  style={{ gridTemplateColumns: TABLE_GRID }}
                 >
                   {/* อายุงาน — ตัวเลขใหญ่ สีตามความช้า */}
                   <div
@@ -2659,11 +2749,12 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
                 <button
                   onClick={toggleFull}
                   title={modalFull ? "ย่อกลับขนาดปกติ" : "ขยายเต็มจอ"}
+                  aria-label={modalFull ? "ย่อกลับขนาดปกติ" : "ขยายเต็มจอ"}
                   className="rounded-lg border border-[#E2E8E4] dark:border-white/10 p-1.5 text-gray-600 dark:text-gray-300 transition hover:bg-[#F0FDF4] hover:text-[#1B8C4B] dark:hover:bg-white/5"
                 >
                   {modalFull ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
                 </button>
-                <button onClick={() => void requestClose()} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5">
+                <button onClick={() => void requestClose()} title="ปิด" aria-label="ปิดหน้าต่าง" className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5">
                   <X size={18} />
                 </button>
               </div>
@@ -3284,7 +3375,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
               <div className="flex items-start gap-2 border-t border-[#F7CFCF] bg-[#FEECEC] px-5 py-2.5 text-[12.5px] text-[#B42318] dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300">
                 <span className="font-bold">บันทึกไม่สำเร็จ:</span>
                 <span className="min-w-0 flex-1">{saveErr}</span>
-                <button type="button" onClick={() => setSaveErr(null)} className="shrink-0 rounded p-0.5 hover:bg-red-100 dark:hover:bg-red-900/30"><X size={14} /></button>
+                <button type="button" onClick={() => setSaveErr(null)} title="ซ่อนข้อความ" aria-label="ซ่อนข้อความ" className="shrink-0 rounded p-0.5 hover:bg-red-100 dark:hover:bg-red-900/30"><X size={14} /></button>
               </div>
             )}
 
@@ -3292,7 +3383,7 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF2F0] dark:border-white/8 px-5 py-3.5">
               <div>
                 {editId && editRow && (
-                  <button onClick={() => remove(editRow)} className="inline-flex items-center gap-1.5 rounded-lg border border-[#F3C1C1] dark:border-red-900/40 px-3.5 py-2 text-sm font-medium text-[#DC2626] hover:bg-[#FEECEC] dark:hover:bg-red-950/20">
+                  <button onClick={() => remove(editRow)} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg border border-[#F3C1C1] dark:border-red-900/40 px-3.5 py-2 text-sm font-medium text-[#DC2626] hover:bg-[#FEECEC] dark:hover:bg-red-950/20 disabled:opacity-50">
                     <Trash2 size={15} /> ลบรายการ
                   </button>
                 )}
@@ -3307,14 +3398,14 @@ export function RepairExternalPage({ mode = "active" }: { mode?: Mode }) {
                       title={isDirty || (pushNext && canPushNext) ? updateSummary : "ยังไม่มีอะไรเปลี่ยน"}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0F6A3C] disabled:opacity-50"
                     >
-                      ✍️ {saving ? "กำลังอัพเดท..." : "อัพเดทงาน"}
+                      {saving ? <Loader2 size={15} className="animate-spin" /> : "✍️"} {saving ? "กำลังอัพเดท..." : "อัพเดทงาน"}
                       {!saving && updateSummary && <span className="font-normal opacity-85">· {updateSummary}</span>}
                     </button>
                   </>
                 ) : (
                   <>
-                    <button onClick={() => setOpen(false)} className="rounded-lg border border-gray-200 dark:border-white/10 px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5">ยกเลิก</button>
-                    <button onClick={save} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0F6A3C] disabled:opacity-60"><Check size={16} /> {saving ? "กำลังบันทึก..." : "บันทึก"}</button>
+                    <button onClick={() => void requestClose()} disabled={saving} className="rounded-lg border border-gray-200 dark:border-white/10 px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-60">ยกเลิก</button>
+                    <button onClick={save} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0F6A3C] disabled:opacity-60">{saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />} {saving ? "กำลังบันทึก..." : "บันทึก"}</button>
                   </>
                 )}
               </div>
@@ -3342,8 +3433,9 @@ function PlateCombobox({
   const [loading, setLoading] = useState(false)
   const boxRef = useRef<HTMLDivElement>(null)
 
-  // sync ข้อความในช่องเมื่อค่าจากภายนอกเปลี่ยน (เช่น เปิด modal ใหม่)
-  useEffect(() => { setText(plate) }, [plate])
+  // sync ข้อความในช่องเมื่อค่าจากภายนอกเปลี่ยน (เช่น เปิด modal ใหม่) — ปรับตอน render แทน effect
+  const [prevPlate, setPrevPlate] = useState(plate)
+  if (plate !== prevPlate) { setPrevPlate(plate); setText(plate) }
 
   useEffect(() => {
     function onDoc(e: MouseEvent) {
@@ -3353,20 +3445,21 @@ function PlateCombobox({
     return () => document.removeEventListener("mousedown", onDoc)
   }, [])
 
-  // ค้นหาแบบ debounce
+  // ค้นหาแบบ debounce · ช่องว่างไม่ต้องค้น (รายการซ่อนอยู่แล้ว) · loading ตั้งตอนพิมพ์
+  // alive กันผลค้นหารอบเก่ากลับมาทีหลังแล้วทับคำที่พิมพ์ล่าสุด
   useEffect(() => {
     if (!open) return
     const query = text.trim()
-    if (!query) { setOpts([]); return }
-    setLoading(true)
+    if (!query) return
+    let alive = true
     const t = setTimeout(async () => {
       try {
         const res  = await fetch(`/api/vehicle-daily?q=${encodeURIComponent(query)}&limit=20`)
         const data = await res.json()
-        setOpts(Array.isArray(data) ? data : [])
-      } catch { setOpts([]) } finally { setLoading(false) }
+        if (alive) setOpts(Array.isArray(data) ? data : [])
+      } catch { if (alive) setOpts([]) } finally { if (alive) setLoading(false) }
     }, 200)
-    return () => clearTimeout(t)
+    return () => { alive = false; clearTimeout(t) }
   }, [text, open])
 
   return (
@@ -3374,7 +3467,7 @@ function PlateCombobox({
       <input
         value={text}
         onFocus={() => setOpen(true)}
-        onChange={(e) => { setText(e.target.value); setOpen(true); onChange(e.target.value) }}
+        onChange={(e) => { setText(e.target.value); setOpen(true); setLoading(!!e.target.value.trim()); onChange(e.target.value) }}
         className={inputCls}
         placeholder="พิมพ์เพื่อค้นหา เช่น สบ 1234"
         autoComplete="off"
@@ -3417,7 +3510,8 @@ function FleetNoCombobox({
   const [loading, setLoading] = useState(false)
   const boxRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => { setText(fleetNo) }, [fleetNo])
+  const [prevFleetNo, setPrevFleetNo] = useState(fleetNo)
+  if (fleetNo !== prevFleetNo) { setPrevFleetNo(fleetNo); setText(fleetNo) }
 
   useEffect(() => {
     function onDoc(e: MouseEvent) {
@@ -3431,16 +3525,16 @@ function FleetNoCombobox({
   useEffect(() => {
     if (!open) return
     const query = text.trim()
-    if (!query) { setOpts([]); return }
-    setLoading(true)
+    if (!query) return
+    let alive = true
     const t = setTimeout(async () => {
       try {
         const res  = await fetch(`/api/vehicle-daily?q=${encodeURIComponent(query)}&limit=20`)
         const data = await res.json()
-        setOpts(Array.isArray(data) ? (data as Vehicle[]).filter((v) => v.fleetNo?.trim()) : [])
-      } catch { setOpts([]) } finally { setLoading(false) }
+        if (alive) setOpts(Array.isArray(data) ? (data as Vehicle[]).filter((v) => v.fleetNo?.trim()) : [])
+      } catch { if (alive) setOpts([]) } finally { if (alive) setLoading(false) }
     }, 200)
-    return () => clearTimeout(t)
+    return () => { alive = false; clearTimeout(t) }
   }, [text, open])
 
   return (
@@ -3448,7 +3542,7 @@ function FleetNoCombobox({
       <input
         value={text}
         onFocus={() => setOpen(true)}
-        onChange={(e) => { setText(e.target.value); setOpen(true); onChange(e.target.value) }}
+        onChange={(e) => { setText(e.target.value); setOpen(true); setLoading(!!e.target.value.trim()); onChange(e.target.value) }}
         className={inputCls + " bg-[#F6FAF7] dark:bg-white/5"}
         placeholder="พิมพ์เพื่อค้นหา เช่น ME042"
         autoComplete="off"
@@ -3491,7 +3585,7 @@ function CopyText({ value }: { value: string }) {
       className="group inline-flex max-w-full items-center gap-1 truncate rounded transition hover:text-[#1B8C4B] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#1B8C4B]"
     >
       <span className="truncate">{v}</span>
-      <Copy size={11} className="shrink-0 opacity-0 transition group-hover:opacity-60" />
+      <Copy aria-hidden size={11} className="shrink-0 opacity-0 transition group-hover:opacity-60" />
     </button>
   )
 }
@@ -3526,10 +3620,10 @@ function CommentRow({
           {/* ปุ่มโผล่เฉพาะความคิดเห็นของตัวเอง — canEdit มาจาก server */}
           {c.canEdit && !editing && (
             <span className="ml-auto flex shrink-0 items-center gap-0.5">
-              <button type="button" onClick={() => { setDraft(c.text); setEditing(true) }} title="แก้ไข" className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-[#1B8C4B] dark:hover:bg-white/5">
+              <button type="button" onClick={() => { setDraft(c.text); setEditing(true) }} title="แก้ไข" aria-label="แก้ไขความคิดเห็น" className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-[#1B8C4B] dark:hover:bg-white/5">
                 <Pencil size={11} />
               </button>
-              <button type="button" onClick={() => onDelete(c)} title="ลบ" className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-[#DC2626] dark:hover:bg-white/5">
+              <button type="button" onClick={() => onDelete(c)} title="ลบ" aria-label="ลบความคิดเห็น" className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-[#DC2626] dark:hover:bg-white/5">
                 <Trash2 size={11} />
               </button>
             </span>
@@ -3594,7 +3688,7 @@ function TagInput({
       {tags.map((t, i) => (
         <span key={i} className={`inline-flex items-center gap-1 rounded-md bg-[#F0FDF4] dark:bg-[#1B8C4B]/15 px-2 py-0.5 text-xs font-medium text-[#1B8C4B] ${mono ? "font-mono" : ""}`}>
           {t}
-          <button type="button" onClick={() => removeAt(i)} className="text-[#1B8C4B]/60 hover:text-[#DC2626]"><X size={12} /></button>
+          <button type="button" onClick={() => removeAt(i)} title={`เอา ${t} ออก`} aria-label={`เอา ${t} ออก`} className="text-[#1B8C4B]/60 hover:text-[#DC2626]"><X size={12} /></button>
         </span>
       ))}
       <input

@@ -23,6 +23,8 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
   const [pinned, setPinned]     = useState(false)
   const [hovering, setHovering] = useState(false)
   useEffect(() => {
+    // อ่านค่าที่จำไว้หลัง hydrate (อ่านตอน render แรกไม่ได้ — server ไม่มี localStorage)
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     try { if (localStorage.getItem("sidebarPinned") === "1") setPinned(true) } catch { /* ignore */ }
   }, [])
   const setPin = (v: boolean) => {
@@ -51,6 +53,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
   // หมวดที่ผู้ใช้พับเอง — จำไว้ข้ามการเปิดหน้า (ไม่ระบุ = กาง)
   const [catOpen, setCatOpen]           = useState<Record<string, boolean>>({})
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- อ่าน localStorage หลัง hydrate
     try { setCatOpen(JSON.parse(localStorage.getItem(CAT_OPEN_KEY) || "{}")) } catch { /* ignore */ }
   }, [])
   const toggleCat = (key: string, next: boolean) => {
@@ -80,9 +83,14 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
   const favHrefs = useNavFavorites()
   const favs = favoriteItems(visibleGroups, favHrefs)
 
-  useEffect(() => { setGroupOpen({}) }, [pathname])
-  // เปลี่ยนหน้า = ล้างคำค้น
-  useEffect(() => { setNavQuery(""); setSearchActive(false) }, [pathname])
+  // เปลี่ยนหน้า = กลุ่มที่กาง/พับเองกลับค่าเดิม + ล้างคำค้น (เทียบ path ตอน render แทน effect)
+  const [lastPath, setLastPath] = useState(pathname)
+  if (lastPath !== pathname) {
+    setLastPath(pathname)
+    setGroupOpen({})
+    setSearchActive(false)
+  }
+  useEffect(() => { setNavQuery("") }, [pathname])
 
   // ⌘K / Ctrl+K และคำขอโฟกัสจากที่อื่น (การ์ดแจ้งเปลี่ยนเมนู)
   useEffect(() => {
@@ -100,10 +108,12 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
 
   useEffect(() => {
     if (!canApproveSku) return
+    let alive = true
     fetch("/api/sku?status=pending&limit=1")
-      .then((r) => r.json())
-      .then((d) => setPendingCount(d.total ?? 0))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (alive && d) setPendingCount(Number(d.total) || 0) })
       .catch(() => {})
+    return () => { alive = false }
   }, [canApproveSku, pathname])
 
   function isActive(href: string, exact?: boolean) {
@@ -215,6 +225,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
               <Link
                 href={item.href}
                 onClick={onClose}
+                aria-current={active ? "page" : undefined}
                 className={[
                   "relative flex items-center gap-[11px] rounded-[11px] transition-all duration-100 ease-out",
                   item.indent ? "h-9 pl-7 pr-8" : "h-9 pl-3 pr-8",
@@ -328,6 +339,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
           <button
             onClick={() => setPin(true)}
             title="ปักหมุดกาง Sidebar ค้างไว้"
+            aria-label="ปักหมุดกางเมนูค้างไว้"
             className="flex h-9 w-9 items-center justify-center rounded-[11px] border border-[#EEF2F0] dark:border-white/10 hover:bg-[#F0FDF4] dark:hover:bg-white/5 transition-colors duration-100"
           >
             <svg width="26" height="26" viewBox="0 0 120 120" fill="none">
@@ -366,6 +378,8 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
             <button
               onClick={() => setPin(!pinned)}
               title={pinned ? "เลิกปักหมุด — ให้ย่ออัตโนมัติ (กางเมื่อชี้เมาส์)" : "ปักหมุดกางค้างไว้"}
+              aria-label={pinned ? "เลิกปักหมุดเมนู" : "ปักหมุดกางเมนูค้างไว้"}
+              aria-pressed={pinned}
               className="hidden h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[#9AA8A0] transition-colors hover:bg-[#F0FDF4] hover:text-[#1B8C4B] dark:hover:bg-white/5 dark:hover:text-white lg:flex"
             >
               <PanelLeftClose size={13} />
@@ -387,6 +401,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
         <button
           onClick={() => window.dispatchEvent(new Event(NAV_SEARCH_FOCUS))}
           title="ค้นหาเมนู (Ctrl+K)"
+          aria-label="ค้นหาเมนู"
           className="mx-auto mt-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] text-[#4B5F54] dark:text-gray-400 hover:bg-[#F0FDF4] dark:hover:bg-white/5"
         >
           <Search size={17} />
@@ -542,6 +557,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
                 <button
                   onClick={() => signOut({ callbackUrl: "/login" })}
                   title="ออกจากระบบ"
+                  aria-label="ออกจากระบบ"
                   className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[#9AA8A0] hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/20 dark:hover:text-red-400 transition-colors"
                 >
                   <LogOut size={13} />
@@ -589,6 +605,7 @@ function RailLink({ href, title, active, onClick, dot, children }: {
       href={href}
       onClick={onClick}
       title={title}
+      aria-label={title}
       className={[
         "relative mx-auto mb-1 flex h-10 w-10 items-center justify-center rounded-[11px] transition-all duration-100",
         active

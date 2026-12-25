@@ -70,7 +70,18 @@ export type VoucherUnmatched = {
   nextRound?: { note: string; by: string; at: string }
 }
 
+// ห่อ try/catch — ฐานหมดเวลา/bulkWrite พัง ต้องได้ JSON ข้อความไทย ไม่ใช่หน้า HTML 500
+// (bulkWrite แบบ ordered:false อาจเขียนไปบางใบแล้ว จึงบอกให้เปิดไฟล์ดูผลล่าสุดอีกรอบ — พรีวิวคิดจากฐานจริงเสมอ)
 export async function POST(req: NextRequest) {
+  try {
+    return await importVoucher(req)
+  } catch (e) {
+    console.error("[ap-tracking/voucher-import] POST failed", e)
+    return NextResponse.json({ error: "นำเข้าไม่สำเร็จ ลองใหม่อีกครั้ง — ถ้ากดยืนยันไปแล้ว ให้เปิดไฟล์อีกรอบเพื่อดูว่าบันทึกไปแล้วกี่ใบ" }, { status: 500 })
+  }
+}
+
+async function importVoucher(req: NextRequest) {
   const session = await getServerSession(authOptions)
   if (!isAccounting(session?.user?.email, session?.user?.employee?.department)) {
     return NextResponse.json({ error: "เฉพาะฝ่ายบัญชีเท่านั้นที่นำเข้าการตั้งเบิกได้" }, { status: 403 })

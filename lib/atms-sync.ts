@@ -106,6 +106,7 @@ export async function runBranchSync(branch: string, phpsessid: string): Promise<
 
     const workbook = XLSX.read(raw.buffer, { type: "buffer", raw: true })
     const sheet    = workbook.Sheets[workbook.SheetNames[0]]
+    if (!sheet) continue   // ไฟล์ว่างไม่มีชีต — ข้ามสาขานี้ (ทุกสาขาว่าง = AtmsEmptyError ด้านล่าง)
     // จำสาขา ATMS ต้นทางไว้ทุกแถว — รวมหลายสาขาแล้วยังแยกได้ว่าเส้นไหนมาจาก DIST/ขอนแก่น
     rows.push(...XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "", raw: true })
       .map((r) => ({ ...r, __atmsBranchId: branchId })))

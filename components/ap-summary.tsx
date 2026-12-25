@@ -1,6 +1,6 @@
 "use client"
 
-import { Building2, CalendarRange, ChevronLeft, ChevronRight, ClipboardList, CloudDownload, FileDown, RefreshCw, Search, Upload } from "lucide-react"
+import { Building2, CalendarRange, ChevronLeft, ChevronRight, ClipboardList, CloudDownload, FileDown, RefreshCw, Search, Upload, X } from "lucide-react"
 import { AP_STAGES, CREDIT_TERMS, apRangeOf, thaiDate, type ApRangePreset } from "@/lib/ap-tracking"
 import { NUM as NUMCLS } from "@/components/ap-style"
 import type { ApCrossHit } from "@/components/ap-types"
@@ -43,9 +43,9 @@ export function ApHeader({
   canPull, pulling, pullProgress, onPull,
   canImportPaid, onImportPaid,
   canImportVoucher, onImportVoucher,
-  crossHits, onGotoHit, onDdSynced,
+  crossHits, onGotoHit, onDdSynced, onCloseHits,
   viewBy, onViewBy,
-  payTypeFilter, onPayTypeFilter, onExport, exportSelected,
+  payTypeFilter, onPayTypeFilter, onExport, exporting = false, exportSelected,
   passedFrom, passedTo, onPassedRange, terms, onTerms, onExportMonthly, monthlyBasis,
 }: {
   summary: ApSummary | null
@@ -89,6 +89,8 @@ export function ApHeader({
   onGotoHit: (hit: ApCrossHit) => void
   // พิมพ์เลข DD เต็มใบแล้วไม่เจอเลย → ปุ่มดึงใบนั้นจาก ATMS · ดึงเสร็จเรียกตัวนี้ให้หน้าโหลดใหม่
   onDdSynced: (code: string) => void
+  // ปิดกล่องผลค้นข้ามเดือน — เดิมปิดไม่ได้นอกจากลบคำค้น กล่องบังหัวตารางค้างอยู่
+  onCloseHits?: () => void
   // มุมมองตาราง: รายใบ / รายเจ้าหนี้ — สลับที่ปลายแถบแท็บเพราะเป็นแกนการมองของตารางเดียวกัน
   viewBy: "invoice" | "supplier"
   onViewBy: (v: "invoice" | "supplier") => void
@@ -96,6 +98,7 @@ export function ApHeader({
   payTypeFilter: "" | "ตามรอบ" | "นอกรอบ"
   onPayTypeFilter: (v: "" | "ตามรอบ" | "นอกรอบ") => void
   onExport: () => void
+  exporting?: boolean                           // กำลังสร้างไฟล์ (แท็บผ่านต้องดึงรายการสินค้าก่อน) — ปิดปุ่มกันกดซ้ำ
   exportSelected: number                        // จำนวนใบที่ติ๊กเลือกไว้ (แท็บผ่าน) — 0 = export ทั้งหมด
   // filter เฉพาะแท็บ "ผ่าน": ช่วงวันที่บัญชีกดผ่าน + เครดิตเทอม
   passedFrom: string
@@ -149,12 +152,19 @@ export function ApHeader({
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-400" />
             <input value={q} onChange={(e) => onQ(e.target.value)} placeholder="ค้นหา DD / เจ้าหนี้ / เลขเอกสาร"
+              aria-label="ค้นหา DD เจ้าหนี้ หรือเลขเอกสาร"
               className="w-60 rounded-lg border border-gray-200 bg-white py-1.5 pl-8 pr-3 text-sm dark:border-white/10 dark:bg-white/5" />
             {/* ผลค้นข้ามเดือน — เดือนนี้ไม่เจอแต่ฐานมี · กดรายการ = สลับเดือน + คงคำค้นไว้กรองต่อ */}
             {crossHits !== null && (
               <div className="absolute left-0 right-0 z-30 mt-1 overflow-hidden rounded-xl border border-gray-200/80 bg-white shadow-lg dark:border-white/10 dark:bg-[#1b202b]">
-                <div className="border-b border-gray-100 px-3 py-1.5 text-[11px] text-gray-400 dark:border-white/10">
-                  {crossHits.length ? "ไม่พบในเดือนนี้ — พบในเดือนอื่น:" : "ไม่พบในฐานข้อมูลเลย"}
+                <div className="flex items-center border-b border-gray-100 px-3 py-1.5 text-[11px] text-gray-400 dark:border-white/10">
+                  <span className="flex-1">{crossHits.length ? "ไม่พบในเดือนนี้ — พบในเดือนอื่น:" : "ไม่พบในฐานข้อมูลเลย"}</span>
+                  {onCloseHits && (
+                    <button type="button" onClick={onCloseHits} aria-label="ปิดผลค้นเดือนอื่น" title="ปิด"
+                      className="-mr-1 rounded p-0.5 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-white/10">
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
                 {crossHits.slice(0, 6).map((h) => (
                   <button key={h.depositCode} onClick={() => onGotoHit(h)}
@@ -206,7 +216,7 @@ export function ApHeader({
               <span className="rounded bg-teal-100 px-1.5 py-px text-[10px] font-semibold text-teal-800 dark:bg-teal-900/40 dark:text-teal-200">การเงิน</span>
             </button>
           )}
-          <button onClick={onRefresh} aria-label="รีเฟรช" title="โหลดตารางใหม่จากข้อมูลที่มีอยู่"
+          <button onClick={onRefresh} aria-label="โหลดตารางใหม่" title="โหลดตารางใหม่จากข้อมูลที่มีอยู่"
             className="rounded-lg border border-gray-200 p-2 hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -277,7 +287,7 @@ export function ApHeader({
         {/* แท็บรอประกบ/ไม่ผ่าน ไม่มีแถบตัวกรองย่อยที่ปุ่ม Excel ของแท็บอื่นอาศัยอยู่ — วางข้างตัวนับใบแทน
             ออกตามแถวที่กรองอยู่บนจอ (คลัง/คำค้น/ช่วงวันที่กดส่ง) ชุดคอลัมน์ดูที่ ap-export */}
         {(tab === "wait" || tab === "rejected") && (
-          <button onClick={onExport} disabled={loading || totalShown === 0}
+          <button onClick={onExport} disabled={loading || exporting || totalShown === 0}
             title={tab === "wait"
               ? "ส่งออกใบรอประกบที่กรองอยู่ — อายุใบ ครบกำหนด เกินกำหนด ไว้ไล่ตามเอกสาร"
               : "ส่งออกใบไม่ผ่านที่กรองอยู่ — พร้อมเหตุผลที่บัญชีตีกลับ"}
@@ -333,13 +343,13 @@ export function ApHeader({
                   {label}
                 </button>
               ))}
-              <button onClick={onExport}
+              <button onClick={onExport} disabled={loading || exporting || totalShown === 0}
                 title={tab === "passed"
                   ? (exportSelected ? `ใบปะหน้า สกท. เฉพาะ ${exportSelected} ใบที่ติ๊กเลือก` : "ใบปะหน้า สกท. ทุกใบที่กรองอยู่ — ติ๊กเลือกเพื่อเอาบางใบ")
                   : "ส่งออกแถวที่กรองอยู่เป็นไฟล์ Excel"}
-                className="flex items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1 text-xs hover:bg-white dark:border-white/10 dark:hover:bg-white/10">
+                className="flex items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1 text-xs hover:bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:bg-white/10">
                 <FileDown className="h-3.5 w-3.5" />
-                {tab === "passed" ? `ใบปะหน้า${exportSelected ? ` (${exportSelected})` : ""}` : "Excel"}
+                {exporting ? "กำลังสร้างไฟล์…" : tab === "passed" ? `ใบปะหน้า${exportSelected ? ` (${exportSelected})` : ""}` : "Excel"}
               </button>
             </div>
           )}
@@ -394,9 +404,9 @@ export function ApHeader({
               {terms.length > 0 && (
                 <button onClick={() => onTerms([])} className="text-xs text-gray-500 underline underline-offset-2">ล้าง</button>
               )}
-              <button onClick={onExportMonthly}
+              <button onClick={onExportMonthly} disabled={loading || exporting || totalShown === 0}
                 title={`แตกชีตตามเดือนของ${monthlyBasis} + ชีตรวมข้างหน้า — ล้างช่วงวันที่ถ้าอยากได้ทุกเดือน`}
-                className="ml-1 inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2 py-1 text-xs hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/10">
+                className="ml-1 inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2 py-1 text-xs hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:bg-white/10">
                 <FileDown className="h-3.5 w-3.5" /> รายเดือน
               </button>
             </div>
@@ -404,7 +414,7 @@ export function ApHeader({
 
           <div className="ml-auto flex items-center gap-2">
             {groupSent && (
-              <span className={`text-xs text-gray-400 ${NUM}`}>{sentDays.toLocaleString("th-TH")} วันที่กดส่ง</span>
+              <span className={`text-xs text-gray-400 ${NUM}`}>{sentDays.toLocaleString("th-TH")} {tab === "paid" ? "วันจ่าย" : "วันที่กดส่ง"}</span>
             )}
             <div className="inline-flex overflow-hidden rounded-lg border border-gray-200 dark:border-white/10">
               {[{ v: false, label: "รายการ" }, { v: true, label: "จัดกลุ่มรายวัน" }].map((o) => (

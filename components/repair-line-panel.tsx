@@ -6,7 +6,7 @@
  * ไม่ได้ย้ายมาไว้ในนี้ ข้อความที่ส่งเข้ากลุ่มไลน์จึงเหมือนเดิมทุกตัวอักษร
  */
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Copy, RefreshCw, X } from "lucide-react"
 import { swalToast, swalError } from "@/lib/swal"
 
@@ -39,19 +39,24 @@ export function RepairLinePanel({
   const [empty,   setEmpty]   = useState("")
   const [err,     setErr]     = useState("")
   const [loading, setLoading] = useState(false)
+  // กดสลับข้อความเร็ว ๆ — ผลของรอบเก่าที่ตอบช้ากว่าห้ามทับข้อความที่เลือกล่าสุด
+  const runSeq = useRef(0)
 
   const run = useCallback(async (key: string) => {
     const msg = messages.find((m) => m.key === key)
     if (!msg) return
+    const seq = ++runSeq.current
     setSel(key); setLoading(true); setErr(""); setEmpty(""); setText("")
     try {
       const out = await msg.build()
+      if (seq !== runSeq.current) return
       if ("empty" in out) setEmpty(out.empty)
       else setText(out.text)
     } catch (e) {
+      if (seq !== runSeq.current) return
       setErr(e instanceof Error ? e.message : "สร้างข้อความไม่สำเร็จ")
     } finally {
-      setLoading(false)
+      if (seq === runSeq.current) setLoading(false)
     }
   }, [messages])
 
@@ -101,6 +106,7 @@ export function RepairLinePanel({
             onClick={onClose}
             className="rounded-lg border border-[#E2E8E4] p-1.5 text-gray-500 transition hover:bg-gray-50 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5"
             title="ปิด (Esc)"
+            aria-label="ปิด"
           >
             <X size={16} />
           </button>
@@ -145,6 +151,7 @@ export function RepairLinePanel({
                   onClick={() => sel && void run(sel)}
                   disabled={loading || !sel}
                   title="ดึงข้อมูลใหม่"
+                  aria-label="ดึงข้อมูลใหม่"
                   className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8E4] px-2 py-1 text-[11.5px] font-medium text-gray-600 transition hover:bg-[#F6FAF7] disabled:opacity-40 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5"
                 >
                   <RefreshCw size={12} className={loading ? "animate-spin" : ""} /> ดึงใหม่

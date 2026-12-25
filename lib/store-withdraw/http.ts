@@ -77,6 +77,14 @@ export async function getActorWithStore(req: NextRequest): Promise<{ actor: Acto
   return { actor, isStore: !!access && atLeast(access["store-queue"], "edit") }
 }
 
+/** session นี้มีสิทธิ์คิวงานสโตร์อย่างน้อยระดับดูไหม (API key = ไม่มี) — ใช้กับ route ที่ผู้ขอดูได้เฉพาะใบตัวเอง แต่สโตร์ดูได้ทุกใบ */
+export async function hasStoreView(actor: Actor): Promise<boolean> {
+  if (actor.via !== "web") return false
+  const session = await getServerSession(authOptions)
+  const access = (session?.user as { access?: Access } | undefined)?.access
+  return !!access && atLeast(access["store-queue"], "view")
+}
+
 export const isResponse = (x: Actor | NextResponse): x is NextResponse => x instanceof NextResponse
 
 export type RouteCtx<P extends Record<string, string> = Record<string, string>> = { params: Promise<P> }

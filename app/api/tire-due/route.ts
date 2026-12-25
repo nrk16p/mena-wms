@@ -9,6 +9,8 @@ import { DUE_LABEL, snoozeDays, SOURCE_LABEL, positionOrder, type DueLevel, type
 
 const DB = process.env.MONGO_DB ?? "master_data"
 const CACHE_FRESH_MS     = 5 * 60_000
+// คำค้นมาจากช่องค้นหา — ต้อง escape ก่อนเอาไปทำ $regex ไม่งั้นพิมพ์ "(" แล้ว API ล้ม 500
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const CACHE_MAX_STALE_MS = 60 * 60_000
 
 export const dynamic = "force-dynamic"
@@ -161,7 +163,7 @@ async function listView(col: Collection, { branch, unit, q, group, includeSnooze
   if (group !== "spare") base.isSpare = { $ne: true }
   // ค้นหาได้ทั้งทะเบียนและเบอร์รถ — คนวางแผนจำเบอร์รถมากกว่าทะเบียน
   const search: Filter = q
-    ? { $or: [{ plate: { $regex: q, $options: "i" } }, { fleetNo: { $regex: q, $options: "i" } }] }
+    ? { $or: [{ plate: { $regex: escapeRegex(q), $options: "i" } }, { fleetNo: { $regex: escapeRegex(q), $options: "i" } }] }
     : {}
   const notSnoozed: Filter = { $or: [{ snoozedUntil: null }, { snoozedUntil: { $lte: now } }] }
 
@@ -240,7 +242,9 @@ export async function POST(req: NextRequest) {
 // พักทุกเส้นของคันนั้น (ยกเว้นยางอะไหล่) ไม่ใช่เฉพาะเส้นที่เตือนอยู่ตอนนี้ —
 // เส้นที่เพิ่งข้ามเกณฑ์ระหว่างช่วงพักจะได้ไม่โผล่มาเตือนซ้ำทั้งที่เพิ่งตรวจไปแล้ว
 export async function PATCH(req: NextRequest) {
-  const body  = await req.json().catch(() => ({}))
+  // body ที่ไม่ใช่ object (null / ตัวเลข / ข้อความ) ทำให้ `"accept" in body` พัง → ถือเป็น body ว่าง
+  const raw   = await req.json().catch(() => null)
+  const body  = raw && typeof raw === "object" ? raw : {}
   const now = new Date()
 
   // รับเรื่อง "รายเส้น" หลายเส้นพร้อมกัน — Dashboard ติ๊กเลือกยางข้ามคันได้ { ids: [...], accept, by }

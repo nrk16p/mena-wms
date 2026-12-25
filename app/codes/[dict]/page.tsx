@@ -1,10 +1,10 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { useParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import Link from "next/link"
-import { Plus, Pencil, Trash2, Check, X, ChevronLeft, Search, Lock } from "lucide-react"
+import { Plus, Pencil, Trash2, Check, X, ChevronLeft, Search, Lock, Loader2, RefreshCw } from "lucide-react"
 import { swalDeleteConfirm, swalToast, swalError } from "@/lib/swal"
 
 type CodeEntry = {
@@ -42,6 +42,8 @@ export default function DictPage() {
 
   const [items, setItems]           = useState<CodeEntry[]>([])
   const [loading, setLoading]       = useState(true)
+  const [loadError, setLoadError]   = useState("")
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   const [filterParent, setFilterParent] = useState("")
   const [search, setSearch]         = useState("")
   const [editId, setEditId]         = useState<string | null>(null)
@@ -62,47 +64,81 @@ export default function DictPage() {
 
   const hasParent = HAS_PARENT[dict] ?? false
 
+  // พิมพ์ช่องกรองทีละตัวยิงหลายรอบ — เก็บเฉพาะผลของรอบล่าสุด กันผลเก่ามาทับ
+  const reqSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++reqSeq.current
     setLoading(true)
-    const qs = filterParent ? `?parent=${encodeURIComponent(filterParent)}` : ""
-    const res = await fetch(`/api/codes/${dict}${qs}`)
-    const data = await res.json()
-    setItems(Array.isArray(data) ? data : [])
-    setLoading(false)
+    setLoadError("")
+    const qs = filterParent.trim() ? `?parent=${encodeURIComponent(filterParent.trim().toUpperCase())}` : ""
+    try {
+      const res = await fetch(`/api/codes/${dict}${qs}`)
+      const data = await res.json().catch(() => null)
+      if (seq !== reqSeq.current) return
+      if (!res.ok) {
+        setItems([])
+        setLoadError(data?.error ?? "โหลดรายการไม่สำเร็จ")
+      } else {
+        setItems(Array.isArray(data) ? data : [])
+      }
+    } catch {
+      if (seq !== reqSeq.current) return
+      setItems([])
+      setLoadError("โหลดรายการไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่")
+    } finally {
+      if (seq === reqSeq.current) setLoading(false)
+    }
   }, [dict, filterParent])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดรายการตอนเปิดหน้า/ตัวกรองเปลี่ยน (ดึงข้อมูล ไม่ใช่ derived state)
   useEffect(() => { load() }, [load])
 
-  const filtered = search
+  const q = search.trim().toLowerCase()
+  const filtered = q
     ? items.filter((i) =>
-        i.code.toLowerCase().includes(search.toLowerCase()) ||
-        i.th.includes(search) ||
-        (i.en ?? "").toLowerCase().includes(search.toLowerCase())
+        (i.code ?? "").toLowerCase().includes(q) ||
+        (i.th ?? "").toLowerCase().includes(q) ||
+        (i.en ?? "").toLowerCase().includes(q)
       )
     : items
 
   function startEdit(item: CodeEntry) {
     setEditId(item._id)
-    setEditTh(item.th)
+    setEditTh(item.th ?? "")
     setEditEn(item.en ?? "")
     setEditMeta(Object.keys(item.meta ?? {}).length ? JSON.stringify(item.meta, null, 2) : "")
   }
 
   function cancelEdit() { setEditId(null) }
 
-  async function saveEdit(item: CodeEntry) {
-    setSaving(true)
-    let meta: Record<string, unknown> = {}
-    try { if (editMeta.trim()) meta = JSON.parse(editMeta) } catch {}
+  function editKey(e: React.KeyboardEvent<HTMLInputElement>, item: CodeEntry) {
+    if (e.key === "Enter") { e.preventDefault(); saveEdit(item) }
+    else if (e.key === "Escape") { e.preventDefault(); cancelEdit() }
+  }
 
+  async function saveEdit(item: CodeEntry) {
+    if (saving) return
+    if (!editTh.trim()) { swalError("ชื่อไทยห้ามว่าง"); return }
+    // JSON ผิด ห้ามส่ง {} ไปแทน — จะล้าง meta เดิม (เช่น expenseType) ทิ้งทั้งหมด
+    let meta: Record<string, unknown> = {}
+    if (editMeta.trim()) {
+      try { meta = JSON.parse(editMeta) } catch { swalError("Meta ต้องเป็น JSON เช่น {\"category\":\"filter\"}"); return }
+      if (!meta || typeof meta !== "object" || Array.isArray(meta)) { swalError("Meta ต้องเป็น JSON แบบ {…}"); return }
+    }
+
+    setSaving(true)
     const codeKey = item._id.slice(dict.length + 1)
     const res = await fetch(`/api/codes/${dict}/${encodeURIComponent(codeKey)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ th: editTh, en: editEn, meta }),
-    })
+    }).catch(() => null)
     setSaving(false)
-    if (!res.ok) { swalError("บันทึกไม่สำเร็จ"); return }
+    if (!res || !res.ok) {
+      const d = await res?.json().catch(() => null)
+      swalError(d?.error ?? "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง")
+      return
+    }
     setEditId(null)
     swalToast("success", "บันทึกสำเร็จ")
     load()
@@ -110,36 +146,46 @@ export default function DictPage() {
 
   async function handleDelete(item: CodeEntry) {
     const result = await swalDeleteConfirm(
-      `ลบ code "${item.code}" (${item.th})?\n\nหากเป็น L1 จะลบ L2/L3 ที่เกี่ยวข้องทั้งหมดด้วย`
+      dict === "SYSTEM_L1"       ? `ลบรหัส "${item.code}" (${item.th})? L2 และ L3 ทั้งหมดใต้ ${item.code} จะถูกลบไปด้วย` :
+      dict === "SUB_ASSEMBLY_L2" ? `ลบรหัส "${item.code}" (${item.th})? L3 ทั้งหมดใต้ ${item.parent}:${item.code} จะถูกลบไปด้วย` :
+      `ลบรหัส "${item.code}" (${item.th})?`
     )
     if (!result.isConfirmed) return
+    setDeletingId(item._id)
     const codeKey = item._id.slice(dict.length + 1)
-    await fetch(`/api/codes/${dict}/${encodeURIComponent(codeKey)}`, { method: "DELETE" })
-    swalToast("success", "ลบ code สำเร็จ")
+    const res = await fetch(`/api/codes/${dict}/${encodeURIComponent(codeKey)}`, { method: "DELETE" }).catch(() => null)
+    setDeletingId(null)
+    if (!res || !res.ok) {
+      const d = await res?.json().catch(() => null)
+      swalError(d?.error ?? "ลบไม่สำเร็จ ลองใหม่อีกครั้ง")
+      return
+    }
+    swalToast("success", "ลบรหัสแล้ว")
     load()
   }
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault()
+    if (adding) return
     setAddError("")
     setAdding(true)
 
     let meta: Record<string, unknown> = {}
     try { if (addMeta.trim()) meta = JSON.parse(addMeta) } catch { setAddError("Meta ต้องเป็น JSON"); setAdding(false); return }
 
-    const body: Record<string, unknown> = { code: addCode.toUpperCase(), th: addTh, en: addEn, meta }
-    if (hasParent && addParent) body.parent = addParent
+    const body: Record<string, unknown> = { code: addCode.trim().toUpperCase(), th: addTh.trim(), en: addEn.trim(), meta }
+    if (hasParent && addParent.trim()) body.parent = addParent.trim().toUpperCase()
 
     const res = await fetch(`/api/codes/${dict}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    })
+    }).catch(() => null)
 
     setAdding(false)
-    if (!res.ok) {
-      const d = await res.json()
-      const msg = d.error ?? "เกิดข้อผิดพลาด"
+    if (!res || !res.ok) {
+      const d = await res?.json().catch(() => null)
+      const msg = d?.error ?? (res ? "เพิ่มรหัสไม่สำเร็จ" : "เพิ่มรหัสไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่")
       setAddError(msg)
       swalError(msg)
       return
@@ -147,7 +193,7 @@ export default function DictPage() {
 
     setAddCode(""); setAddTh(""); setAddEn(""); setAddParent(""); setAddMeta("")
     setShowAdd(false)
-    swalToast("success", "เพิ่ม code สำเร็จ")
+    swalToast("success", "เพิ่มรหัสแล้ว")
     load()
   }
 
@@ -161,7 +207,7 @@ export default function DictPage() {
     <div>
       {/* Header */}
       <div className="flex items-center gap-2 mb-1">
-        <Link href="/codes" className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors">
+        <Link href="/codes" aria-label="กลับไปพจนานุกรมโค้ด" className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors">
           <ChevronLeft size={18} />
         </Link>
         <h1 className="text-xl font-semibold text-gray-900 dark:text-white">
@@ -175,14 +221,15 @@ export default function DictPage() {
       <div className="flex flex-wrap items-center gap-3 mb-4">
         <div className="relative flex-1 min-w-[200px] max-w-xs">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหา code / ชื่อ..." className={inputCls + " pl-8"} />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหารหัส / ชื่อ..." aria-label="ค้นหารหัสหรือชื่อ" className={inputCls + " pl-8"} />
         </div>
 
         {hasParent && (
           <input
             value={filterParent}
             onChange={(e) => setFilterParent(e.target.value)}
-            placeholder={PARENT_LABEL[dict] ?? "filter by parent"}
+            placeholder={PARENT_LABEL[dict] ?? "กรองตามรหัสแม่"}
+            aria-label="กรองตามรหัสแม่"
             className={inputCls + " max-w-[180px]"}
           />
         )}
@@ -193,12 +240,12 @@ export default function DictPage() {
             className="ml-auto flex items-center gap-1.5 rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-3.5 py-2 text-sm font-medium hover:opacity-90 transition-opacity"
           >
             <Plus size={14} />
-            เพิ่ม code ใหม่
+            เพิ่มรหัสใหม่
           </button>
         ) : (
           <span className="ml-auto flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-white/10 px-3 py-2 text-xs font-medium text-gray-400 dark:text-gray-500">
             <Lock size={12} />
-            อ่านอย่างเดียว — แก้ไขได้เฉพาะ admin
+            ดูได้อย่างเดียว แก้ได้เฉพาะแอดมิน
           </span>
         )}
       </div>
@@ -206,7 +253,7 @@ export default function DictPage() {
       {/* Add form */}
       {canAdmin && showAdd && (
         <form onSubmit={handleAdd} className="mb-4 rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] p-4">
-          <p className="text-sm font-semibold text-gray-900 dark:text-white mb-3">เพิ่ม code ใหม่ใน {DICT_LABEL[dict] ?? dict}</p>
+          <p className="text-sm font-semibold text-gray-900 dark:text-white mb-3">เพิ่มรหัสใหม่ใน {DICT_LABEL[dict] ?? dict}</p>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div>
               <label className="block text-[11px] font-medium text-gray-500 mb-1">Code *</label>
@@ -237,7 +284,8 @@ export default function DictPage() {
           </div>
           {addError && <p className="mt-2 text-xs text-red-500">{addError}</p>}
           <div className="flex gap-2 mt-3">
-            <button type="submit" disabled={adding} className="rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-4 py-1.5 text-sm font-medium hover:opacity-90 disabled:opacity-50">
+            <button type="submit" disabled={adding} className="flex items-center gap-1.5 rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-4 py-1.5 text-sm font-medium hover:opacity-90 disabled:opacity-50">
+              {adding && <Loader2 size={13} className="animate-spin" />}
               {adding ? "กำลังบันทึก..." : "บันทึก"}
             </button>
             <button type="button" onClick={() => { setShowAdd(false); setAddError("") }} className="rounded-lg border border-gray-200 dark:border-white/10 px-4 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8">
@@ -264,8 +312,15 @@ export default function DictPage() {
             <tbody>
               {loading ? (
                 <tr><td colSpan={colCount} className="px-4 py-10 text-center text-sm text-gray-400">กำลังโหลด...</td></tr>
+              ) : loadError ? (
+                <tr><td colSpan={colCount} className="px-4 py-10 text-center text-sm text-red-500">
+                  {loadError}
+                  <button onClick={load} className="ml-3 inline-flex items-center gap-1 rounded-md border border-gray-200 dark:border-white/10 px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/8">
+                    <RefreshCw size={11} /> ลองใหม่
+                  </button>
+                </td></tr>
               ) : filtered.length === 0 ? (
-                <tr><td colSpan={colCount} className="px-4 py-10 text-center text-sm text-gray-400">ไม่พบรายการ</td></tr>
+                <tr><td colSpan={colCount} className="px-4 py-10 text-center text-sm text-gray-400">{q || filterParent.trim() ? "ไม่พบรายการที่ค้นหา" : "ยังไม่มีรายการ"}</td></tr>
               ) : filtered.map((item, i) => {
                 const isEditing = editId === item._id
                 return (
@@ -276,18 +331,18 @@ export default function DictPage() {
                     )}
                     <td className="px-3 py-2 text-gray-900 dark:text-white min-w-[160px]">
                       {isEditing
-                        ? <input value={editTh} onChange={(e) => setEditTh(e.target.value)} className={inputCls} autoFocus />
+                        ? <input value={editTh} onChange={(e) => setEditTh(e.target.value)} onKeyDown={(e) => editKey(e, item)} aria-label="ชื่อไทย" className={inputCls} autoFocus />
                         : item.th}
                     </td>
                     <td className="px-3 py-2 text-gray-500 dark:text-gray-400 min-w-[160px]">
                       {isEditing
-                        ? <input value={editEn} onChange={(e) => setEditEn(e.target.value)} className={inputCls} />
+                        ? <input value={editEn} onChange={(e) => setEditEn(e.target.value)} onKeyDown={(e) => editKey(e, item)} aria-label="ชื่ออังกฤษ" className={inputCls} />
                         : item.en}
                     </td>
                     {hasMeta && (
                       <td className="px-3 py-2 text-gray-400 dark:text-gray-600 text-xs font-mono max-w-[200px] truncate">
                         {isEditing
-                          ? <input value={editMeta} onChange={(e) => setEditMeta(e.target.value)} className={inputCls} placeholder={dict === "BRAND" ? '{"category":"filter"}' : '{"color":"#DEEAF1"}'} />
+                          ? <input value={editMeta} onChange={(e) => setEditMeta(e.target.value)} onKeyDown={(e) => editKey(e, item)} aria-label="Meta (JSON)" className={inputCls} placeholder={dict === "BRAND" ? '{"category":"filter"}' : '{"color":"#DEEAF1"}'} />
                           : dict === "BRAND"
                             ? String((item.meta as { category?: string })?.category ?? "—")
                             : JSON.stringify(item.meta)
@@ -299,20 +354,20 @@ export default function DictPage() {
                       <div className="flex items-center gap-2">
                         {isEditing ? (
                           <>
-                            <button onClick={() => saveEdit(item)} disabled={saving} className="text-green-600 dark:text-green-400 hover:opacity-70 disabled:opacity-40">
-                              <Check size={14} />
+                            <button onClick={() => saveEdit(item)} disabled={saving} aria-label="บันทึก" title="บันทึก (Enter)" className="text-green-600 dark:text-green-400 hover:opacity-70 disabled:opacity-40">
+                              {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
                             </button>
-                            <button onClick={cancelEdit} className="text-gray-400 hover:opacity-70">
+                            <button onClick={cancelEdit} aria-label="ยกเลิก" title="ยกเลิก (Esc)" className="text-gray-400 hover:opacity-70">
                               <X size={14} />
                             </button>
                           </>
                         ) : (
                           <>
-                            <button onClick={() => startEdit(item)} className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
+                            <button onClick={() => startEdit(item)} aria-label={`แก้ไข ${item.code}`} title="แก้ไข" className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
                               <Pencil size={13} />
                             </button>
-                            <button onClick={() => handleDelete(item)} className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors">
-                              <Trash2 size={13} />
+                            <button onClick={() => handleDelete(item)} disabled={deletingId === item._id} aria-label={`ลบ ${item.code}`} title="ลบ" className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors disabled:opacity-40">
+                              {deletingId === item._id ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
                             </button>
                           </>
                         )}

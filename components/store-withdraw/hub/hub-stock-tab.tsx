@@ -19,7 +19,8 @@ export function HubStockTab({ inventoryId }: { inventoryId: number | null }) {
     let dead = false
     Promise.all([
       hubFetch<{ rows: HubRow[] }>(`/api/store-withdraw/hub/stock?inventoryId=${inventoryId}`),
-      hubFetch<{ rows: HubVendor[] }>("/api/store-withdraw/hub/master?type=vendors"),
+      // โหลดชื่อ Sub ไม่ได้ก็ยังโชว์ยอด (ใช้รหัส Sub แทนชื่อ)
+      hubFetch<{ rows: HubVendor[] }>("/api/store-withdraw/hub/master?type=vendors").catch(() => ({ rows: [] as HubVendor[] })),
     ]).then(([s, v]) => { if (dead) return; setRows(s.rows); setVendors(Object.fromEntries(v.rows.map((x) => [x.code, x.name]))) })
       .catch((e) => { if (!dead) setError(e instanceof Error ? e.message : "โหลดยอดไม่สำเร็จ") })
     return () => { dead = true }
@@ -54,7 +55,8 @@ export function HubStockTab({ inventoryId }: { inventoryId: number | null }) {
         </p>
       )}
       {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}
-      {!rows && !error && <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 size={14} className="animate-spin" />กำลังโหลด…</p>}
+      {!inventoryId && <p className="text-sm text-gray-500">เลือกคลังด้านบนก่อน</p>}
+      {inventoryId && !rows && !error && <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 size={14} className="animate-spin" />กำลังโหลด…</p>}
       {rows && shown.length === 0 && <p className="rounded-2xl border border-dashed border-[#E2E8E4] px-4 py-10 text-center text-sm text-gray-500 dark:border-white/10">{rows.length > 0 ? "ไม่เจอที่ค้น ลองเปลี่ยนคำค้นหรือ Sub" : "ยังไม่มีอะไหล่ Hub ในคลังนี้"}</p>}
       {shown.length > 0 && (
         <div className={tableWrap}>

@@ -2,14 +2,14 @@
 // หน้าอะไหล่: ชีตละขั้น · แถวละรายการ กะทัดรัด · ค้นหาในชีต · "ไม่มีจำหน่าย"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { SHEET_ORDER, partKey, type RfqPartAnswer, type RfqPart } from "@/lib/rfq-core"
-import { useInvite, useAutosave, V, VendorHeader, StatusNotice, SaveBadge, NeedContact, toNum, scrollToTop } from "@/components/rfq-vendor-shared"
+import { useInvite, useAutosave, V, VendorHeader, StatusNotice, SaveBadge, NeedContact, LoadError, toNum, scrollToTop } from "@/components/rfq-vendor-shared"
 
 const EMPTY: RfqPartAnswer = { skip: false, sameAsL: true, brand: "", note: "", at: "" }
 const isBlank = (a: RfqPartAnswer) =>
   !a.skip && a.priceL === undefined && a.priceS === undefined && !a.brand && a.warrantyMonths === undefined && a.leadDays === undefined && !a.note
 
 export function RfqVendorParts({ token }: { token: string }) {
-  const { data, loading, error, setLocal } = useInvite(token)
+  const { data, loading, error, reload, setLocal } = useInvite(token)
   const { save, flush, state, savedAt, errorMsg } = useAutosave(token)
   const [step, setStep] = useState(0)
   const [q, setQ] = useState("")
@@ -18,7 +18,7 @@ export function RfqVendorParts({ token }: { token: string }) {
   const partsRef = useRef<Record<string, RfqPartAnswer>>({})
   useEffect(() => { if (data) partsRef.current = data.invite.parts }, [data])
   if (loading) return <div style={V.page}><div style={V.muted}>กำลังโหลด…</div></div>
-  if (error || !data) return <div style={V.page}><div style={{ ...V.card, color: "#B91C1C" }}>{error || "โหลดไม่สำเร็จ"}</div></div>
+  if (error || !data) return <LoadError error={error} onRetry={() => void reload()} />
   // เปิดลิงก์ตรงมาหน้านี้โดยยังไม่กรอกผู้ติดต่อ → API จะปฏิเสธการบันทึกทุกช่อง ส่งกลับไปหน้าหลักก่อน
   if (!data.invite.contact && data.invite.canWrite) return <NeedContact token={token} />
   const { invite, parts } = data
@@ -50,11 +50,15 @@ export function RfqVendorParts({ token }: { token: string }) {
         {sheets.map((s, i) => {
           const t = parts.find((p) => p.sheet === s)?.sheetTitle ?? s
           const on = i === step
-          return <button key={s} onClick={() => { setStep(i); setQ("") }} style={{ ...V.btn, flexShrink: 0, minHeight: 36, padding: "6px 10px", fontSize: 12.5, background: on ? "#1D4ED8" : "#fff", color: on ? "#fff" : "#212529", borderColor: on ? "#1D4ED8" : "#CED4DA" }}>{s} {t} <span style={{ opacity: .8 }}>· {doneIn(s)}/{parts.filter((p) => p.sheet === s).length}</span></button>
+          return <button key={s} aria-pressed={on} onClick={() => { void flush(); setStep(i); setQ("") }} style={{ ...V.btn, flexShrink: 0, minHeight: 36, padding: "6px 10px", fontSize: 12.5, background: on ? "#1D4ED8" : "#fff", color: on ? "#fff" : "#212529", borderColor: on ? "#1D4ED8" : "#CED4DA" }}>{s} {t} <span style={{ opacity: .8 }}>· {doneIn(s)}/{parts.filter((p) => p.sheet === s).length}</span></button>
         })}
       </div>
-      <input style={{ ...V.input, marginBottom: 10 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`ค้นหาในชีต ${sheet} (ชื่อหรือรหัส)`} />
-      <div style={{ ...V.muted, marginBottom: 6 }}>{list.length} รายการ · กรอกแล้ว {doneIn(sheet)}/{all.length}</div>
+      {!sheets.length && <div style={{ ...V.card, ...V.muted, textAlign: "center" }}>ใบนี้ไม่มีรายการอะไหล่ให้กรอก</div>}
+      {sheet && <>
+        <input style={{ ...V.input, marginBottom: 10 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`ค้นหาในชีต ${sheet} (ชื่อหรือรหัส)`} aria-label="ค้นหาอะไหล่" type="search" />
+        <div style={{ ...V.muted, marginBottom: 6 }}>{list.length} รายการ · กรอกแล้ว {doneIn(sheet)}/{all.length}</div>
+        {!list.length && q && <div style={{ ...V.card, ...V.muted, textAlign: "center" }}>ไม่พบ &quot;{q}&quot; ในชีตนี้ <button type="button" onClick={() => setQ("")} style={{ ...V.btn, minHeight: 32, padding: "4px 12px", fontSize: 13, marginLeft: 6 }}>ล้างคำค้น</button></div>}
+      </>}
       {list.map((p) => {
         const k = partKey(p.sheet, p.sku)
         const a = invite.parts[k]
@@ -72,7 +76,7 @@ export function RfqVendorParts({ token }: { token: string }) {
             {!a?.skip && (
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8, alignItems: "end", marginTop: 8 }}>
                 <div><label style={V.label}>฿/หน่วย Mixer L</label><input style={V.input} inputMode="decimal" disabled={ro} defaultValue={a?.priceL ?? ""} placeholder="฿" onBlur={(e) => update(p, { priceL: toNum(e.target.value) })} /></div>
-                <div><label style={V.label}>฿/หน่วย Mixer S</label><input style={{ ...V.input, background: a?.sameAsL !== false ? "#F3F4F5" : "#fff" }} inputMode="decimal" disabled={ro || a?.sameAsL !== false} defaultValue={a?.priceS ?? ""} placeholder={a?.sameAsL !== false ? "= L" : "฿"} onBlur={(e) => update(p, { priceS: toNum(e.target.value) })} /></div>
+                <div><label style={V.label}>฿/หน่วย Mixer S</label><input key={a?.sameAsL !== false ? `same-${a?.priceS ?? ""}` : "own"} style={{ ...V.input, background: a?.sameAsL !== false ? "#F3F4F5" : "#fff" }} inputMode="decimal" disabled={ro || a?.sameAsL !== false} defaultValue={a?.priceS ?? ""} placeholder={a?.sameAsL !== false ? "= L" : "฿"} onBlur={(e) => update(p, { priceS: toNum(e.target.value) })} /></div>
                 <label style={{ fontSize: 12, display: "flex", flexDirection: "column", alignItems: "center", gap: 2, paddingBottom: 8 }}><input type="checkbox" checked={a?.sameAsL !== false} disabled={ro} onChange={(e) => update(p, { sameAsL: e.target.checked })} style={{ width: 18, height: 18 }} />S=L</label>
               </div>
             )}
@@ -92,7 +96,7 @@ export function RfqVendorParts({ token }: { token: string }) {
         <button style={{ ...V.btn, flex: 1 }} disabled={step === 0} onClick={() => { void flush(); setStep(step - 1); setQ(""); scrollToTop() }}>‹ ชีตก่อนหน้า</button>
         {step < sheets.length - 1
           ? <button style={{ ...V.btnPrimary, flex: 1, width: "auto", background: "#1D4ED8" }} onClick={() => { void flush(); setStep(step + 1); setQ(""); scrollToTop() }}>ชีตถัดไป ›</button>
-          : <a href={`/q/${token}`} style={{ ...V.btnPrimary, flex: 1, width: "auto", background: "#1D4ED8", textAlign: "center", textDecoration: "none", lineHeight: "24px" }}>กลับหน้าหลัก</a>}
+          : <a href={`/q/${token}`} onClick={(e) => { e.preventDefault(); void flush().then((ok) => { if (ok) window.location.href = `/q/${token}` }) }} style={{ ...V.btnPrimary, flex: 1, width: "auto", background: "#1D4ED8", textAlign: "center", textDecoration: "none", lineHeight: "24px" }}>กลับหน้าหลัก</a>}
       </div>
       <SaveBadge state={state} savedAt={savedAt} errorMsg={errorMsg} onRetry={() => void flush()} />
     </div>

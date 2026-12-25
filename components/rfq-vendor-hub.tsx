@@ -1,12 +1,12 @@
 "use client"
 // หน้าหลักของอู่: ยืนยันตัวตนครั้งแรก → แถบภาพ + ขั้นตอน + รายการส่วนที่ต้องกรอก → ตรวจทานและส่ง
 // หน้าตาตามเว็บทางการ (2026-09-18): แถบภาพรถ Mena ทับเขียวเข้ม · รายการแบบเส้นคั่น · ปุ่มแคปซูลเขียว
-import { useState, type ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { ArrowRight, Building2, Check, Package, Wrench } from "lucide-react"
 import { progress } from "@/lib/rfq-core"
 import { BRAND } from "@/lib/vendor-brand"
-import { useInvite, V, VendorHeader, StatusNotice, StatusBadge, daysLeft, thDate, type PublicInvite } from "@/components/rfq-vendor-shared"
+import { useInvite, V, VendorHeader, StatusNotice, StatusBadge, LoadError, daysLeft, thDate, type PublicInvite } from "@/components/rfq-vendor-shared"
 import { RfqExcelBox } from "@/components/rfq-excel-box"
 
 type Part = { key: string; href: string; icon: ReactNode; title: string; desc: string; done: number; total: number; label: string }
@@ -14,7 +14,7 @@ type Part = { key: string; href: string; icon: ReactNode; title: string; desc: s
 export function RfqVendorHub({ token }: { token: string }) {
   const { data, loading, error, reload, refresh, setLocal } = useInvite(token)
   if (loading) return <div style={V.page}><div style={V.muted}>กำลังโหลด…</div></div>
-  if (error || !data) return <div style={V.page}><div style={{ ...V.card, color: "#B91C1C" }}>{error || "โหลดไม่สำเร็จ"}</div></div>
+  if (error || !data) return <LoadError error={error} onRetry={() => void reload()} />
   const { invite, jobs, parts } = data
   if (!invite.contact && invite.canWrite) return <IdentityStep token={token} invite={invite} onDone={(inv) => setLocal((d) => ({ ...d, invite: inv }))} />
   const pg = progress(invite, jobs, parts)
@@ -122,6 +122,10 @@ function IdentityStep({ token, invite, onDone }: { token: string; invite: Public
   const [name, setName] = useState(""); const [phone, setPhone] = useState(""); const [email, setEmail] = useState("")
   const [ok, setOk] = useState(false); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false)
   async function go() {
+    if (busy) return
+    if (invite.newVendor && !vendorName.trim()) { setErr("กรุณากรอกชื่ออู่"); return }
+    if (!name.trim()) { setErr("กรุณากรอกชื่อผู้ติดต่อ"); return }
+    if (!phone.trim() && !email.trim()) { setErr("กรุณากรอกเบอร์โทรหรืออีเมลอย่างน้อย 1 อย่าง"); return }
     setBusy(true); setErr("")
     try {
       const r = await fetch(`/api/q/${token}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contact: { name, phone, email, confirmedVendor: ok }, ...(invite.newVendor ? { vendorName } : {}) }) })
@@ -152,7 +156,7 @@ function IdentityStep({ token, invite, onDone }: { token: string; invite: Public
           <span>ยืนยันว่าเสนอราคาในนาม <b style={{ fontWeight: 500 }}>{(invite.newVendor ? vendorName.trim() : invite.vendor) || "อู่ของท่าน"}</b></span>
         </label>
         {err && <div style={{ color: "#B91C1C", fontSize: 13, marginTop: 10 }}>{err}</div>}
-        <button style={{ ...V.btnPrimary, marginTop: 16, opacity: busy ? .6 : 1 }} disabled={busy} onClick={() => void go()}>เริ่มกรอกใบเสนอราคา</button>
+        <button style={{ ...V.btnPrimary, marginTop: 16, opacity: busy ? .6 : 1 }} disabled={busy} onClick={() => void go()}>{busy ? "กำลังบันทึก…" : "เริ่มกรอกใบเสนอราคา"}</button>
       </div>
       <div style={{ ...V.muted, textAlign: "center" }}>ข้อมูลใช้สำหรับติดต่อกลับเรื่องใบเสนอราคานี้เท่านั้น</div>
     </div>
@@ -162,14 +166,17 @@ function IdentityStep({ token, invite, onDone }: { token: string; invite: Public
 function SubmitBox({ token, invite, blank, onDone }: { token: string; invite: PublicInvite; blank: number; onDone: () => void }) {
   const [ack, setAck] = useState(false); const [note, setNote] = useState(invite.submitNote ?? "")
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false)
+  const sending = useRef(false)   // กันกดส่งซ้ำก่อนปุ่มจะถูกปิด
   async function submit() {
+    if (sending.current) return
+    sending.current = true
     setBusy(true); setErr("")
     try {
       const r = await fetch(`/api/q/${token}/submit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acknowledgeBlank: ack, submitNote: note }) })
       const d = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(d?.error ?? "ส่งไม่สำเร็จ")
       onDone()
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false); sending.current = false }
   }
   return (
     <div style={V.card}>
@@ -184,7 +191,7 @@ function SubmitBox({ token, invite, blank, onDone }: { token: string; invite: Pu
       {err && <div style={{ color: "#B91C1C", fontSize: 13, marginTop: 10 }}>{err}</div>}
       {/* ชื่อปุ่มตามที่ผู้ใช้กำหนด (2026-09-18) — ยาว จึงให้ขึ้น 2 บรรทัด ไทยบน อังกฤษล่าง */}
       <button style={{ ...V.btnPrimary, marginTop: 16, maxWidth: 480, marginLeft: "auto", display: "block", borderRadius: 28, lineHeight: 1.35, padding: "12px 24px", opacity: !ack || busy ? .45 : 1 }} disabled={!ack || busy} onClick={() => void submit()}>
-        ยืนยันข้อตกลงอัตราค่าซ่อมและชั่วโมงแรงงานมาตรฐาน
+        {busy ? "กำลังส่ง…" : "ยืนยันข้อตกลงอัตราค่าซ่อมและชั่วโมงแรงงานมาตรฐาน"}
         <span style={{ display: "block", fontSize: 12.5, fontWeight: 400, opacity: .85 }}>Standard Repair Rate &amp; Labor Time Agreement</span>
       </button>
     </div>

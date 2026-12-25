@@ -131,7 +131,7 @@ export async function applyMapping(db: Db, p: { name: string; atmsId: number; ta
 
 /** ย้อนการจับคู่ — คืนชื่อเดิมเฉพาะใบที่ยังเป็นค่าจากการจับคู่นี้อยู่ (ใบที่มีคนแก้ต่อแล้วไม่แตะ) */
 export async function undoMapping(db: Db, p: { mapId: string; by: string; byEmail: string }) {
-  if (!ObjectId.isValid(p.mapId)) throw new Error("Invalid id")
+  if (!ObjectId.isValid(p.mapId)) throw new Error("ไม่พบการจับคู่นี้ — รีเฟรชหน้าแล้วลองใหม่")
   const m = await db.collection(NAME_MAP_COLL).findOne({ _id: new ObjectId(p.mapId), undoneAt: null })
   if (!m) throw new Error("ไม่พบการจับคู่นี้ หรือย้อนไปแล้ว")
   const now = new Date()

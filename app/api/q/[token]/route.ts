@@ -18,22 +18,30 @@ function publicView(inv: RfqInvite, today: string) {
 
 /** ลิงก์ย่อ Google Maps (maps.app.goo.gl / goo.gl/maps) ไม่มีพิกัดในตัว — ตาม redirect ไปหาลิงก์ยาวฝั่ง server
  *  จำกัดโดเมนที่ยอมตาม + timeout 5 วิ · ไม่สำเร็จก็แค่ไม่ได้พิกัด ไม่ล้ม */
+const MAP_HOST = /^(maps\.app\.goo\.gl|goo\.gl|maps\.google\.com|www\.google\.com|google\.com|g\.co)$/
 async function expandMapUrl(url: string): Promise<string> {
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 5000)
   try {
-    const u = new URL(url)
-    if (!/^(maps\.app\.goo\.gl|goo\.gl|maps\.google\.com|www\.google\.com|google\.com|g\.co)$/.test(u.hostname)) return url
-    if (parseLatLng(url)) return url
-    const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 5000)
-    const r = await fetch(url, { redirect: "follow", signal: ctrl.signal, headers: { "User-Agent": "Mozilla/5.0" } })
-    clearTimeout(t)
-    return r.url || url
-  } catch { return url }
+    // ตาม redirect เองทีละทอด และตรวจโดเมนทุกทอด — redirect: "follow" จะพาไปโดเมนไหนก็ได้
+    let cur = url
+    for (let hop = 0; hop < 5; hop++) {
+      const u = new URL(cur)
+      if (u.protocol !== "https:" && u.protocol !== "http:") return cur
+      if (!MAP_HOST.test(u.hostname) || parseLatLng(cur)) return cur
+      const r = await fetch(cur, { redirect: "manual", signal: ctrl.signal, headers: { "User-Agent": "Mozilla/5.0" } })
+      void r.body?.cancel()
+      const loc = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null
+      if (!loc) return cur
+      cur = new URL(loc, cur).toString()
+    }
+    return cur
+  } catch { return url } finally { clearTimeout(t) }
 }
 
 export async function GET(_req: NextRequest, { params }: Params) {
   const { token } = await params
   const inv = await getInviteByToken(token)
-  if (!inv) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!inv) return NextResponse.json({ error: "ไม่พบลิงก์นี้" }, { status: 404 })
   if (!inv.openedAt) await markOpened(token)
   const cat = await getCatalog(inv.catalogVersion)
   const today = bkkToday()
@@ -48,8 +56,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
 export async function PATCH(req: NextRequest, { params }: Params) {
   const { token } = await params
   const inv = await getInviteByToken(token)
-  if (!inv) return NextResponse.json({ error: "not found" }, { status: 404 })
-  const body = await req.json().catch(() => ({}))
+  if (!inv) return NextResponse.json({ error: "ไม่พบลิงก์นี้" }, { status: 404 })
+  // ปิดรับแล้วตอบทันที ไม่ต้องไปตามลิงก์แผนที่หรือโหลดแคตตาล็อกก่อน (lib/rfq ตรวจซ้ำตอนบันทึกอยู่แล้ว)
+  if (!canVendorWrite(inv, bkkToday())) return NextResponse.json({ error: "ลิงก์นี้ปิดรับแล้ว" }, { status: 409 })
+  const raw = await req.json().catch(() => null)
+  const body = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
   try {
     if (body.profile !== undefined) {
       const raw = (body.profile && typeof body.profile === "object" ? body.profile : {}) as Record<string, unknown>

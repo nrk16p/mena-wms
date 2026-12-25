@@ -18,7 +18,7 @@ const FINISHED = [...DONE_STATUSES, "รถเสร็จ(ไม่มี PR)"]
 // เทียบข้อมูล 3 ทาง: รถจอดจริง (fleet) × งานอู่นอกเปิดใน ATMS (open-jobs) × งานอู่นอกเปิดใน WMS
 export async function GET() {
   const session = await getServerSession(authOptions)
-  if (!session) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 })
+  if (!session) return NextResponse.json({ ok: false, error: "กรุณาเข้าสู่ระบบ" }, { status: 401 })
   try {
     // ใบเปิดใน WMS ไม่ขึ้นกับข้อมูล ATMS → อ่านพร้อมกับที่รอ Cloud Run
     const [board, client, wms] = await Promise.all([
@@ -261,6 +261,6 @@ export async function GET() {
       byKey,
     })
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 502 })
+    return NextResponse.json({ ok: false, error: `ดึงข้อมูลจาก Mena-Next ไม่สำเร็จ ลองใหม่อีกครั้ง (${e instanceof Error ? e.message : String(e)})` }, { status: 502 })
   }
 }

@@ -28,17 +28,23 @@ async function getDictSummary() {
 
 export default async function CodesPage() {
   let counts: Record<string, number> = {}
-  try { counts = await getDictSummary() } catch {}
+  let countError = false
+  try { counts = await getDictSummary() } catch { countError = true }
 
   return (
     <div>
       <div className="flex items-center gap-3 mb-2">
         <Database size={20} className="text-gray-400" />
-        <h1 className="text-xl font-semibold text-gray-900 dark:text-white">Code Dictionary</h1>
+        <h1 className="text-xl font-semibold text-gray-900 dark:text-white">พจนานุกรมโค้ด</h1>
       </div>
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-        จัดการ code ทั้งหมดในระบบ — แก้ไข / เพิ่ม / ลบ ได้ทันที ไม่ต้องแก้โค้ด
+        ความหมายของรหัสทุกส่วนที่ใช้ประกอบเลข SKU · แอดมินเพิ่ม แก้ หรือลบรหัสได้จากหน้านี้
       </p>
+      {countError && (
+        <p className="mb-4 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          นับจำนวนรายการไม่สำเร็จ ตัวเลขด้านล่างอาจไม่ตรง ลองรีเฟรชหน้าอีกครั้ง
+        </p>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {Object.entries(DICT_META).map(([dict, meta]) => (
@@ -55,7 +61,7 @@ export default async function CodesPage() {
                 <p className="font-semibold text-sm text-gray-900 dark:text-white">{meta.label}</p>
                 <p className="text-[11px] text-gray-400 dark:text-gray-600 mt-0.5">{meta.description}</p>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  {counts[dict] ?? 0} รายการ
+                  {countError ? "—" : (counts[dict] ?? 0).toLocaleString("th-TH")} รายการ
                 </p>
               </div>
             </div>

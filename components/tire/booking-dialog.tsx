@@ -81,15 +81,28 @@ const byNeed = (a: Tire, b: Tire) =>
   || (b.due?.usedPct ?? -1) - (a.due?.usedPct ?? -1)
   || a.positionCode.localeCompare(b.positionCode, "en", { numeric: true })
 
-function TirePicker({ tires, loading, picked, onToggle, onPickDue }: {
+function TirePicker({ tires, loading, error, picked, onToggle, onPickDue, onRetry }: {
   tires:     Tire[]
   loading:   boolean
+  error:     boolean
   picked:    Set<string>
   onToggle:  (k: string) => void
   onPickDue: () => void
+  onRetry:   () => void
 }) {
   if (loading) {
     return <p className="flex items-center justify-center gap-1.5 rounded-[10px] border border-[#D5E0D9] bg-[#F7FAF8] py-6 text-[12px] text-[#9AA8A0] dark:border-white/10"><RefreshCw size={12} className="animate-spin" /> กำลังโหลดยางของรถคันนี้...</p>
+  }
+  // โหลดพลาด ≠ รถไม่มีข้อมูลยาง — ห้ามปล่อยให้จองแบบไม่ระบุตำแหน่งเพราะเน็ตหลุด
+  if (error) {
+    return (
+      <p className="flex flex-wrap items-center justify-center gap-2 rounded-[10px] border border-red-200 bg-red-50 py-4 text-center text-[12px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+        โหลดยางของรถคันนี้ไม่สำเร็จ
+        <button type="button" onClick={onRetry} className="inline-flex items-center gap-1 font-semibold underline underline-offset-2">
+          <RefreshCw size={11} /> ลองใหม่
+        </button>
+      </p>
+    )
   }
   if (tires.length === 0) {
     return <p className="rounded-[10px] border border-dashed border-[#BFCDC4] bg-[#F7FAF8] py-4 text-center text-[12px] text-[#9AA8A0] dark:border-white/15">ไม่พบข้อมูลยางของรถคันนี้ — จองแบบไม่ระบุตำแหน่งได้ (เขียนตำแหน่งในหมายเหตุ)</p>
@@ -159,11 +172,13 @@ function TirePicker({ tires, loading, picked, onToggle, onPickDue }: {
 }
 
 // ช่องเลือกรถแบบพิมพ์ค้นหา — ค้นได้ทั้งทะเบียน เบอร์รถ แพล้นท์ · ลูกศรขึ้น/ลง + Enter เลือก · Esc ปิด
-function VehiclePicker({ vehicles, loading, value, onChange }: {
+function VehiclePicker({ vehicles, loading, error, value, onChange, onRetry }: {
   vehicles: Vehicle[]
   loading:  boolean
+  error:    boolean
   value:    Vehicle | null
   onChange: (v: Vehicle | null) => void
+  onRetry:  () => void
 }) {
   const [q, setQ] = useState("")
   const [open, setOpen] = useState(false)
@@ -227,6 +242,13 @@ function VehiclePicker({ vehicles, loading, value, onChange }: {
           className="absolute inset-x-0 top-full z-50 mt-1 max-h-[260px] overflow-y-auto rounded-[10px] border border-[#BFCDC4] bg-white p-1 shadow-[0_8px_24px_-8px_rgba(20,39,28,.25)] dark:border-white/10 dark:bg-[#151a10]">
           {loading ? (
             <p className="flex items-center justify-center gap-1.5 py-4 text-[12px] text-[#9AA8A0]"><RefreshCw size={12} className="animate-spin" /> กำลังโหลด...</p>
+          ) : error ? (
+            <p className="flex items-center justify-center gap-2 py-4 text-[12px] text-red-600 dark:text-red-300">
+              โหลดรายชื่อรถไม่สำเร็จ
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={onRetry} className="inline-flex items-center gap-1 font-semibold underline underline-offset-2">
+                <RefreshCw size={11} /> ลองใหม่
+              </button>
+            </p>
           ) : shown.length === 0 ? (
             <p className="py-4 text-center text-[12px] text-[#9AA8A0]">ไม่พบรถ &quot;{q}&quot;</p>
           ) : shown.map((v, i) => (
@@ -265,8 +287,8 @@ export function BookingDialog({ open, onClose, onSaved, branches }: {
   branches: string[]
 }) {
   const [vehicle, setVehicle] = useState<Vehicle | null>(null)
-  const [list, setList]       = useState<{ key: string; items: Vehicle[] }>({ key: "", items: [] })
-  const [tires, setTires]     = useState<{ key: string; items: Tire[]; odometer: number }>({ key: "", items: [], odometer: 0 })
+  const [list, setList]       = useState<{ key: string; items: Vehicle[]; error?: boolean }>({ key: "", items: [] })
+  const [tires, setTires]     = useState<{ key: string; items: Tire[]; odometer: number; error?: boolean }>({ key: "", items: [], odometer: 0 })
   const [picked, setPicked]   = useState<Set<string>>(new Set())
   const [reason, setReason]   = useState("")
   const [odo, setOdo]         = useState("")
@@ -275,6 +297,8 @@ export function BookingDialog({ open, onClose, onSaved, branches }: {
   const [note, setNote]       = useState("")
   const [photos, setPhotos]   = useState<string[]>([])
   const [saving, setSaving]   = useState(false)
+  // กันกดจองซ้อนสองครั้งก่อนปุ่มจะทันเปลี่ยนเป็น disabled
+  const savingRef = useRef(false)
 
   // รายชื่อรถโหลดตอนเปิดฟอร์มครั้งแรกของแต่ละชุดสาขา — สาขาเดียวขอเฉพาะสาขานั้น
   const listKey = branches.join(",")
@@ -285,13 +309,13 @@ export function BookingDialog({ open, onClose, onSaved, branches }: {
     const bs = listKey.split(",")
     const one = bs.length === 1 ? `?branch=${encodeURIComponent(bs[0])}` : ""
     fetch(`/api/tire-change-request/booking${one}`)
-      .then((r) => r.json())
+      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json() })
       .then((d) => {
         if (cancelled) return
-        const items = (Array.isArray(d.items) ? d.items : []) as Vehicle[]
+        const items = (Array.isArray(d?.items) ? d.items : []) as Vehicle[]
         setList({ key: listKey, items: items.filter((v) => bs.includes(v.branch)) })
       })
-      .catch(() => { if (!cancelled) setList({ key: listKey, items: [] }) })
+      .catch(() => { if (!cancelled) setList({ key: listKey, items: [], error: true }) })
     return () => { cancelled = true }
   }, [open, listKey, list.key])
 
@@ -303,7 +327,7 @@ export function BookingDialog({ open, onClose, onSaved, branches }: {
     let cancelled = false
     const [branch, plate] = vKey.split("|")
     fetch(`/api/tire-fleet/vehicle?${new URLSearchParams({ branch, plate })}`)
-      .then((r) => r.json())
+      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json() })
       .then((d) => {
         if (cancelled) return
         const items = ((Array.isArray(d?.current) ? d.current : []) as Tire[]).sort(byNeed)
@@ -311,11 +335,13 @@ export function BookingDialog({ open, onClose, onSaved, branches }: {
         // เลขไมล์ตั้งต้นจากระบบ (คำขอล่าสุด/ประวัติ) — ยังแก้เองได้
         if (d?.odometer > 0) setOdo((o) => o || String(d.odometer))
       })
-      .catch(() => { if (!cancelled) setTires({ key: vKey, items: [], odometer: 0 }) })
+      .catch(() => { if (!cancelled) setTires({ key: vKey, items: [], odometer: 0, error: true }) })
     return () => { cancelled = true }
   }, [vKey, tires.key])
 
-  const pickVehicle = (v: Vehicle | null) => { setVehicle(v); setPicked(new Set()); setOdo("") }
+  // ล้างแคชยางทุกครั้งที่เปลี่ยนรถ — เลือกคันเดิมซ้ำต้องได้สถานะคำขอล่าสุด + เลขไมล์ตั้งต้นใหม่
+  const clearTires = () => setTires({ key: "", items: [], odometer: 0 })
+  const pickVehicle = (v: Vehicle | null) => { setVehicle(v); setPicked(new Set()); setOdo(""); clearTires() }
   const togglePick = (k: string) => setPicked((s) => {
     const n = new Set(s)
     if (n.has(k)) n.delete(k)
@@ -328,26 +354,32 @@ export function BookingDialog({ open, onClose, onSaved, branches }: {
 
   const reset = () => {
     setVehicle(null); setPicked(new Set()); setReason(""); setOdo(""); setTread(""); setDate(bkkToday()); setNote(""); setPhotos([])
+    clearTires()
   }
   const close = () => { if (!saving) { reset(); onClose() } }
 
   async function addPhotos(files: FileList | null) {
     if (!files) return
     const room = MAX_PHOTOS - photos.length
+    if (files.length > room) swalToast("info", `แนบได้อีก ${room} รูป (สูงสุด ${MAX_PHOTOS} รูป)`)
     try {
       const next = await Promise.all([...files].slice(0, room).map((f) => resizeImage(f)))
-      setPhotos((p) => [...p, ...next])
+      setPhotos((p) => [...p, ...next].slice(0, MAX_PHOTOS))
     } catch (e) {
       swalError((e as Error).message)
     }
   }
 
   async function submit() {
+    if (savingRef.current) return
     if (!vehicle) { swalError("กรุณาเลือกรถ"); return }
+    if (tiresLoading) { swalError("รอโหลดยางของรถคันนี้ให้เสร็จก่อน"); return }
+    if (tires.error) { swalError("โหลดยางของรถคันนี้ไม่สำเร็จ กด \"ลองใหม่\" ก่อนจอง"); return }
     const chosen = tires.items.filter((t) => picked.has(tireKey(t)))
     if (tires.items.length > 0 && chosen.length === 0) { swalError("กรุณาเลือกยางที่จะเปลี่ยนอย่างน้อย 1 เส้น"); return }
     if (!reason) { swalError("กรุณาเลือกสาเหตุ"); return }
     if (!(Number(odo.replace(/,/g, "")) > 0)) { swalError("กรุณาระบุเลขไมล์"); return }
+    savingRef.current = true
     setSaving(true)
     const res = await fetch("/api/tire-change-request/booking", {
       method: "POST",
@@ -368,10 +400,17 @@ export function BookingDialog({ open, onClose, onSaved, branches }: {
         photos,
       }),
     }).catch(() => null)
-    setSaving(false)
     const d = res ? await res.json().catch(() => ({})) : {}
-    if (!res?.ok) { swalError(d.error ?? "จองไม่สำเร็จ"); return }
-    swalToast("success", `จองเปลี่ยนยาง ${d.plate}${d.truckNumber ? ` (${d.truckNumber})` : ""} ${fmtNum(d.items ?? 1)} เส้นแล้ว — รอเปลี่ยน`)
+    savingRef.current = false
+    setSaving(false)
+    if (!res) { swalError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่"); return }
+    if (!res.ok) {
+      // 409 = มีเส้นที่ติดคำขออื่นอยู่แล้ว — โหลดยางคันนี้ใหม่ให้เห็นสถานะล่าสุด
+      if (res.status === 409) { setPicked(new Set()); clearTires() }
+      swalError(d.error ?? "จองไม่สำเร็จ ลองใหม่อีกครั้ง")
+      return
+    }
+    swalToast("success", `จองเปลี่ยนยาง ${d.plate ?? vehicle.plate}${d.truckNumber ? ` (${d.truckNumber})` : ""} ${fmtNum(d.items ?? 1)} เส้นแล้ว — รอเปลี่ยน`)
     reset()
     onSaved()
     onClose()
@@ -405,11 +444,13 @@ export function BookingDialog({ open, onClose, onSaved, branches }: {
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
           <Section n={1} title="รถและยางที่จะเปลี่ยน" hint={vehicle ? "เรียงจากเส้นที่ต้องเปลี่ยนก่อน" : "ค้นจากทะเบียน / เบอร์รถ / แพล้นท์"}>
             <span className={label}>ทะเบียนรถ หรือ เบอร์รถ{req}</span>
-            <VehiclePicker vehicles={list.items} loading={listLoading} value={vehicle} onChange={pickVehicle} />
+            <VehiclePicker vehicles={list.items} loading={listLoading} error={!!list.error} value={vehicle} onChange={pickVehicle}
+              onRetry={() => setList({ key: "", items: [] })} />
             {vehicle && (
               <div className="mt-3.5">
                 <span className={label}>ยางที่จะเปลี่ยน{req}</span>
-                <TirePicker tires={tires.items} loading={tiresLoading} picked={picked} onToggle={togglePick} onPickDue={pickDue} />
+                <TirePicker tires={tires.items} loading={tiresLoading} error={!!tires.error} picked={picked} onToggle={togglePick} onPickDue={pickDue}
+                  onRetry={clearTires} />
               </div>
             )}
           </Section>
@@ -482,7 +523,7 @@ export function BookingDialog({ open, onClose, onSaved, branches }: {
             {vehicle
               ? <>
                   <b className="font-mono text-[#14271C] dark:text-white">{vehicle.plate}</b>
-                  {" · "}{picked.size > 0 ? `${picked.size} เส้น` : tires.items.length === 0 && !tiresLoading ? "ไม่ระบุตำแหน่ง" : "ยังไม่เลือกยาง"}
+                  {" · "}{picked.size > 0 ? `${picked.size} เส้น` : tires.items.length === 0 && !tiresLoading && !tires.error ? "ไม่ระบุตำแหน่ง" : "ยังไม่เลือกยาง"}
                   {reason ? ` · ${reason}` : ""}
                 </>
               : "ยังไม่ได้เลือกรถ"}

@@ -8,7 +8,7 @@ const fmtDate = (s?: string | null) => {
   if (!s) return "—"
   const d = new Date(s)
   if (isNaN(d.getTime())) return "—"
-  return d.toLocaleString("th-TH", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })
+  return d.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })
 }
 
 /** หนึ่งบรรทัดพร้อมลำดับจริงในเอกสาร — ฝั่ง API แก้ทับด้วย index นี้ (ไทม์ไลน์แสดงกลับหัว) */
@@ -36,7 +36,8 @@ function useMrLogs(mrId: string) {
       })
       .catch((e: Error) => {
         if (cancelled) return
-        setError(e.message)
+        // fetch ล้ม (เน็ตหลุด) ได้ TypeError ภาษาอังกฤษ — แปลงเป็นข้อความไทย
+        setError(e instanceof TypeError ? "โหลดไทม์ไลน์ไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่" : e.message)
         setLoading(false)
       })
     return () => { cancelled = true }
@@ -77,12 +78,21 @@ export function MrTimelineList({ mrId, compact, editable, onSaved }: {
 
     setSaving(true)
     setSaveError(null)
-    const res = await fetch(`/api/tire-mr/${mrId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ logIndex: index, note: text }),
-    })
-    const d = await res.json().catch(() => ({}))
+    let res: Response
+    let d: { error?: string; editedBy?: string; editedAt?: string }
+    try {
+      res = await fetch(`/api/tire-mr/${mrId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ logIndex: index, note: text }),
+      })
+      d = await res.json().catch(() => ({}))
+    } catch {
+      // เน็ตหลุด — ไม่งั้นปุ่มค้าง "กำลังบันทึก..." ตลอด
+      setSaving(false)
+      setSaveError("บันทึกไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่")
+      return
+    }
     setSaving(false)
     if (!res.ok) { setSaveError(d.error ?? "บันทึกไม่สำเร็จ"); return }
 
@@ -174,7 +184,7 @@ export function MrTimelineDialog({ mrId, plate, onClose }: {
           <h3 className="text-[15px] font-semibold text-[#14271C] dark:text-white">
             ไทม์ไลน์ MR · <span className="font-mono">{plate}</span>
           </h3>
-          <button onClick={onClose} className="rounded p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10">
+          <button onClick={onClose} aria-label="ปิด" title="ปิด" className="rounded p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10">
             <X size={14} />
           </button>
         </div>

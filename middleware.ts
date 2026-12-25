@@ -149,7 +149,7 @@ export async function middleware(request: NextRequest) {
   // Mobile app access via API key
   if (GARAGE_SYNC_API.some((r) => r.test(pathname))) {
     const k = request.headers.get("x-api-key")
-    if (k && process.env.ATMS_API_KEY && k === process.env.ATMS_API_KEY) return NextResponse.next()
+    if (k && process.env.ATMS_API_KEY && sameSecret(k, process.env.ATMS_API_KEY)) return NextResponse.next()
   }
   const isMobileApi = MOBILE_API_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + "/"))
   const origin = request.headers.get("origin")
@@ -161,7 +161,7 @@ export async function middleware(request: NextRequest) {
       return withCors(new NextResponse(null, { status: 204 }), origin)
     }
     const apiKey = request.headers.get("x-api-key")
-    if (apiKey && process.env.MOBILE_API_KEY && apiKey === process.env.MOBILE_API_KEY) {
+    if (apiKey && process.env.MOBILE_API_KEY && sameSecret(apiKey, process.env.MOBILE_API_KEY)) {
       return withCors(NextResponse.next(), origin)
     }
     if (!apiKey) apiKeyReason = "not_sent"
@@ -205,7 +205,7 @@ export async function middleware(request: NextRequest) {
   const token = await getToken({ req: request, secret: process.env.NEXTAUTH_SECRET })
   if (!token) {
     if (pathname.startsWith("/api/")) {
-      return NextResponse.json({ error: "Unauthorized — invalid session" }, { status: 401 })
+      return NextResponse.json({ error: "หลุดจากระบบแล้ว เข้าสู่ระบบใหม่อีกครั้ง" }, { status: 401 })
     }
     const loginUrl = new URL("/login", request.url)
     loginUrl.searchParams.set("callbackUrl", pathname + request.nextUrl.search)
@@ -249,7 +249,7 @@ export async function middleware(request: NextRequest) {
   const isCodesApi      = pathname === CODES_API_PREFIX || pathname.startsWith(CODES_API_PREFIX + "/")
   const isCodesApiWrite = isCodesApi && !READ_METHODS.has(request.method)
   if (isCodesApiWrite && token.role !== "admin") {
-    return NextResponse.json({ error: "Forbidden — admin only" }, { status: 403 })
+    return NextResponse.json({ error: "แก้รหัสได้เฉพาะผู้ดูแลระบบ" }, { status: 403 })
   }
 
   return NextResponse.next()

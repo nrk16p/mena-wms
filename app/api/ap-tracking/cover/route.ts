@@ -12,6 +12,15 @@ const MAX_CODES = 1500          // แท็บผ่านเดือนเด
 const s = (v: unknown) => (v == null ? "" : String(v)).trim()
 
 export async function POST(req: NextRequest) {
+  try {
+    return await buildCover(req)
+  } catch (e) {
+    console.error("[ap-tracking/cover] POST failed", e)
+    return NextResponse.json({ error: "ดึงรายการสินค้าไม่สำเร็จ ลองส่งออกใหม่อีกครั้ง" }, { status: 500 })
+  }
+}
+
+async function buildCover(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const codes: string[] = Array.isArray(body?.codes)
     ? body.codes.filter((c: unknown) => typeof c === "string" && /^[A-Z]{2,4}DD\d+$/.test(c)).slice(0, MAX_CODES)

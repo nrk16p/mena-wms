@@ -4,6 +4,9 @@ import clientPromise from "@/lib/mongo"
 const DB   = process.env.MONGO_DB ?? "master_data"
 const COLL = "tire_change"
 
+/** คำค้นจากช่องค้นหา → ตรงตัวอักษร (กันวงเล็บ/เครื่องหมายบวกทำ regex พังจน API ตอบ 500) */
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 // GET /api/tire-change?branch=latkrabang&q=...&vehicle=สบ.71-1234&latest=yes&page=1&limit=100
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl
@@ -12,8 +15,9 @@ export async function GET(req: NextRequest) {
   const vehicle      = searchParams.get("vehicle")?.trim()      ?? ""
   const latest       = searchParams.get("latest")?.trim()       ?? ""
   const sellRepair   = searchParams.get("sellRepair")?.trim()   ?? ""
-  const page   = Math.max(parseInt(searchParams.get("page") ?? "1"), 1)
-  const limit  = Math.min(Math.max(parseInt(searchParams.get("limit") ?? "100"), 1), 500)
+  // || ค่าเริ่มต้น — page=abc จะได้ไม่กลายเป็น NaN แล้ว skip(NaN) พัง
+  const page   = Math.max(parseInt(searchParams.get("page") ?? "1") || 1, 1)
+  const limit  = Math.min(Math.max(parseInt(searchParams.get("limit") ?? "100") || 100, 1), 500)
 
   const client = await clientPromise
   const col    = client.db(DB).collection(COLL)
@@ -26,12 +30,13 @@ export async function GET(req: NextRequest) {
   if (latest === "no")  filter.isLatest = false
   if (sellRepair)       filter.sellRepairStatus = sellRepair
   if (q) {
+    const rx = escapeRegex(q)
     filter["$or"] = [
-      { vehicle:            { $regex: q, $options: "i" } },
-      { serialNo:           { $regex: q, $options: "i" } },
-      { product:            { $regex: q, $options: "i" } },
-      { maintenanceRequest: { $regex: q, $options: "i" } },
-      { tirePosition:       { $regex: q, $options: "i" } },
+      { vehicle:            { $regex: rx, $options: "i" } },
+      { serialNo:           { $regex: rx, $options: "i" } },
+      { product:            { $regex: rx, $options: "i" } },
+      { maintenanceRequest: { $regex: rx, $options: "i" } },
+      { tirePosition:       { $regex: rx, $options: "i" } },
     ]
   }
 

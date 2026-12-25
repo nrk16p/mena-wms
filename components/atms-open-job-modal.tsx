@@ -18,6 +18,7 @@ import {
 
 import { Calendar } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { swalError } from "@/lib/swal"
 
 // ===========================================================================
 // Types
@@ -641,18 +642,30 @@ export function AtmsOpenJobModal({
 
   /** เปิดใบแจ้งซ่อมบน ATMS — เลขที่เก็บไว้เป็นเลขเคส ต้องแปลงเป็น id ก่อน */
   async function openAtmsCase(e: React.MouseEvent, code: string) {
+    // ctrl/cmd/shift-click หรือคลิกกลาง = ให้เบราว์เซอร์เปิดลิงก์ ?go=1 เอง
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) { e.stopPropagation(); return }
     e.preventDefault()
     e.stopPropagation()
+    if (openingCase) return   // กดซ้ำระหว่างรอ — ไม่เปิดแท็บเปล่าเพิ่ม
     const tabRef = window.open("", "_blank")
+    // ตัดสายกลับมาหน้าเรา (เหมือน rel="noreferrer")
+    if (tabRef) tabRef.opener = null
     setOpeningCase(code)
     try {
       const res = await fetch(`/api/atms/maintenance-request/by-code/${encodeURIComponent(code)}`)
       const d = await res.json().catch(() => ({}))
-      if (!res.ok || !d.view_url) { tabRef?.close(); return }
-      if (tabRef) tabRef.location.href = d.view_url
-      else window.open(d.view_url, "_blank", "noreferrer")
+      if (!res.ok || !d?.view_url) {
+        tabRef?.close()
+        swalError(res.status === 404
+          ? `ไม่พบเลข ${code} ใน ATMS ตรวจว่าพิมพ์ถูกไหม หรือใบยังไม่ถูก sync`
+          : `เปิดใบ ${code} ไม่สำเร็จ ATMS ไม่ตอบ ลองใหม่อีกครั้ง`)
+        return
+      }
+      if (tabRef) tabRef.location.href = String(d.view_url)
+      else window.open(String(d.view_url), "_blank", "noreferrer")
     } catch {
       tabRef?.close()
+      swalError(`เปิดใบ ${code} ไม่สำเร็จ เชื่อมต่อ ATMS ไม่ได้`)
     } finally {
       setOpeningCase(null)
     }
@@ -665,7 +678,6 @@ export function AtmsOpenJobModal({
     const reasons = Array.from(new Set(chosen.map((t) => t.reason).filter(Boolean)))
     return `ขอเปลี่ยนยาง ${codes.join(", ")}${reasons.length ? ` — ${reasons.join(" / ")}` : ""}`
   }, [chosen])
-  const problemTouched = problemDraft !== null
   const problem = problemDraft ?? autoProblem
 
   /** เลือกวันจากปฏิทิน — คงเวลาเดิมไว้ */
@@ -814,7 +826,8 @@ export function AtmsOpenJobModal({
               </p>
             </div>
           </div>
-          <button type="button" onClick={onClose} disabled={submitting} className="text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-white">
+          <button type="button" onClick={onClose} disabled={submitting} aria-label="ปิดหน้าต่าง" title="ปิด"
+            className="text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-white">
             <X size={16} />
           </button>
         </div>
@@ -1142,7 +1155,7 @@ export function AtmsOpenJobModal({
               <label className="block">
                 <span className={fieldLabel} style={fontThai}>ช่างผู้รับผิดชอบ</span>
                 <input value={mechanic} onChange={(e) => setMechanic(e.target.value)} readOnly={locked}
-                  placeholder="" className={fieldCls + " w-full"} />
+                  placeholder="ชื่อช่าง" className={fieldCls + " w-full"} />
               </label>
 
               <label className="block">
@@ -1178,7 +1191,7 @@ export function AtmsOpenJobModal({
                 <input type="checkbox" checked={isBroken} onChange={(e) => setIsBroken(e.target.checked)}
                   disabled={locked} className="h-3.5 w-3.5 accent-[#1B8C4B] disabled:opacity-100" />
                 <span className={`text-[12px] ${locked ? "text-blue-700 dark:text-blue-300" : "text-gray-600 dark:text-gray-300"}`} style={fontThai}>
-                  รถเสีย / จอดเสีย (is_broken)
+                  รถเสีย / จอดเสีย
                 </span>
               </label>
             </div>

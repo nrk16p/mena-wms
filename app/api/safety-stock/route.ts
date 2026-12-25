@@ -1,13 +1,17 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getToken } from "next-auth/jwt"
 import { getSafetyStock } from "@/lib/safety-stock"
-import { INVENTORY_ID } from "@/lib/safety-stock-core"
+import { INVENTORY_ID, WAREHOUSES } from "@/lib/safety-stock-core"
 
 export const dynamic = "force-dynamic" // cache จัดการเองใน lib (TTL 1 ชม.)
 
 export async function GET(req: NextRequest) {
   try {
     const inventoryId = req.nextUrl.searchParams.get("inventory") ?? INVENTORY_ID
+    // แคชใน lib แยก key ตาม inventory — รับค่าอะไรก็ได้ = ยิง ?inventory=<สุ่ม> แล้วแคชบวมไม่มีที่สิ้นสุด
+    if (!WAREHOUSES.some((w) => w.id === inventoryId)) {
+      return NextResponse.json({ error: "ไม่รู้จักคลังนี้" }, { status: 400 })
+    }
 
     // middleware บังคับแค่ต้อง login — ผู้ใช้ที่ login แล้วทุกคนเรียก ?refresh=1 ซ้ำๆ ได้ไม่จำกัด แต่ละครั้งคือ
     // find ~4,100 doc + findOne อีก 2 ครั้ง เจาะ TTL cache 1 ชม.ทิ้งไปเปล่าๆ ต้องเช็คสิทธิ์แอดมินซ้ำที่นี่

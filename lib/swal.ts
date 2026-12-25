@@ -6,6 +6,11 @@ export function darkOpts(): { background?: string; color?: string } {
   return { background: "#0f1117", color: "#f9fafb" }
 }
 
+// กันข้อความจากผู้ใช้ (ชื่อสถานะ / รหัส SKU) ไปเป็น HTML ใน popup
+function escHtml(v: string): string {
+  return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string)
+}
+
 export function swalConfirm(title: string, text?: string) {
   return Swal.fire({
     title,
@@ -46,7 +51,7 @@ export function swalError(text: string) {
 export function swalStageEtaInput(status: string, today: string, preset: string) {
   return Swal.fire<string>({
     title: "คาดว่าจะพ้นเมื่อไหร่?",
-    html: `เปลี่ยนเป็นสถานะ <b>${status}</b><br><span style="font-size:.85rem;opacity:.7">ระบุวันที่คาดว่าจะพ้นขั้นนี้ไปขั้นถัดไป</span>`,
+    html: `เปลี่ยนเป็นสถานะ <b>${escHtml(status)}</b><br><span style="font-size:.85rem;opacity:.7">ระบุวันที่คาดว่าจะพ้นขั้นนี้ไปขั้นถัดไป</span>`,
     input: "date",
     inputValue: preset,
     inputAttributes: { min: today },
@@ -63,7 +68,7 @@ export function swalStageEtaInput(status: string, today: string, preset: string)
 export function swalRejectInput(sku: string) {
   return Swal.fire<string>({
     title: "ปฏิเสธ SKU",
-    html: `<code style="font-size:0.8rem;opacity:0.65">${sku}</code>`,
+    html: `<code style="font-size:0.8rem;opacity:0.65">${escHtml(sku)}</code>`,
     input: "textarea",
     inputLabel: "เหตุผลการปฏิเสธ (ไม่บังคับ)",
     inputPlaceholder: "เช่น ซ้ำกับ SKU-XXX, ข้อมูลไม่ครบ, ยี่ห้อไม่ถูกต้อง...",

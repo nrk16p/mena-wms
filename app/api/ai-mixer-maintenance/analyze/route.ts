@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
   const email = session?.user?.email ?? ""
   if (!AI_MIXER_ALLOWED_EMAILS.includes(email)) {
-    return NextResponse.json({ error: "forbidden" }, { status: 403 })
+    return NextResponse.json({ error: "ไม่มีสิทธิ์ใช้หน้านี้" }, { status: 403 })
   }
 
   const body = await req.json().catch(() => null)
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
     fallbackToKb = true
   }
   if (engine === "kb") {
-    if (!kb) return NextResponse.json({ error: "โหมด KB อย่างเดียวต้องตั้งค่า KB API URL + Key ก่อน" }, { status: 400 })
+    if (!kb) return NextResponse.json({ error: "โหมดฐานความรู้ต้องตั้งค่า KB API URL + Key ก่อน (กดแถบตั้งค่าด้านบน)" }, { status: 400 })
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let result: any
@@ -79,8 +79,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ step, result, engine, kbUsed: true, fallbackToKb })
     } catch (e) {
       console.error("[ai-mixer] kb-only failed", e)
-      return NextResponse.json({ error: `ดึงข้อมูลจาก KB ไม่สำเร็จ (${e instanceof Error ? e.message : "error"}) — ตรวจสอบว่า ngrok/KB API ยังรันอยู่` }, { status: 502 })
+      return NextResponse.json({ error: `ดึงข้อมูลจาก KB ไม่สำเร็จ (${e instanceof Error ? e.message : "error"}) — เช็คว่า ngrok/KB API ยังเปิดอยู่` }, { status: 502 })
     }
+  }
+
+  // ไม่มี key และไม่มี KB ให้สลับ — แจ้งก่อนเลย ไม่ต้องยิง KB ให้เสียเวลา
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return NextResponse.json({ error: "เซิร์ฟเวอร์ยังไม่มี ANTHROPIC_API_KEY — สลับไปโหมดฐานความรู้ หรือตั้งค่า KB ก่อน" }, { status: 500 })
   }
 
   let userPrompt = ""
@@ -114,10 +119,6 @@ export async function POST(req: NextRequest) {
     }
     userPrompt = step3Prompt(JSON.stringify({ vehicle, ...body.qcResult }, null, 2), vehicle, kbJson ?? undefined)
     schema = STEP3_SCHEMA
-  }
-
-  if (!process.env.ANTHROPIC_API_KEY) {
-    return NextResponse.json({ error: "ยังไม่ได้ตั้งค่า ANTHROPIC_API_KEY บนเซิร์ฟเวอร์" }, { status: 500 })
   }
 
   const anthropic = new Anthropic()
@@ -166,7 +167,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ step, result, usage: response.usage, kbUsed: Boolean(kbJson), kbError })
   } catch (e) {
     console.error("[ai-mixer] analyze failed", e)
-    const msg = e instanceof Anthropic.APIError ? `Claude API error (${e.status})` : "วิเคราะห์ไม่สำเร็จ"
+    const msg = e instanceof Anthropic.APIError
+      ? e.status === 429 || e.status === 529
+        ? `Claude ใช้งานหนาแน่นอยู่ (${e.status}) รอสักครู่แล้วลองใหม่ หรือสลับไปโหมดฐานความรู้`
+        : `Claude API error (${e.status}) ลองใหม่อีกครั้ง`
+      : "วิเคราะห์ไม่สำเร็จ ลองใหม่อีกครั้ง"
     return NextResponse.json({ error: msg }, { status: 502 })
   }
 }

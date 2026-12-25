@@ -33,11 +33,12 @@ export function GarageHistoryModal({ vendor, onClose }: { vendor: string; onClos
     void (async () => {
       try {
         const r = await fetch(`/api/vendors/map/history?vendor=${encodeURIComponent(vendor)}`)
-        const j = await r.json()
-        if (!r.ok) throw new Error(j.error ?? "ดึงประวัติไม่สำเร็จ")
+        // ตอบกลับไม่ใช่ JSON (เช่นหน้า error) — ให้เห็นข้อความไทย ไม่ใช่ "Unexpected token"
+        const j = await r.json().catch(() => null)
+        if (!r.ok || !j) throw new Error(j?.error ?? "ดึงประวัติไม่สำเร็จ ลองใหม่อีกครั้ง")
         if (!dead) setData(j)
       } catch (e) {
-        if (!dead) setErr(e instanceof Error ? e.message : String(e))
+        if (!dead) setErr(e instanceof TypeError || !(e instanceof Error) ? "ดึงประวัติไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่" : e.message)
       }
     })()
     return () => { dead = true }
@@ -80,7 +81,7 @@ export function GarageHistoryModal({ vendor, onClose }: { vendor: string; onClos
 
           {data && (
             <>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, marginBottom: 16 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8, marginBottom: 16 }}>
                 <Stat label="งานซ่อม (24 เดือน)" value={num(data.totals.jobs)} unit="ครั้ง" />
                 <Stat label="ยอดค่าแรงสะสม" value={baht(data.totals.baht)} />
                 <Stat label="ใบรับของ ATMS" value={num(data.totals.ddCount)} unit={`ใบ · ${baht(data.totals.ddBaht)}`} />
@@ -209,7 +210,8 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
         <span style={{ fontSize: 13, fontWeight: 700, color: "#18181B" }}>{title}</span>
         {hint && <span style={{ fontSize: 10.5, color: "#A1A1AA" }}>{hint}</span>}
       </div>
-      {children}
+      {/* จอแคบ ตารางหลายคอลัมน์เลื่อนซ้าย-ขวาในกล่องนี้ ไม่ดันป๊อปอัปล้นจอ */}
+      <div style={{ overflowX: "auto" }}>{children}</div>
     </div>
   )
 }

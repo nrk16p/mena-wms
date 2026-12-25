@@ -1,7 +1,7 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
-import { Search, Plus, Pencil, Trash2, Check, X, Car, ChevronDown, ChevronUp, Download } from "lucide-react"
+import { Fragment, useState, useEffect, useCallback, useRef } from "react"
+import { Search, Plus, Pencil, Trash2, Car, ChevronDown, ChevronUp, Download, Loader2 } from "lucide-react"
 import { swalDeleteConfirm, swalToast, swalError } from "@/lib/swal"
 import * as XLSX from "xlsx"
 
@@ -34,6 +34,13 @@ const VEHICLE_TYPES = [
   "รถ12ล้อ ตู้เย็น 9.5 เมตร", "รถสำนักงาน",
 ]
 const FUEL_TYPES = ["ดีเซล", "NGV", "ไม่ใช้เชื้อเพลิง"]
+const LIMIT = 200
+
+// อ่านข้อความ error จาก API — ถ้าไม่ใช่ JSON ใช้ข้อความสำรอง
+async function errorText(res: Response, fallback: string) {
+  const d = await res.json().catch(() => null)
+  return typeof d?.error === "string" && d.error ? d.error : fallback
+}
 
 const EMPTY: Omit<Vehicle, "plate"> = {
   fleetNo: "", fleet: "", brand: "", branch: "", vehicleType: "",
@@ -52,19 +59,42 @@ export default function VehiclesPage() {
   const [saving, setSaving]       = useState(false)
   const [addError, setAddError]   = useState("")
   const [expandedPlate, setExpandedPlate] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState("")
+  const [editLoading, setEditLoading] = useState<string | null>(null)
+  const [deleting, setDeleting]   = useState<string | null>(null)
+  // พิมพ์ค้นหาแล้วรอ 300ms ค่อยยิง — กันยิงทุกตัวอักษร
+  const [debouncedQ, setDebouncedQ] = useState("")
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q.trim()), 300)
+    return () => clearTimeout(t)
+  }, [q])
+  // ผลค้นหาที่ตอบกลับช้ากว่า ห้ามทับผลของคำค้นล่าสุด
+  const reqId = useRef(0)
 
   const load = useCallback(async () => {
+    const id = ++reqId.current
     setLoading(true)
+    setLoadError("")
     const qs = new URLSearchParams()
-    if (q)          qs.set("q", q)
+    if (debouncedQ) qs.set("q", debouncedQ)
     if (typeFilter) qs.set("type", typeFilter)
-    qs.set("limit", "200")
-    const res = await fetch(`/api/vehicles?${qs}`)
-    const data = await res.json()
-    setItems(Array.isArray(data) ? data : [])
-    setLoading(false)
-  }, [q, typeFilter])
+    qs.set("limit", String(LIMIT))
+    try {
+      const res = await fetch(`/api/vehicles?${qs}`)
+      if (!res.ok) throw new Error(String(res.status))
+      const data = await res.json()
+      if (id !== reqId.current) return
+      setItems(Array.isArray(data) ? data : [])
+    } catch {
+      if (id !== reqId.current) return
+      setItems([])
+      setLoadError("โหลดรายการรถไม่สำเร็จ ลองใหม่อีกครั้ง")
+    } finally {
+      if (id === reqId.current) setLoading(false)
+    }
+  }, [debouncedQ, typeFilter])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดรายการตอนเปิดหน้า/คำค้นเปลี่ยน (ดึงข้อมูล ไม่ใช่ derived state)
   useEffect(() => { load() }, [load])
 
   const inp = "w-full rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0a0a10] text-gray-900 dark:text-white px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 dark:focus:ring-white/30 placeholder-gray-400"
@@ -73,55 +103,91 @@ export default function VehiclesPage() {
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault()
+    if (saving) return
     setAddError("")
     setSaving(true)
-    const res = await fetch("/api/vehicles", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
-    })
-    setSaving(false)
-    if (!res.ok) {
-      const d = await res.json()
-      const msg = d.error ?? "เกิดข้อผิดพลาด"
+    try {
+      const res = await fetch("/api/vehicles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...form, plate: (form.plate ?? "").trim() }),
+      })
+      if (!res.ok) {
+        const msg = await errorText(res, "เพิ่มรถไม่สำเร็จ ลองใหม่อีกครั้ง")
+        setAddError(msg)
+        swalError(msg)
+        return
+      }
+      setShowAdd(false)
+      setForm(EMPTY)
+      swalToast("success", "เพิ่มยานพาหนะแล้ว")
+      load()
+    } catch {
+      const msg = "เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่"
       setAddError(msg)
       swalError(msg)
-      return
+    } finally {
+      setSaving(false)
     }
-    setShowAdd(false)
-    setForm(EMPTY)
-    swalToast("success", "เพิ่มยานพาหนะสำเร็จ")
-    load()
   }
 
   async function handleEdit(e: React.FormEvent) {
     e.preventDefault()
-    if (!editPlate) return
+    if (!editPlate || saving) return
     setSaving(true)
-    const res = await fetch(`/api/vehicles/${encodeURIComponent(editPlate)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
-    })
-    setSaving(false)
-    if (!res.ok) { swalError("บันทึกไม่สำเร็จ"); return }
-    setEditPlate(null)
-    swalToast("success", "บันทึกสำเร็จ")
-    load()
+    try {
+      const res = await fetch(`/api/vehicles/${encodeURIComponent(editPlate)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      })
+      if (!res.ok) { swalError(await errorText(res, "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง")); return }
+      setEditPlate(null)
+      swalToast("success", "บันทึกแล้ว")
+      load()
+    } catch {
+      swalError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่")
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function handleDelete(plate: string) {
-    const result = await swalDeleteConfirm(`ลบยานพาหนะ "${plate}"?`)
+    if (deleting) return
+    const result = await swalDeleteConfirm(`ลบยานพาหนะ "${plate}"? ลบแล้วกู้คืนไม่ได้`)
     if (!result.isConfirmed) return
-    await fetch(`/api/vehicles/${encodeURIComponent(plate)}`, { method: "DELETE" })
-    swalToast("success", "ลบยานพาหนะสำเร็จ")
-    load()
+    setDeleting(plate)
+    try {
+      const res = await fetch(`/api/vehicles/${encodeURIComponent(plate)}`, { method: "DELETE" })
+      if (!res.ok) { swalError(await errorText(res, "ลบไม่สำเร็จ ลองใหม่อีกครั้ง")); return }
+      swalToast("success", "ลบยานพาหนะแล้ว")
+      load()
+    } catch {
+      swalError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่")
+    } finally {
+      setDeleting(null)
+    }
   }
 
-  function startEdit(v: Vehicle) {
-    setEditPlate(v.plate)
-    setForm({ ...v })
+  // โหลดข้อมูลเต็มของคันนี้ก่อนแก้ — รายการในตารางมีไม่ครบทุกช่อง (เช่น กรรมสิทธิ์ / หมายเหตุ)
+  // ถ้าไม่โหลด กดบันทึกแล้วช่องที่ไม่มีในตารางจะถูกล้างเป็นค่าว่าง
+  async function startEdit(v: Vehicle) {
+    if (editLoading) return
     setShowAdd(false)
+    setEditLoading(v.plate)
+    try {
+      const res = await fetch(`/api/vehicles/${encodeURIComponent(v.plate)}`)
+      if (!res.ok) { swalError(await errorText(res, "โหลดข้อมูลรถไม่สำเร็จ")); return }
+      const full = { ...EMPTY, ...v, ...(await res.json()) }
+      // ค่า null จากฐานข้อมูล → ค่าว่าง กันช่องกรอกเตือน controlled/uncontrolled
+      for (const k of Object.keys(EMPTY) as (keyof typeof EMPTY)[]) if (full[k] == null) Object.assign(full, { [k]: EMPTY[k] })
+      setForm(full)
+      setEditPlate(v.plate)
+    } catch {
+      swalError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่")
+    } finally {
+      setEditLoading(null)
+    }
   }
 
   function cancelEdit() { setEditPlate(null) }
@@ -134,7 +200,8 @@ export default function VehiclesPage() {
     return "bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-400"
   }
 
-  const FormFields = ({ isEdit }: { isEdit: boolean }) => (
+  // เรียกเป็นฟังก์ชัน ไม่ใช่ <Component /> — ถ้าประกาศ component ใน render ช่องกรอกจะหลุดโฟกัสทุกครั้งที่พิมพ์
+  const renderFormFields = (isEdit: boolean) => (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {!isEdit && (
@@ -229,7 +296,8 @@ export default function VehiclesPage() {
     const ws = XLSX.utils.json_to_sheet(rows)
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, "Vehicles")
-    XLSX.writeFile(wb, `vehicles-${new Date().toISOString().slice(0, 10)}.xlsx`)
+    // วันที่ตามเวลาไทย (toISOString เป็น UTC — ก่อน 7 โมงเช้าจะได้วันที่เมื่อวาน)
+    XLSX.writeFile(wb, `vehicles-${new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" })}.xlsx`)
   }
 
   return (
@@ -237,7 +305,7 @@ export default function VehiclesPage() {
       <div className="flex items-center gap-3 mb-2">
         <Car size={20} className="text-gray-400" />
         <h1 className="text-xl font-semibold text-gray-900 dark:text-white">ยานพาหนะ</h1>
-        <span className="text-sm text-gray-400">({items.length} รายการ)</span>
+        <span className="text-sm text-gray-400">({items.length.toLocaleString("th-TH")} รายการ)</span>
       </div>
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
         ทะเบียนยานพาหนะทั้งหมด — ค้นหาด้วยทะเบียน / เลขรถ / ประเภท / เลขเครื่องยนต์
@@ -247,13 +315,14 @@ export default function VehiclesPage() {
       <div className="flex flex-wrap gap-3 mb-4">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาทะเบียน / เลขรถ / เลขเครื่อง..." className={inp + " pl-8"} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาทะเบียน / เลขรถ / เลขเครื่อง..." aria-label="ค้นหารถ" className={inp + " pl-8"} />
         </div>
-        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={inp + " max-w-[200px]"}>
+        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="กรองตามประเภทรถ" className={inp + " max-w-[200px]"}>
           <option value="">— ทุกประเภท —</option>
           {VEHICLE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
         <button
+          type="button"
           onClick={exportToExcel}
           disabled={items.length === 0}
           className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3.5 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/8 disabled:opacity-40 transition-colors"
@@ -262,6 +331,7 @@ export default function VehiclesPage() {
           Export Excel
         </button>
         <button
+          type="button"
           onClick={() => { setShowAdd(!showAdd); setEditPlate(null); setForm(EMPTY); setAddError("") }}
           className="ml-auto flex items-center gap-1.5 rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-3.5 py-2 text-sm font-medium hover:opacity-90 transition-opacity"
         >
@@ -270,14 +340,21 @@ export default function VehiclesPage() {
         </button>
       </div>
 
+      {!loading && !loadError && items.length >= LIMIT && (
+        <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">
+          แสดงแค่ {LIMIT} คันแรก ถ้าหาคันที่ต้องการไม่เจอ ให้พิมพ์ค้นหาหรือเลือกประเภทให้แคบลง
+        </p>
+      )}
+
       {/* Add form */}
       {showAdd && (
         <form onSubmit={handleAdd} className="mb-4 rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] p-4">
           <p className="text-sm font-semibold text-gray-900 dark:text-white mb-3">เพิ่มยานพาหนะใหม่</p>
-          <FormFields isEdit={false} />
+          {renderFormFields(false)}
           {addError && <p className="mt-2 text-xs text-red-500">{addError}</p>}
           <div className="flex gap-2 mt-3">
-            <button type="submit" disabled={saving} className="rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-4 py-1.5 text-sm font-medium hover:opacity-90 disabled:opacity-50">
+            <button type="submit" disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-4 py-1.5 text-sm font-medium hover:opacity-90 disabled:opacity-50">
+              {saving && <Loader2 size={13} className="animate-spin" />}
               {saving ? "กำลังบันทึก..." : "บันทึก"}
             </button>
             <button type="button" onClick={() => setShowAdd(false)} className="rounded-lg border border-gray-200 dark:border-white/10 px-4 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8">
@@ -307,20 +384,27 @@ export default function VehiclesPage() {
               {loading ? (
                 <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-gray-400">กำลังโหลด...</td></tr>
               ) : items.length === 0 ? (
-                <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-gray-400">ไม่พบรายการ</td></tr>
+                <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-gray-400">
+                  {loadError ? (
+                    <span className="text-red-500">
+                      {loadError}{" "}
+                      <button type="button" onClick={() => load()} className="underline hover:text-red-600">โหลดใหม่</button>
+                    </span>
+                  ) : debouncedQ || typeFilter ? "ไม่พบรถที่ตรงกับคำค้น" : "ยังไม่มีรายการ"}
+                </td></tr>
               ) : items.map((v, i) => (
-                <>
+                <Fragment key={v.plate}>
                   <tr
-                    key={v.plate}
                     className={`border-b border-gray-100 dark:border-white/5 ${i % 2 === 1 ? "bg-gray-50/50 dark:bg-white/1" : ""}`}
                   >
                     {editPlate === v.plate ? (
-                      <td colSpan={7} className="px-3 py-3">
+                      <td colSpan={8} className="px-3 py-3">
                         <form onSubmit={handleEdit}>
-                          <FormFields isEdit={true} />
+                          {renderFormFields(true)}
                           <div className="flex gap-2 mt-3">
-                            <button type="submit" disabled={saving} className="rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-3 py-1.5 text-xs font-medium hover:opacity-90 disabled:opacity-50">
-                              {saving ? "บันทึก..." : "บันทึก"}
+                            <button type="submit" disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-3 py-1.5 text-xs font-medium hover:opacity-90 disabled:opacity-50">
+                              {saving && <Loader2 size={12} className="animate-spin" />}
+                              {saving ? "กำลังบันทึก..." : "บันทึก"}
                             </button>
                             <button type="button" onClick={cancelEdit} className="rounded-lg border border-gray-200 dark:border-white/10 px-3 py-1.5 text-xs text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8">
                               ยกเลิก
@@ -334,6 +418,8 @@ export default function VehiclesPage() {
                           <button
                             type="button"
                             onClick={() => setExpandedPlate(expandedPlate === v.plate ? null : v.plate)}
+                            aria-expanded={expandedPlate === v.plate}
+                            title="ดูเลขเครื่อง / เลขตัวถัง / กรรมสิทธิ์"
                             className="flex items-center gap-1 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
                           >
                             {v.plate}
@@ -357,18 +443,32 @@ export default function VehiclesPage() {
                     {editPlate !== v.plate && (
                       <td className="px-3 py-2 whitespace-nowrap">
                         <div className="flex items-center gap-2">
-                          <button onClick={() => startEdit(v)} className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
-                            <Pencil size={13} />
+                          <button
+                            type="button"
+                            onClick={() => startEdit(v)}
+                            disabled={editLoading !== null}
+                            aria-label={`แก้ไข ${v.plate}`}
+                            title="แก้ไข"
+                            className="text-gray-400 hover:text-gray-700 dark:hover:text-white disabled:opacity-50 transition-colors"
+                          >
+                            {editLoading === v.plate ? <Loader2 size={13} className="animate-spin" /> : <Pencil size={13} />}
                           </button>
-                          <button onClick={() => handleDelete(v.plate)} className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors">
-                            <Trash2 size={13} />
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(v.plate)}
+                            disabled={deleting !== null}
+                            aria-label={`ลบ ${v.plate}`}
+                            title="ลบ"
+                            className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 disabled:opacity-50 transition-colors"
+                          >
+                            {deleting === v.plate ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
                           </button>
                         </div>
                       </td>
                     )}
                   </tr>
                   {expandedPlate === v.plate && editPlate !== v.plate && (
-                    <tr key={v.plate + "-detail"} className="border-b border-gray-100 dark:border-white/5 bg-blue-50/30 dark:bg-blue-950/10">
+                    <tr className="border-b border-gray-100 dark:border-white/5 bg-blue-50/30 dark:bg-blue-950/10">
                       <td colSpan={8} className="px-4 py-3">
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-1 text-xs">
                           <div><span className="text-gray-400">เลขเครื่องยนต์:</span> <span className="font-mono text-gray-700 dark:text-gray-300">{v.engineNo || "—"}</span></div>
@@ -381,7 +481,7 @@ export default function VehiclesPage() {
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>

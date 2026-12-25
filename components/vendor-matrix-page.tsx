@@ -9,13 +9,13 @@
 // ช่างในบริษัท ไม่ได้จ้าง vendor (ดู historyApplies ใน lib/vendor-core)
 import { useMemo, useState } from "react"
 import { useSession } from "next-auth/react"
-import { Download, FileText, History, Search } from "lucide-react"
+import { Download, FileText, History, Loader2, Search } from "lucide-react"
 import { MultiSelectCombobox } from "@/components/multi-select-combobox"
 import { swalError, swalToast } from "@/lib/swal"
 import { REPAIR_TYPES, GROUP_LABEL, byCode, type RepairGroup, type RepairTypeRow } from "@/lib/repair-type-master"
 import { historyByWork, VENDOR_KINDS, type VendorSummary, type VendorKind } from "@/lib/vendor-core"
 import { mapsLink } from "@/lib/rfq-core"
-import { baht, num, ymThai, mitr, useVendors, VendorShell } from "@/components/vendor-shared"
+import { baht, num, ymThai, mitr, useVendors, VendorShell, readJson, httpError, errText } from "@/components/vendor-shared"
 import { VendorLogDrawer } from "@/components/vendor-log-drawer"
 import { RfqCreateModal } from "@/components/rfq-create-modal"
 import { describeVendorLog, fmtLogAt, latestByCode, type VendorLogRow } from "@/lib/vendor-log"
@@ -56,6 +56,9 @@ export function VendorMatrixPage() {
   // ประเภทคู่ค้าที่เพิ่งตั้ง ทับบนข้อมูลเดิม (ไม่ต้องโหลดทั้งหน้าใหม่)
   const [kindPatched, setKindPatched] = useState<Record<string, VendorKind | "">>({})
   const [rfqOpen, setRfqOpen] = useState(false)
+  // ชื่ออู่ที่กำลังบันทึกสถานะอนุมัติ — ล็อก dropdown ไว้กันเปลี่ยนซ้ำระหว่างรอ
+  const [statusSaving, setStatusSaving] = useState("")
+  const [exporting, setExporting] = useState(false)
 
   // ตัวเลือกในช่องกรองประเภทงาน — โชว์เฉพาะฝั่งที่กำลังแสดงอยู่ จะได้ไม่เลือกคอลัมน์
   // ที่ถูกสวิตช์ "เฉพาะอู่นอก" ซ่อนไว้แล้วงงว่าทำไมไม่ขึ้น
@@ -137,29 +140,33 @@ export function VendorMatrixPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ vendor: v.vendor, code, on }),
       })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d?.error ?? "บันทึกไม่สำเร็จ")
+      const d = await readJson(r)
+      if (!r.ok) throw new Error(httpError(r.status, d?.error, "บันทึกไม่สำเร็จ"))
     } catch (e) {
       setPatched((p) => ({ ...p, [v.vendor]: v.codes }))
-      swalError(e instanceof Error ? e.message : String(e))
+      swalError(errText(e))
     } finally {
       setSaving("")
     }
   }
 
   async function setStatus(vendor: string, status: VendorSummary["status"]) {
+    if (statusSaving) return
+    setStatusSaving(vendor)
     try {
       const r = await fetch("/api/vendors/approval", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ vendor, status }),
       })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d?.error ?? "บันทึกไม่สำเร็จ")
+      const d = await readJson(r)
+      if (!r.ok) throw new Error(httpError(r.status, d?.error, "บันทึกไม่สำเร็จ"))
       swalToast("success", "บันทึกแล้ว")
-      reload()
+      await reload()
     } catch (e) {
-      swalError(e instanceof Error ? e.message : String(e))
+      swalError(errText(e))
+    } finally {
+      setStatusSaving("")
     }
   }
 
@@ -172,12 +179,12 @@ export function VendorMatrixPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ vendor, kind }),
       })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d?.error ?? "บันทึกไม่สำเร็จ")
+      const d = await readJson(r)
+      if (!r.ok) throw new Error(httpError(r.status, d?.error, "บันทึกไม่สำเร็จ"))
       swalToast("success", "บันทึกแล้ว")
     } catch (e) {
       setKindPatched((m) => (prev === undefined ? (() => { const n = { ...m }; delete n[vendor]; return n })() : { ...m, [vendor]: prev }))
-      swalError(e instanceof Error ? e.message : String(e))
+      swalError(errText(e))
     }
   }
 
@@ -191,6 +198,18 @@ export function VendorMatrixPage() {
    *  โหลด exceljs ตอนกดปุ่มเท่านั้น (ก้อนใหญ่) — ห้ามเอาไป import บนสุดของไฟล์
    */
   async function exportXlsx() {
+    if (exporting) return
+    setExporting(true)
+    try {
+      await buildXlsx()
+    } catch (e) {
+      swalError(`สร้างไฟล์ Excel ไม่สำเร็จ: ${errText(e)}`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function buildXlsx() {
     const ExcelJS = (await import("exceljs")).default
     const wb = new ExcelJS.Workbook()
 
@@ -241,8 +260,9 @@ export function VendorMatrixPage() {
       const row = ws.getRow(r)
       row.height = 17
       row.font = { name: FONT, size: 9 }
-      row.getCell(3).numFmt = "#,##0"
+      // คอลัมน์ 4 = ครั้ง · 5 = มูลค่า (3 = ประเภท เป็นข้อความ)
       row.getCell(4).numFmt = "#,##0"
+      row.getCell(5).numFmt = "#,##0"
       for (let c = first; c <= last; c++) {
         const cell = row.getCell(c)
         cell.alignment = { horizontal: "center", vertical: "middle" }
@@ -318,9 +338,11 @@ export function VendorMatrixPage() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url
-    a.download = `vendor-capability-${new Date().toISOString().slice(0, 10)}.xlsx`
+    // วันที่ในชื่อไฟล์ตามเวลาไทย — toISOString เป็น UTC ก่อน 7 โมงเช้าจะได้วันที่ของเมื่อวาน
+    a.download = `vendor-capability-${new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" })}.xlsx`
     a.click()
-    URL.revokeObjectURL(url)
+    // ปล่อย URL ทีหลัง บางเบราว์เซอร์ยังไม่ทันเริ่มดาวน์โหลดถ้าปล่อยทันที
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   const TH = { position: "sticky" as const, top: 0, zIndex: 2, background: "#F9FAFB" }
@@ -370,6 +392,7 @@ export function VendorMatrixPage() {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="ค้นหาชื่ออู่"
+                aria-label="ค้นหาชื่ออู่"
                 style={{ ...mitr, padding: "8px 12px 8px 30px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13, width: 200 }}
               />
             </div>
@@ -377,6 +400,7 @@ export function VendorMatrixPage() {
               value={whs[0] ?? ""}
               onChange={(e) => setWhs(e.target.value ? [e.target.value] : [])}
               title="คลัง — อู่รายเดียวรับงานได้หลายคลัง"
+              aria-label="กรองตามคลัง"
               style={{ ...mitr, fontSize: 12.5, padding: "7px 8px", borderRadius: 8, border: "1px solid #E5E7EB", background: whs.length ? "#ECFEFF" : "#fff", color: whs.length ? "#0E7490" : "#374151", fontWeight: whs.length ? 700 : 400 }}
             >
               <option value="">ทุกคลัง</option>
@@ -386,6 +410,7 @@ export function VendorMatrixPage() {
               value={fStatus}
               onChange={(e) => setFStatus(e.target.value as VendorSummary["status"] | "")}
               title="สถานะอนุมัติ"
+              aria-label="กรองตามสถานะอนุมัติ"
               style={{ ...mitr, fontSize: 12.5, padding: "7px 8px", borderRadius: 8, border: "1px solid #E5E7EB", background: fStatus ? STATUS_META[fStatus].bg : "#fff", color: fStatus ? STATUS_META[fStatus].fg : "#374151", fontWeight: fStatus ? 700 : 400 }}
             >
               <option value="">ทุกสถานะ</option>
@@ -426,14 +451,17 @@ export function VendorMatrixPage() {
             </button>
             <button
               onClick={() => void exportXlsx()}
-              title="ส่งออกตามที่กรองอยู่ตอนนี้ · ช่องประเภทการซ่อมคลิกติ๊กได้ในไฟล์ (☑/☐) · 2 ชีต"
+              disabled={exporting}
+              title="ส่งออกตามที่กรองอยู่ตอนนี้ · ช่องประเภทการซ่อมคลิกติ๊กได้ในไฟล์ (☑/☐) · 3 ชีต"
               style={{
                 display: "inline-flex", alignItems: "center", gap: 6,
                 padding: "7px 12px", borderRadius: 8, border: "1px solid #E5E7EB",
-                background: "#fff", fontSize: 13, fontWeight: 600, cursor: "pointer",
+                background: "#fff", fontSize: 13, fontWeight: 600, cursor: exporting ? "wait" : "pointer",
+                opacity: exporting ? 0.7 : 1,
               }}
             >
-              <Download size={14} /> Excel
+              {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              {exporting ? "กำลังสร้างไฟล์…" : "Excel"}
             </button>
           </div>
           {!isAdmin && (
@@ -452,6 +480,7 @@ export function VendorMatrixPage() {
                     <input
                       type="checkbox"
                       title="เลือกทุกอู่ที่แสดง (สำหรับขอราคา)"
+                      aria-label="เลือกทุกอู่ที่แสดง (สำหรับขอราคา)"
                       checked={rows.length > 0 && rows.every((v) => picked.has(v.vendor))}
                       onChange={(e) => setPicked(e.target.checked ? new Set(rows.map((v) => v.vendor)) : new Set())}
                       style={{ marginRight: 8, verticalAlign: -2 }}
@@ -507,6 +536,7 @@ export function VendorMatrixPage() {
                           <input
                             type="checkbox"
                             checked={picked.has(v.vendor)}
+                            aria-label={`เลือก ${v.vendor} เพื่อขอราคา`}
                             onChange={(e) => setPicked((p) => { const n = new Set(p); if (e.target.checked) n.add(v.vendor); else n.delete(v.vendor); return n })}
                             style={{ flexShrink: 0 }}
                           />
@@ -514,11 +544,14 @@ export function VendorMatrixPage() {
                           {v.location && (
                             <a href={mapsLink(v.location.lat, v.location.lng)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
                               title={`ที่ตั้งอู่ (อู่กรอกเอง${v.location.address ? ` · ${v.location.address}` : ""})`}
+                              aria-label={`ดูที่ตั้ง ${v.vendor} บนแผนที่`}
                               style={{ flexShrink: 0, textDecoration: "none", fontSize: 12 }}>📍</a>
                           )}
                           <button
+                            type="button"
                             onClick={() => setLogFor(v.vendor)}
                             title="ดูประวัติว่าใครติ๊กอะไรไว้บ้าง"
+                            aria-label={`ดูประวัติการติ๊กของ ${v.vendor}`}
                             style={{
                               border: "none", background: "transparent", cursor: "pointer",
                               color: "#B8C4BC", padding: 0, display: "inline-flex", flexShrink: 0,
@@ -536,12 +569,15 @@ export function VendorMatrixPage() {
                       <td style={{ padding: "6px 8px", borderBottom: "1px solid #F3F4F6", borderRight: "1px solid #E5E7EB" }}>
                         <select
                           value={v.status}
-                          disabled={!isAdmin}
+                          disabled={!isAdmin || !!statusSaving}
+                          aria-label={`สถานะอนุมัติของ ${v.vendor}`}
+                          title={statusSaving === v.vendor ? "กำลังบันทึก…" : undefined}
                           onChange={(e) => void setStatus(v.vendor, e.target.value as VendorSummary["status"])}
                           style={{
                             ...mitr, fontSize: 11, padding: "3px 6px", borderRadius: 6,
                             border: "1px solid #E5E7EB", background: m.bg, color: m.fg, fontWeight: 700,
-                            cursor: isAdmin ? "pointer" : "not-allowed",
+                            cursor: !isAdmin ? "not-allowed" : statusSaving ? "wait" : "pointer",
+                            opacity: statusSaving === v.vendor ? 0.5 : 1,
                           }}
                         >
                           {(["pending", "approved", "rejected"] as const).map((s) => (
@@ -557,6 +593,7 @@ export function VendorMatrixPage() {
                               value={kind}
                               disabled={!canTick}
                               title="ประเภทคู่ค้า — ทุกคนที่ล็อกอินตั้งได้ มีประวัติทุกครั้ง"
+                              aria-label={`ประเภทคู่ค้าของ ${v.vendor}`}
                               onChange={(e) => void setKind(v.vendor, e.target.value as VendorKind | "")}
                               style={{
                                 ...mitr, fontSize: 11, padding: "3px 6px", borderRadius: 6,
@@ -614,8 +651,8 @@ export function VendorMatrixPage() {
                 })}
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={cols.length + 2} style={{ padding: 40, textAlign: "center", color: "#9CA3AF" }}>
-                      ไม่มีอู่ที่ตรงเงื่อนไข
+                    <td colSpan={cols.length + 3} style={{ padding: 40, textAlign: "center", color: "#9CA3AF" }}>
+                      {hasFilter ? "ไม่มีอู่ที่ตรงเงื่อนไข ลองล้างตัวกรอง" : "ยังไม่มีรายการ"}
                     </td>
                   </tr>
                 )}

@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useSession } from "next-auth/react"
-import { Suspense, useEffect, useMemo, useState } from "react"
+import { Suspense, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { motion, AnimatePresence } from "motion/react"
 import { ChevronDown, LayoutGrid, Star } from "lucide-react"
 import { WelcomePopup } from "@/components/welcome-popup"
@@ -17,6 +17,13 @@ import { useSearchParams } from "next/navigation"
 
 const sansThai = { fontFamily: "'IBM Plex Sans Thai', sans-serif" }
 const mitr = { fontFamily: "'Mitr', sans-serif" }
+
+// ชั่วโมงตามเวลาไทย — หน้านี้ prerender ไว้ตั้งแต่ตอน build (server เป็นเวลา UTC)
+// เลยอ่านเวลาฝั่งเครื่องผู้ใช้หลัง hydrate เท่านั้น ไม่งั้นคำทักทายผิดช่วงและ hydration ไม่ตรง
+function bangkokHour() {
+  return Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "Asia/Bangkok" }).format(new Date())) % 24
+}
+const subscribeMinute = (cb: () => void) => { const id = setInterval(cb, 60_000); return () => clearInterval(id) }
 
 export default function Home() {
   const { data: session } = useSession()
@@ -39,9 +46,14 @@ export default function Home() {
   const [catFilter, setCatFilter] = useState<string>("all")
   // มาจากไอคอนหมวดบนแถบย่อ (/?cat=repair) → มือถือกรองหมวด · จอใหญ่เลื่อนไปคอลัมน์นั้น
   const [catParam, setCatParam] = useState<string | null>(null)
+  // ?cat= เปลี่ยน → ตั้งชิปหมวดตาม (หมวดที่ไม่รู้จัก/ไม่มี ?cat= = ทั้งหมด จะได้ไม่เจอหน้าว่าง)
+  const [lastCat, setLastCat] = useState<string | null>(null)
+  if (lastCat !== catParam) {
+    setLastCat(catParam)
+    setCatFilter(catParam && NAV_CATEGORIES.some((c) => c.key === catParam) ? catParam : "all")
+  }
   useEffect(() => {
     if (!catParam) return
-    setCatFilter(catParam)
     document.getElementById(`cat-${catParam}`)?.scrollIntoView({ behavior: "smooth", block: "start" })
   }, [catParam])
   const favHrefs = useNavFavorites()
@@ -50,8 +62,8 @@ export default function Home() {
     .map((c) => ({ c, mods: modules.filter((m) => m.category === c.key) }))
     .filter((x) => x.mods.length > 0)
   const uncategorized = modules.filter((m) => !m.category)
-  const hour = new Date().getHours()
-  const greeting = hour < 12 ? "สวัสดีตอนเช้า" : hour < 17 ? "สวัสดีตอนบ่าย" : "สวัสดีตอนเย็น"
+  const hour = useSyncExternalStore(subscribeMinute, bangkokHour, () => -1)
+  const greeting = hour < 0 ? "สวัสดี" : hour < 12 ? "สวัสดีตอนเช้า" : hour < 17 ? "สวัสดีตอนบ่าย" : "สวัสดีตอนเย็น"
   const userName = session?.user?.name ?? "คุณ"
 
   // Accordion — โมดูลแรก (ติดตามสินค้า) กางไว้ ที่เหลือพับ · เปิดพร้อมกันหลายอันได้
@@ -81,6 +93,7 @@ export default function Home() {
             <button
               type="button"
               onClick={() => toggleModule(m.key)}
+              aria-expanded={isOpen}
               className="flex w-full items-center gap-3 px-5 py-4 text-left transition-colors hover:bg-[#F9FCFA] dark:hover:bg-white/[0.02]"
             >
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl dark:bg-white/10" style={{ background: m.bg, color: m.color }}>
@@ -218,6 +231,12 @@ export default function Home() {
             </section>
           )}
 
+          {modules.length === 0 && (
+            <div className="rounded-[20px] border border-dashed border-[#DDE5E0] bg-white px-5 py-8 text-center text-[13px] text-[#6B7C72] dark:border-white/10 dark:bg-[#151a10] dark:text-gray-400" style={sansThai}>
+              ยังไม่มีเมนูที่บัญชีนี้เปิดได้ ติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์
+            </div>
+          )}
+
           {/* ── จอใหญ่: ตารางหมวด (หมวดละคอลัมน์) เห็นทุกเมนูในหน้าเดียว ── */}
           <div className="hidden gap-4 lg:grid" style={{ gridTemplateColumns: `repeat(${Math.max(cats.length, 1)}, minmax(0, 1fr))` }}>
             {cats.map(({ c, mods }) => {
@@ -272,6 +291,7 @@ export default function Home() {
             <button
               type="button"
               onClick={() => setCatFilter("all")}
+              aria-pressed={catFilter === "all"}
               className={["inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] transition-colors",
                 catFilter === "all" ? "border-[#14271C] bg-[#14271C] text-white dark:border-white dark:bg-white dark:text-[#14271C]" : "border-[#EEF2F0] bg-white text-[#6B7C72] hover:border-[#1B8C4B] dark:border-white/10 dark:bg-[#151a10] dark:text-gray-300"].join(" ")}
             >
@@ -285,6 +305,7 @@ export default function Home() {
                   key={c.key}
                   type="button"
                   onClick={() => setCatFilter(on ? "all" : c.key)}
+                  aria-pressed={on}
                   className={["inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] transition-colors",
                     on ? "border-[#14271C] bg-[#14271C] text-white dark:border-white dark:bg-white dark:text-[#14271C]" : "border-[#EEF2F0] bg-white text-[#6B7C72] hover:border-[#1B8C4B] dark:border-white/10 dark:bg-[#151a10] dark:text-gray-300"].join(" ")}
                 >

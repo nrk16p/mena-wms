@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic"
 export async function POST(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
   const inv = await getInviteByToken(token)
-  if (!inv) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!inv) return NextResponse.json({ error: "ไม่พบลิงก์นี้" }, { status: 404 })
   if (!canVendorWrite(inv, bkkToday())) return NextResponse.json({ error: "ลิงก์นี้ปิดรับแล้ว" }, { status: 409 })
   if (!inv.contact) return NextResponse.json({ error: "กรุณากรอกข้อมูลผู้ติดต่อก่อน" }, { status: 409 })
   try {

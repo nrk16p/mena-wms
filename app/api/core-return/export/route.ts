@@ -11,7 +11,9 @@ export function GET(req: NextRequest) {
   return guard(async () => {
     const ctx = await getCoreActor(req, "read")
     if (isResponse(ctx)) return ctx
-    const f = parseFilters(req.nextUrl.searchParams)
+    const sp = req.nextUrl.searchParams
+    const f = parseFilters(sp)
+    if (sp.get("mine") === "1") f.requesterEmail = ctx.actor.email // ตรงกับหน้ารายการ: ดู "เฉพาะที่ฉันเบิก" แล้ว Export ต้องได้เฉพาะของฉัน
     const [{ rows, truncated }, g] = await Promise.all([exportRows(f), groups(f, "garage", 1, new Date(), 1000)])
     return xlsx(await buildListWorkbook(rows, { truncated, garages: g.items }), `core-return_${todayBkk()}.xlsx`)
   })

@@ -14,6 +14,7 @@ const DICT_META: Record<string, { label: string; hasParent: boolean; parentLabel
   UNIT:            { label: "หน่วย",                   hasParent: false },
   GRADE:           { label: "Grade",                   hasParent: false },
   VEHICLE_TYPE:    { label: "รุ่น/ประเภทรถ",           hasParent: false },
+  BRAND:           { label: "ยี่ห้อ",                  hasParent: false },
 }
 
 // GET /api/codes — summary of all dicts

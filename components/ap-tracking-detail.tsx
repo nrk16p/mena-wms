@@ -72,6 +72,13 @@ function logSubject(field?: string): string {
   return apDocLabel(field)
 }
 
+// fetch ล้มระดับเครือข่ายโยน TypeError ("Failed to fetch") — แปลเป็นภาษาคนก่อนโชว์
+const saveErrText = (e: unknown) => {
+  if (e instanceof TypeError) return "บันทึกไม่สำเร็จ ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่"
+  const msg = e instanceof Error ? e.message : ""
+  return msg ? `บันทึกไม่สำเร็จ: ${msg}` : "บันทึกไม่สำเร็จ"
+}
+
 const filesKey = (files: ApFile[]) =>
   files.map((f) => `${f.webpUrl}|${f.docType ?? ""}`).sort().join("\n")
 
@@ -127,6 +134,8 @@ export function ApTrackingDetail({
   const [tab, setTab]         = useState<Tab>("docs")
   const [data, setData]       = useState<Detail | null>(null)
   const [loading, setLoading] = useState(true)
+  // โหลดรายละเอียดไม่ขึ้น — บอกตรง ๆ แทนการโชว์ "ไม่มีรายการสินค้า" ทั้งที่จริงคือโหลดไม่ได้
+  const [loadError, setLoadError] = useState("")
   // baseline = สิ่งที่บันทึกไว้จริงในฐานข้อมูล · draft = สิ่งที่ผู้ใช้กำลังแก้ค้างไว้
   // เก็บ baseline เป็น state เอง เพื่อให้หลังบันทึกสำเร็จค่าใหม่กลายเป็นฐานเทียบทันที
   const [saved, setSaved]     = useState<ApDocs>(row.docs)
@@ -184,6 +193,8 @@ export function ApTrackingDetail({
   const dirtyCount = changed.length + nosChangedKeys.length
     + (filesChanged ? 1 : 0) + (sentChanged ? 1 : 0) + (reviewChanged ? 1 : 0) + (noteChanged ? 1 : 0)
   const dirty = dirtyCount > 0
+  // โหลดครั้งแรกไม่สำเร็จ = ไม่รู้ค่าที่บันทึกไว้จริง · ห้ามบันทึก ไม่งั้นเลขที่/ไฟล์ที่มีอยู่อาจถูกทับ
+  const loadFailed = !loading && !data
 
   // เครดิตสั้น (7D/15D) เดินสายรอบพฤหัส — ป้าย/ค่าตั้งต้นของ "ตามรอบ" ต่างจากเครดิตยาว
   const shortCredit = isShortCredit(row.creditTerm)
@@ -259,6 +270,10 @@ export function ApTrackingDetail({
   const netShown = liveNet ?? row.netAmount
   // ต่างจากยอดในตาราง = ใบนี้ถูกแก้ใน ATMS หลังรอบ sync ล่าสุด บอกให้คนเห็น ไม่ใช่เปลี่ยนเงียบ
   const netStale = liveNet != null && Math.abs(liveNet - row.netAmount) >= 0.01
+  // ยอดก่อน VAT ของสด — ATMS ส่งมาเป็นข้อความมีคอมมา · แปลงไม่ได้ถอยไปใช้ยอดในตาราง (ไม่ให้จอขึ้น NaN)
+  const liveBase = liveNet != null && data?.live?.grandTotal
+    ? Number(String(data.live.grandTotal).replace(/,/g, "")) : NaN
+  const baseShown = Number.isFinite(liveBase) ? liveBase : row.amount
 
   // แก้ลิสต์เลขที่ทีละช่อง — ทุกตัวคืน object ใหม่ทั้งชุด ไม่แก้ของเดิมในที่ (React ต้องเห็นว่าเปลี่ยน)
   const setNoAt   = (key: ApNoKey, i: number, v: string) =>
@@ -269,9 +284,13 @@ export function ApTrackingDetail({
 
   const loadDetail = useCallback(async (code: string, alive: () => boolean) => {
     try {
-      const res = await fetch(`/api/ap-tracking/${encodeURIComponent(code)}`)
-      const d   = await res.json()
-      if (!alive() || !res.ok) return
+      // เน็ตหลุด (fetch โยน TypeError) → null · จับที่ promise ไม่ใช้ catch ของ try (กติกา lint setState ใน effect)
+      const res = await fetch(`/api/ap-tracking/${encodeURIComponent(code)}`).catch(() => null)
+      if (!res) { if (alive()) setLoadError("โหลดรายละเอียดใบไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่"); return }
+      const d   = await res.json().catch(() => ({}))
+      if (!alive()) return
+      if (!res.ok) { setLoadError(String(d?.error || "โหลดรายละเอียดใบไม่สำเร็จ ลองปิดแล้วเปิดใหม่")); return }
+      setLoadError("")
       setData(d)
       const fl: ApFile[] = Array.isArray(d?.tracking?.files) ? d.tracking.files : []
       const dn: ApDocNos = readDocNos(d?.tracking)
@@ -311,6 +330,12 @@ export function ApTrackingDetail({
     }
     return { res, d, aborted: false as const }
   }, [row.depositCode, loadDetail])
+
+  // ปุ่ม "โหลดใหม่" ในแถบแจ้งโหลดไม่สำเร็จ — ไม่ต้องปิดโมดัลแล้วเปิดใหม่
+  const retryLoad = () => {
+    setLoading(true); setLoadError("")
+    void loadDetail(row.depositCode, () => true)
+  }
 
   useEffect(() => {
     let ok = true
@@ -367,7 +392,7 @@ export function ApTrackingDetail({
 
   // กำหนดวันจ่ายทีหลัง — ยิงแยกจาก save() เพราะไม่ใช่การแก้ draft (ใบผ่านแล้ว ไม่มีอะไรค้างให้บันทึก)
   const setPayNow = async (o: { payType: ApPayType; creditTerm: string; payDate: string; manualDate?: string }) => {
-    if (saving) return
+    if (saving || loadFailed) return
     setSaving(true)
     try {
       const body: Record<string, unknown> = { setPay: true, payType: o.payType }
@@ -387,15 +412,14 @@ export function ApTrackingDetail({
       loadDetail(row.depositCode, () => true)
       swalToast("success", "กำหนดวันจ่ายแล้ว")
     } catch (e) {
-      const msg = e instanceof Error ? e.message : ""
-      swalError(msg ? `บันทึกไม่สำเร็จ: ${msg}` : "บันทึกไม่สำเร็จ")
+      swalError(saveErrText(e))
     } finally {
       setSaving(false)
     }
   }
 
   const save = async (passOpts?: { payType: ApPayType; creditTerm: string; payDate: string; manualDate?: string }) => {
-    if (!dirty || saving) return
+    if (!dirty || saving || loadFailed) return
     if (docsTouched && noGaps.length) {
       setTab("docs"); swalError(noGaps.map((g) => g.message).join("\n")); return
     }
@@ -462,8 +486,7 @@ export function ApTrackingDetail({
       loadDetail(row.depositCode, () => true)   // ดึง log รอบใหม่มาแสดง
       swalToast("success", `บันทึกแล้ว ${dirtyCount} รายการ`)
     } catch (e) {
-      const msg = e instanceof Error ? e.message : ""
-      swalError(msg ? `บันทึกไม่สำเร็จ: ${msg}` : "บันทึกไม่สำเร็จ")
+      swalError(saveErrText(e))
     } finally {
       setSaving(false)
     }
@@ -478,7 +501,7 @@ export function ApTrackingDetail({
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ review: { status: "", note: "" }, resubmitNote: resubmitNote.trim() }),
       })
-      const d = await res.json()
+      const d = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(d?.error ?? "ส่งตรวจใหม่ไม่สำเร็จ")
       const rvOut = (d.review ?? { status: "", note: "" }) as ApReview
       setSavedReview(rvOut); setReview(rvOut); setResubmitNote("")
@@ -489,7 +512,8 @@ export function ApTrackingDetail({
       loadDetail(row.depositCode, () => true)
       swalToast("success", "ส่งตรวจใหม่แล้ว — ใบกลับไปคิวบัญชีตรวจ")
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "ส่งตรวจใหม่ไม่สำเร็จ")
+      swalError(e instanceof TypeError ? "ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่"
+        : e instanceof Error ? e.message : "ส่งตรวจใหม่ไม่สำเร็จ")
     } finally { setResubmitting(false) }
   }
 
@@ -544,11 +568,9 @@ export function ApTrackingDetail({
               <div className={`text-xl font-bold ${NUM}`}>{baht(netShown)}</div>
               {(liveNet != null ? Number(data?.live?.vatRate || 0) > 0 : row.vat) && (
                 <div className={`text-[11px] text-gray-400 ${NUM}`}>
-                  ก่อน VAT {baht(liveNet != null && data?.live?.grandTotal
-                    ? Number(String(data.live.grandTotal).replace(/,/g, "")) : row.amount)}
+                  ก่อน VAT {baht(baseShown)}
                   {" + VAT "}{(liveNet != null ? data?.live?.vatRate : row.vatRate) || "?"}%{" "}
-                  {baht(netShown - (liveNet != null && data?.live?.grandTotal
-                    ? Number(String(data.live.grandTotal).replace(/,/g, "")) : row.amount))}
+                  {baht(netShown - baseShown)}
                 </div>
               )}
               {netStale && (
@@ -584,6 +606,15 @@ export function ApTrackingDetail({
 
         {/* เนื้อหาแท็บ — เลื่อนเฉพาะส่วนนี้ หัวกับปุ่มบันทึกอยู่กับที่ */}
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {loadError && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/40 dark:bg-rose-950/30 dark:text-rose-300">
+              <span>⚠️ {loadError}{loadFailed ? " · ยังบันทึกใบนี้ไม่ได้จนกว่าจะโหลดสำเร็จ" : ""}</span>
+              <button onClick={retryLoad} disabled={loading}
+                className="ml-auto rounded-lg border border-rose-300 bg-white px-2 py-0.5 font-medium hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-transparent dark:hover:bg-rose-900/20">
+                {loading ? "กำลังโหลด…" : "โหลดใหม่"}
+              </button>
+            </div>
+          )}
           {tab === "docs" && (
             <section className="space-y-2">
               <div className="text-xs text-gray-500">
@@ -650,7 +681,7 @@ export function ApTrackingDetail({
                         )
                       })}
                       {depositItems.length === 0 && (
-                        <tr><td colSpan={5} className="px-2 py-6 text-center text-gray-400">ไม่มีรายการสินค้าในระบบ</td></tr>
+                        <tr><td colSpan={5} className="px-2 py-6 text-center text-gray-400">{loadFailed ? "โหลดรายการสินค้าไม่ได้" : "ไม่มีรายการสินค้าในระบบ"}</td></tr>
                       )}
                     </tbody>
                   </table>
@@ -807,7 +838,7 @@ export function ApTrackingDetail({
                             <input value={v} maxLength={AP_NO_MAX} placeholder={f.label} disabled={locked} title={lockTip}
                               onChange={(e) => setNoAt(f.key, i, e.target.value)}
                               className={`min-w-0 flex-1 rounded-lg border px-2 py-1 text-sm disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white/5 ${edited ? "border-amber-400" : "border-gray-200/80 dark:border-white/10"}`} />
-                            <button onClick={() => removeNo(f.key, i)} disabled={locked} title={lockTip ?? `ลบ${f.label}นี้`}
+                            <button onClick={() => removeNo(f.key, i)} disabled={locked} title={lockTip ?? `ลบ${f.label}นี้`} aria-label={`ลบ${f.label}นี้`}
                               className="shrink-0 rounded-lg border border-gray-200/80 px-2 py-1 text-xs text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:bg-rose-900/20">✕</button>
                           </div>
                         ))}
@@ -933,7 +964,7 @@ export function ApTrackingDetail({
                         const d = dueDateOf(b, row.creditTerm)
                         if (d) setSent({ type: "ตามรอบ", date: d })
                       }}
-                      className="rounded-lg border border-gray-200/80 bg-white px-2 py-1 dark:border-white/10 dark:bg-white/5" />
+                      className="rounded-lg border border-gray-200/80 bg-white px-2 py-1 disabled:cursor-not-allowed disabled:opacity-60 dark:border-white/10 dark:bg-white/5" />
                     {baseDate !== row.receivedAt && !locked && (
                       <button onClick={() => {
                         setBaseDate(row.receivedAt)
@@ -1115,7 +1146,7 @@ export function ApTrackingDetail({
                     <input value={v} maxLength={AP_NO_MAX} placeholder="เช่น LAPO26080130" disabled={locked} title={lockTip}
                       onChange={(e) => setNoAt("voucherNos", i, e.target.value)}
                       className={`min-w-0 flex-1 rounded-lg border px-2 py-1 text-sm disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white/5 ${nosChangedKeys.includes("voucherNos") ? "border-amber-400" : "border-gray-200/80 dark:border-white/10"}`} />
-                    <button onClick={() => removeNo("voucherNos", i)} disabled={locked} title={lockTip ?? "ลบเลขนี้"}
+                    <button onClick={() => removeNo("voucherNos", i)} disabled={locked} title={lockTip ?? "ลบเลขนี้"} aria-label="ลบเลข Voucher นี้"
                       className="shrink-0 rounded-lg border border-gray-200/80 px-2 py-1 text-xs text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:bg-rose-900/20">✕</button>
                   </div>
                 ))}
@@ -1171,11 +1202,11 @@ export function ApTrackingDetail({
           const manualBackdated = manual && passConfirm.manualDate < todayICT()
           return (
             <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/30 p-4"
-              onClick={() => setPassConfirm(null)}>
+              onClick={() => { if (!saving) setPassConfirm(null) }}>
               <div className="w-full max-w-sm space-y-3 rounded-2xl border border-gray-200/80 bg-white p-4 shadow-xl dark:border-white/10 dark:bg-[#161a23]"
                 onClick={(e) => e.stopPropagation()}>
                 <div className="font-bold" style={mitr}>{passConfirm.mode === "setPay" ? "📅 กำหนดวันจ่าย" : "✅ ยืนยันผ่าน"} · {row.depositCode}</div>
-                <div className="text-xs text-gray-500">{row.supplier} · <span className={NUM}>{baht(row.netAmount)}</span> บาท</div>
+                <div className="text-xs text-gray-500">{row.supplier} · <span className={NUM}>{baht(netShown)}</span> บาท</div>
 
                 <div className="flex gap-2">
                   {AP_PAY_TYPES.map((t) => (
@@ -1271,8 +1302,8 @@ export function ApTrackingDetail({
                 </div>
 
                 <div className="flex justify-end gap-2">
-                  <button onClick={() => setPassConfirm(null)}
-                    className="rounded-lg border border-gray-200/80 px-3 py-1.5 text-sm hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">
+                  <button onClick={() => setPassConfirm(null)} disabled={saving}
+                    className="rounded-lg border border-gray-200/80 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-40 dark:border-white/10 dark:hover:bg-white/5">
                     ยกเลิก
                   </button>
                   <button disabled={!preview || saving}
@@ -1292,7 +1323,7 @@ export function ApTrackingDetail({
 
         {financeOpen && (
           <ApFinanceRequestDialog onClose={() => setFinanceOpen(false)}
-            items={[{ depositCode: row.depositCode, supplier: row.supplier, amount: row.netAmount,
+            items={[{ depositCode: row.depositCode, supplier: row.supplier, amount: netShown,
               purchaseOrder: row.purchaseOrder, docNos: nos }]} />
         )}
 
@@ -1308,7 +1339,7 @@ export function ApTrackingDetail({
               className="rounded-lg border border-gray-200/80 px-3 py-1.5 text-sm hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">
               ปิด
             </button>
-            <button onClick={requestSave} disabled={!dirty || saving}
+            <button onClick={requestSave} disabled={!dirty || saving || loadFailed}
               className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-40">
               {saving ? "กำลังบันทึก…" : "บันทึก"}
             </button>

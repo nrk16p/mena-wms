@@ -3,6 +3,7 @@
 // ทุกแท็บที่เปิดดูอยู่ส่งสัญญาณทุก 2 นาที → ล็อกกลางใน Mongo ให้ทำงานจริงได้ไม่เกิน 1 รอบต่อ 2 นาที ไม่ว่าเปิดกี่คน
 // ไม่มีใครเปิด = ไม่ sync · cron รายวัน (tire-sync) เรียก force เป็นตัวสำรอง
 import type { Db } from "mongodb"
+import { timingSafeEqual } from "node:crypto"
 import { followNextGarages } from "@/lib/garage-mapping"
 import { fetchOpenJobsFresh, normKey } from "@/lib/atms-board"
 import { DONE_STATUSES } from "@/lib/repair-external"
@@ -67,6 +68,10 @@ export async function runGarageSync(db: Db) {
 /** เรียกแบบ server-to-server ด้วย x-api-key = ATMS_API_KEY (middleware ปล่อยผ่าน · ตรวจซ้ำที่ route) */
 export function hasGarageSyncApiKey(req: Request): boolean {
   const k = req.headers.get("x-api-key")
-  return !!k && !!process.env.ATMS_API_KEY && k === process.env.ATMS_API_KEY
+  const want = process.env.ATMS_API_KEY
+  if (!k || !want) return false
+  // เทียบแบบเวลาคงที่ (เหมือน middleware) กันเดากุญแจจากเวลาตอบ
+  const a = Buffer.from(k), b = Buffer.from(want)
+  return a.length === b.length && timingSafeEqual(a, b)
 }
 export const API_KEY_ACTOR = "ระบบ (API key)"

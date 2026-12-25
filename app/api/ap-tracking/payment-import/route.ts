@@ -55,7 +55,18 @@ export type PaymentResult = {
 
 const WRITE_ACTIONS = new Set<PaymentAction>(["pay", "early", "create", "fillPv", "addPv"])
 
+// ห่อ try/catch — ฐานหมดเวลา/bulkWrite พัง ต้องได้ JSON ข้อความไทย ไม่ใช่หน้า HTML 500
+// (bulkWrite แบบ ordered:false อาจเขียนไปบางใบแล้ว จึงบอกให้เปิดไฟล์ดูผลล่าสุดอีกรอบ — พรีวิวคิดจากฐานจริงเสมอ)
 export async function POST(req: NextRequest) {
+  try {
+    return await importPayment(req)
+  } catch (e) {
+    console.error("[ap-tracking/payment-import] POST failed", e)
+    return NextResponse.json({ error: "นำเข้าไม่สำเร็จ ลองใหม่อีกครั้ง — ถ้ากดยืนยันไปแล้ว ให้เปิดไฟล์อีกรอบเพื่อดูว่าบันทึกไปแล้วกี่ใบ" }, { status: 500 })
+  }
+}
+
+async function importPayment(req: NextRequest) {
   const session = await getServerSession(authOptions)
   if (!canImportPayment(session?.user?.email, session?.user?.employee?.department)) {
     return NextResponse.json({ error: "เฉพาะฝ่ายการเงินหรือฝ่ายบัญชีเท่านั้นที่นำเข้าการจ่ายได้" }, { status: 403 })

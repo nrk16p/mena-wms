@@ -60,7 +60,8 @@ export async function askAtmsAuth(d: SyncAuthError): Promise<{ phpsessid?: strin
         body: JSON.stringify({ username, password }),
       }).catch(() => null)
       const out = await res?.json().catch(() => ({}))
-      if (!res?.ok) { Swal.showValidationMessage(out?.error ?? "เชื่อมบัญชีไม่สำเร็จ ลองใหม่อีกครั้ง"); return false }
+      // showValidationMessage ใส่เป็น HTML — escape ข้อความจากเซิร์ฟเวอร์ก่อน
+      if (!res?.ok) { Swal.showValidationMessage(esc(String(out?.error ?? "เชื่อมบัญชีไม่สำเร็จ ลองใหม่อีกครั้ง"))); return false }
       return true
     },
     ...darkOpts(),
@@ -84,5 +85,12 @@ async function askPhpsessid(): Promise<{ phpsessid: string } | null> {
     inputValidator: (v) => (String(v ?? "").trim() ? null : "วางค่า PHPSESSID"),
     ...darkOpts(),
   })
-  return isConfirmed && value?.trim() ? { phpsessid: value.trim() } : null
+  const sid = cleanPhpsessid(value ?? "")
+  return isConfirmed && sid ? { phpsessid: sid } : null
+}
+
+/** คนมักก๊อปมาทั้ง "PHPSESSID=abc" หรือทั้งบรรทัด Cookie — เก็บเฉพาะค่า session id */
+function cleanPhpsessid(v: string) {
+  const m = v.match(/PHPSESSID=([^;\s]+)/i)
+  return (m ? m[1] : v).trim()
 }

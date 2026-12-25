@@ -81,6 +81,7 @@ export function MultiSelectCombobox({
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); remove(code) }}
+              aria-label={`เอา ${options[code]?.th || code} ออก`}
               className="hover:text-red-500 dark:hover:text-red-400 transition-colors ml-0.5"
             >
               <X size={10} />
@@ -114,6 +115,7 @@ export function MultiSelectCombobox({
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); setOpen(true); setTimeout(() => inputRef.current?.focus(), 0) }}
+            aria-label="ค้นหาเพิ่ม"
             className="ml-auto text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
           >
             <Search size={13} />

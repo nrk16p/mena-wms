@@ -38,16 +38,34 @@ const primaryCls = `${btn} flex-1 border border-[#17793F] bg-[#17793F] font-semi
 const ghostCls = `${btn} border border-[#D5DCD8] bg-white text-[#2B3D32] hover:border-red-300 hover:text-red-700 dark:border-white/10 dark:bg-transparent dark:text-gray-200`
 const docBtn = "font-mono font-semibold text-[#14271C] underline decoration-[#C9D1CC] underline-offset-[3px] hover:decoration-[#17793F] dark:text-white dark:decoration-white/20"
 
+// เวลาไทยเสมอ (เครื่องที่ตั้งโซนเวลาผิดก็เห็นเวลาเดียวกับหน้างาน)
+const TZ = "Asia/Bangkok"
+
 export const hm = (iso: string) => {
   const d = new Date(iso)
-  return isNaN(d.getTime()) ? "" : d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })
+  return isNaN(d.getTime()) ? "" : d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: TZ })
 }
 
 export const dmhm = (iso: string | Date | null | undefined) => {
   if (!iso) return "-"
   const d = new Date(iso)
-  return isNaN(d.getTime()) ? "-" : d.toLocaleString("th-TH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+  return isNaN(d.getTime()) ? "-" : d.toLocaleString("th-TH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: TZ })
 }
+
+/** วันนี้ = แค่เวลา · วันอื่น = วัน/เดือน เวลา (ช่องรอ PR Hub และผลค้นย้อนหลังมีใบข้ามวัน) */
+export const whenText = (iso: string, now: Date) => {
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ""
+  const day = (x: Date) => x.toLocaleDateString("en-CA", { timeZone: TZ })
+  return day(d) === day(now) ? hm(iso) : dmhm(iso)
+}
+
+/** จำนวนอะไหล่: คั่นหลักพัน · ทศนิยมไม่เกิน 3 ตำแหน่ง (กันเลขทศนิยมยาวจากการบวกลบ) */
+export const fmtQty = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? "-" : n.toLocaleString("th-TH", { maximumFractionDigits: 3 }))
+
+/** ข้อความจำนวนบนการ์ด/แผง: "จ่าย/ขอ" เมื่อจ่ายไม่ตรงที่ขอ · ต่อท้าย (ขาด) */
+export const lineQtyText = (l: QItem["lines"][number]) =>
+  `${l.issuedQty != null && l.issuedQty !== l.requestedQty ? `${fmtQty(l.issuedQty)}/` : ""}${fmtQty(l.requestedQty)}${l.short ? " (ขาด)" : ""}`
 
 // ตัวจัดรูปเวลารออยู่ใน lib (ทดสอบได้) — export ต่อให้ไฟล์เดิมที่ import จากที่นี่ใช้ได้เหมือนเดิม
 export { waitText }
@@ -106,7 +124,7 @@ export function ActionBar({ item, st, busy, actions, size = "md" }: { item: QIte
         {leftover > 0 && (
           <label className="flex min-h-8 cursor-pointer items-center gap-2 text-[13px] text-[#14271C] dark:text-gray-200">
             <input type="checkbox" data-testid="return-ok" checked={returnOk} onChange={(e) => setReturnOk(e.target.checked)} className="h-[18px] w-[18px] accent-[#17793F]" />
-            รับของคืนแล้ว ({leftover})
+            รับของคืนแล้ว ({fmtQty(leftover)})
           </label>
         )}
         <button type="button" data-testid="settle" className={primary} disabled={leftover > 0 && !returnOk} onClick={() => actions.settle(item, returnOk)}>
@@ -193,7 +211,7 @@ export function TicketCard({ item, now, busy, actions, column, selected = false,
           {isReturn && <Undo2 size={13} className="shrink-0 self-center text-[#5B3AA8]" aria-label="ใบคืน" />}
           <button type="button" onClick={select} className={`${docBtn} text-[13px]`}>{item.no}</button>
           {item.plate && <span className="truncate text-xs text-[#2B3D32] dark:text-gray-300">{item.plate}</span>}
-          <span className="ml-auto shrink-0 text-xs tabular-nums text-[#4A5A50] dark:text-gray-400">{hm(item.updatedAt)}</span>
+          <span className="ml-auto shrink-0 text-xs tabular-nums text-[#4A5A50] dark:text-gray-400">{whenText(item.updatedAt, now)}</span>
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           {st.atms.code && <span className="text-xs text-[#4A5A50] dark:text-gray-400">{isReturn ? "DD" : "WD"} <span data-testid="wd-code" className="font-mono font-semibold text-[#2B3D32] dark:text-gray-200">{st.atms.code}</span></span>}
@@ -212,11 +230,11 @@ export function TicketCard({ item, now, busy, actions, column, selected = false,
   }
 
   const lines = isReturn
-    ? ret!.lines.map((l) => ({ key: l.lineIndex, name: item.lines[l.lineIndex]?.skuName ?? "?", mr: "", qtyText: `คืน ${l.qty}` }))
+    ? ret!.lines.map((l) => ({ key: l.lineIndex, name: item.lines[l.lineIndex]?.skuName ?? "?", mr: "", qtyText: `คืน ${fmtQty(l.qty)}` }))
     : item.lines.map((l, li) => ({
         key: `${l.skuId}-${li}`, name: l.skuName,
         mr: l.mrItemLabel ? l.mrItemLabel.replace(/^\S*MR\S*\d\s+/i, "").replace(/\s*:\s*\d+$/, "") : "",
-        qtyText: `${l.issuedQty != null && l.issuedQty !== l.requestedQty ? `${l.issuedQty}/` : ""}${l.requestedQty}${l.short ? " (ขาด)" : ""}`,
+        qtyText: lineQtyText(l),
       }))
   const attach = item.attachCount ?? 0
 

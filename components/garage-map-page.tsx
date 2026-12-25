@@ -79,6 +79,8 @@ type Place =
 
 const telOf = (phone: string) => (phone.match(/0\d[\d-]{7,}/) ?? [""])[0].replace(/-/g, "")
 const fmtKm = (n: number) => (n < 10 ? n.toFixed(1) : Math.round(n).toString())
+/** tooltip ของ Leaflet ใส่ข้อความเป็น HTML — ชื่ออู่มาจากคนพิมพ์ (เพิ่มอู่เอง/AVL) ต้อง escape ก่อน */
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!))
 
 export function GarageMapPage() {
   const mobile = useIsMobile()
@@ -131,21 +133,26 @@ export function GarageMapPage() {
     [chips],
   )
 
+  // กดชิปงาน/เปลี่ยนจุดรัว ๆ → คำตอบเก่าที่มาช้ากว่าห้ามทับคำตอบล่าสุด
+  const searchSeqRef = useRef(0)
   const search = useCallback(async (input: string, codeList: string[]) => {
+    const seq = ++searchSeqRef.current
     setLoading(true); setErr("")
     try {
       const qs = new URLSearchParams()
       if (input) qs.set("at", input)
       if (codeList.length) qs.set("codes", codeList.join(","))
       const r = await fetch(`/api/vendors/map?${qs}`)
-      const j = await r.json()
-      if (!r.ok) throw new Error(j.error ?? "โหลดรายชื่ออู่ไม่ได้ ลองใหม่อีกครั้ง")
+      const j = await r.json().catch(() => ({}))
+      if (seq !== searchSeqRef.current) return
+      if (!r.ok || !Array.isArray(j.items)) throw new Error(j.error ?? "โหลดรายชื่ออู่ไม่ได้ ลองใหม่อีกครั้ง")
       if (input && !j.origin) throw new Error("อ่านลิงก์นี้ไม่ออก ลองวางพิกัด หรือแตะจุดบนแผนที่เอง")
       setRes(j)
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
+      if (seq !== searchSeqRef.current) return
+      setErr(e instanceof Error && e.message ? e.message : "โหลดรายชื่ออู่ไม่ได้ ลองใหม่อีกครั้ง")
     } finally {
-      setLoading(false)
+      if (seq === searchSeqRef.current) setLoading(false)
     }
   }, [])
 
@@ -159,8 +166,9 @@ export function GarageMapPage() {
     return m
   }, [cars])
   const carsLost = useMemo(() => cars.filter((c) => !c.matched), [cars])
-  // เปลี่ยนชิปงานแล้วค้นใหม่ทันที ไม่ต้องกดปุ่ม
-  useEffect(() => { void search(at, codes) /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [codes])
+  // เปลี่ยนชิปงานแล้วค้นใหม่ทันที ไม่ต้องกดปุ่ม (รอบแรกตอนเปิดหน้าก็มาจากตัวนี้)
+  // eslint-disable-next-line react-hooks/set-state-in-effect, react-hooks/exhaustive-deps -- ดึงข้อมูลจาก API เมื่อชิปงานเปลี่ยนเท่านั้น
+  useEffect(() => { void search(at, codes) }, [codes])
 
   /** ตั้งจุดรถเสียจากสิ่งที่ผู้ใช้เลือกในช่องค้นหา */
   const choosePlace = useCallback(async (p: Place) => {
@@ -188,17 +196,17 @@ export function GarageMapPage() {
 
   // ตัวจัดการคลิกแผนที่ผูกไว้ครั้งเดียว จึงอ่านฟังก์ชันล่าสุดผ่าน ref
   const choosePlaceRef = useRef(choosePlace)
-  choosePlaceRef.current = choosePlace
+  useEffect(() => { choosePlaceRef.current = choosePlace }, [choosePlace])
 
   // เปิดจากหน้าสรุปรายจังหวัด (?area=จังหวัด) → ตั้งพื้นที่ให้เลย ไม่ต้องพิมพ์ซ้ำ
   useEffect(() => {
     const qs = new URLSearchParams(window.location.search)
     const to = qs.get("to")
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- อ่านค่าจาก URL ครั้งเดียวตอนเปิดหน้า (ฝั่ง server ไม่มี window)
     if (to) setDest(to)
     const area = qs.get("area")
+    // ไม่มี ?area= → ไม่ต้องค้นซ้ำ effect ของชิปงานด้านบนโหลดรอบแรกให้แล้ว (เดิมยิงซ้ำ 2 รอบตอนเปิดหน้า)
     if (area) void choosePlaceRef.current({ kind: "area", label: `จ.${area}`, province: area, district: "" })
-    else void search("", [])
-    /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [])
 
   const clearPlace = () => { setPlace(null); setAt(""); void search("", codes) }
@@ -257,7 +265,8 @@ export function GarageMapPage() {
   const noGeo = items.filter((g) => !g.geo)
   // โหมดรถซ่อมอยู่ต้องเห็นครบทุกอู่ที่มีรถ แม้อู่จะยังไม่มีพิกัด — ต่อท้ายรายการ (เลขลำดับหมุดยังตรงกัน)
   const cards = repairOnly ? [...shown, ...noGeo] : shown
-  shownRef.current = shown
+  // ต้องประกาศก่อน effect วาดหมุด — effect รันตามลำดับ ตัววาดจึงเห็นรายการล่าสุดเสมอ
+  useEffect(() => { shownRef.current = shown })
 
   // ── วาดหมุดอู่ทุกครั้งที่รายการเปลี่ยน
   useEffect(() => {
@@ -275,7 +284,7 @@ export function GarageMapPage() {
         if (i >= 60 && !carsBy.has(g.name)) return
         const m = L.marker([g.geo!.lat, g.geo!.lng], { icon: garageIcon(L, g, i + 1, false, carsBy.get(g.name)?.length ?? 0), zIndexOffset: 1000 - i })
           .addTo(map)
-          .bindTooltip(`${i + 1}. ${g.name}`, { direction: "top", offset: [0, -14] })
+          .bindTooltip(`${i + 1}. ${esc(g.name)}`, { direction: "top", offset: [0, -14] })
         m.on("click", () => {
           setActive(g.name)
           // มีจุดรถเสีย → แตะหมุดอู่ไหน วาดเส้นทางไปอู่นั้นเลย
@@ -334,8 +343,8 @@ export function GarageMapPage() {
         toLat: String(g.geo.lat), toLng: String(g.geo.lng),
       })
       const r = await fetch(`/api/vendors/map/route-line?${qs}`)
-      const j = await r.json()
-      if (!r.ok) throw new Error("วาดเส้นทางไม่ได้ตอนนี้ ดูระยะในใบรายการแทนได้")
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok || !Array.isArray(j.line)) throw new Error("วาดเส้นทางไม่ได้ตอนนี้ ดูระยะในใบรายการแทนได้")
       const L = (await import("leaflet")).default
       if (seq !== routeSeqRef.current) return
       routeRef.current?.remove()
@@ -378,7 +387,7 @@ export function GarageMapPage() {
           html: `<div style="transform:translate(-50%,-100%);display:inline-flex;align-items:center;gap:4px;white-space:nowrap;background:${C.navy};color:#fff;border:2px solid #fff;border-radius:999px;padding:3px 10px 3px 8px;font:600 12px ${DISPLAY};box-shadow:0 4px 12px rgba(0,0,0,.3)">🏁 ปลายทาง</div>`,
           iconSize: [0, 0], iconAnchor: [0, 0],
         }),
-      }).addTo(map).bindTooltip(destGarage.name, { direction: "top", offset: [0, -30] })
+      }).addTo(map).bindTooltip(esc(destGarage.name), { direction: "top", offset: [0, -30] })
     })()
   }, [destGarage])
 
@@ -421,12 +430,16 @@ export function GarageMapPage() {
   const saveLocation = async (vendor: string) => {
     const input = window.prompt(`วางลิงก์ Google Maps หรือพิกัดของ "${vendor}"\n(เช่น 13.72451, 100.78032)`)
     if (!input) return
-    const r = await fetch("/api/vendors/map/location", {
-      method: "PATCH", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ vendor, at: input }),
-    })
-    const j = await r.json()
-    if (!r.ok) { void swalError(j.error ?? "บันทึกไม่สำเร็จ"); return }
+    try {
+      const r = await fetch("/api/vendors/map/location", {
+        method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ vendor, at: input }),
+      })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) { void swalError(j.error ?? "บันทึกพิกัดไม่สำเร็จ ลองใหม่อีกครั้ง"); return }
+    } catch {
+      void swalError("บันทึกพิกัดไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่"); return
+    }
     void swalToast("success", `บันทึกพิกัด ${vendor} แล้ว`)
     void search(at, codes)
   }
@@ -435,9 +448,13 @@ export function GarageMapPage() {
     if (!g.manualId) return
     const ok = await swalConfirm(`ลบ "${g.name}" ออกจากแผนที่?`, "ลบเฉพาะอู่ที่เพิ่มเองในหน้านี้ ไม่กระทบ AVL หรือ ATMS")
     if (!ok.isConfirmed) return
-    const r = await fetch(`/api/vendors/map/manual?id=${encodeURIComponent(g.manualId)}`, { method: "DELETE" })
-    const j = await r.json().catch(() => ({}))
-    if (!r.ok) { void swalError(j.error ?? "ลบไม่สำเร็จ"); return }
+    try {
+      const r = await fetch(`/api/vendors/map/manual?id=${encodeURIComponent(g.manualId)}`, { method: "DELETE" })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) { void swalError(j.error ?? "ลบไม่สำเร็จ ลองใหม่อีกครั้ง"); return }
+    } catch {
+      void swalError("ลบไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่"); return
+    }
     void swalToast("success", `ลบ ${g.name} แล้ว`)
     void search(at, codes)
   }
@@ -733,7 +750,7 @@ function GarageCard({ g, rank, active, chips, cars, carsOpen, hasOrigin, routing
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 5 }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
           <div style={{ flex: 1, minWidth: 0, fontFamily: DISPLAY, fontSize: 14.5, fontWeight: 600, lineHeight: 1.3 }}>{g.name}</div>
-          <button aria-label="ตัวเลือกเพิ่มเติม" onClick={(e) => { e.stopPropagation(); setMenu((v) => !v) }}
+          <button aria-label="ตัวเลือกเพิ่มเติม" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu((v) => !v) }}
             style={{ border: 0, background: menu ? C.brandSoft : "none", borderRadius: 8, width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: C.muted, flexShrink: 0 }}>
             <MoreHorizontal size={16} />
           </button>
@@ -784,7 +801,11 @@ function GarageCard({ g, rank, active, chips, cars, carsOpen, hasOrigin, routing
           )}
           {g.source === "avl" && <MenuItem onClick={() => { onHistory(); setMenu(false) }} icon={<History size={14} />}>ดูประวัติการซ่อม</MenuItem>}
           {g.phone && (
-            <MenuItem onClick={() => { void navigator.clipboard.writeText(g.phone); setCopied(true); setTimeout(() => { setCopied(false); setMenu(false) }, 900) }}
+            <MenuItem onClick={() => {
+              navigator.clipboard.writeText(g.phone)
+                .then(() => { setCopied(true); setTimeout(() => { setCopied(false); setMenu(false) }, 900) })
+                .catch(() => void swalError(`คัดลอกไม่ได้ เบอร์คือ ${g.phone}`))
+            }}
               icon={copied ? <Check size={14} color={C.mintText} /> : <Copy size={14} />}>
               {copied ? "คัดลอกแล้ว" : "คัดลอกเบอร์"}
             </MenuItem>
@@ -1008,7 +1029,7 @@ function DestPicker({ garages, dest, destGarage, hasOrigin, route, routing, onPi
           style={{ position: "absolute", zIndex: 600, top: "calc(100% + 6px)", left: 0, right: 0, maxHeight: 320, overflowY: "auto", background: "#fff", border: `1px solid ${C.line}`, borderRadius: 14, boxShadow: "0 16px 32px -14px rgba(15,39,72,.4)", padding: 4 }}>
           {!q.trim() && <div style={{ padding: "6px 10px 4px", fontSize: 11.5, color: C.muted }}>{hasOrigin ? "เรียงจากใกล้จุดรถเสียไปไกล" : "อู่ทั้งหมด"} · พิมพ์เพื่อค้นจาก {garages.length} อู่</div>}
           {hits.length === 0
-            ? <div style={{ padding: "10px 12px", fontSize: 13, color: C.muted }}>ไม่เจออู่ “{q}” ลองพิมพ์สั้นลง</div>
+            ? <div style={{ padding: "10px 12px", fontSize: 13, color: C.muted }}>{q.trim() ? <>ไม่เจออู่ “{q}” ลองพิมพ์สั้นลง</> : "ยังไม่มีรายชื่ออู่ รอโหลดสักครู่"}</div>
             : hits.map((g, i) => {
                 const ok = !!g.geo
                 const where = [g.address?.district && `อ.${g.address.district}`, g.address?.province && `จ.${g.address.province}`].filter(Boolean).join(" ")

@@ -181,7 +181,8 @@ export function ApDocTemplateShareDialog({
         downloadBlob(await blobP, filename)
         swalToast("info", "คัดลอกไม่ได้ในเบราว์เซอร์นี้ — ดาวน์โหลดเป็นไฟล์ PNG ให้แทน")
       } catch (e2) {
-        swalToast("error", `สร้างรูปไม่สำเร็จ: ${e2 instanceof Error ? e2.message : e2}`)
+        console.warn("capture image failed", e2)
+        swalToast("error", "สร้างรูปไม่สำเร็จ ลองกดใหม่อีกครั้ง")
       }
     } finally {
       setBusy("")
@@ -194,7 +195,8 @@ export function ApDocTemplateShareDialog({
     try {
       downloadBlob(await capture(), filename)
     } catch (e) {
-      swalToast("error", `สร้างรูปไม่สำเร็จ: ${e instanceof Error ? e.message : e}`)
+      console.warn("capture image failed", e)
+      swalToast("error", "สร้างรูปไม่สำเร็จ ลองกดใหม่อีกครั้ง")
     } finally {
       setBusy("")
     }
@@ -228,7 +230,7 @@ export function ApDocTemplateShareDialog({
         <div className="space-y-2 border-t border-gray-100 px-5 py-3 dark:border-white/10">
           {gaps.length > 0 && (
             <div className="text-[11px] text-amber-700 dark:text-amber-400">
-              ยังไม่ได้ตั้ง {gaps.join(", ")} — บรรทัดเหล่านี้จะไม่อยู่บนรูป (ตั้งค่าที่ AP_BILLING_INFO ใน lib/ap-doc-template.ts)
+              ยังไม่ได้ตั้ง {gaps.join(", ")} — บรรทัดเหล่านี้จะไม่อยู่บนรูป แจ้งผู้ดูแลระบบให้ตั้งให้
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2">

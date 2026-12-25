@@ -5,6 +5,9 @@ import { normStatus } from "@/lib/tire"
 const DB   = process.env.MONGO_DB ?? "master_data"
 const COLL = "tire_stock"
 
+// คำค้นที่มีวงเล็บ / จุด / เครื่องหมาย + เช่น "11R22.5" หรือ "PR(1)" ต้องค้นแบบตัวอักษรตรงๆ — ไม่งั้น Mongo ตีเป็น regex แล้ว 500
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 // GET /api/tire-stock?branch=latkrabang&q=...&status=...&prCode=...&dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD&serials=a,b,c&limit=200
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl
@@ -15,7 +18,8 @@ export async function GET(req: NextRequest) {
   const dateFrom = searchParams.get("dateFrom")?.trim() ?? ""
   const dateTo   = searchParams.get("dateTo")?.trim()   ?? ""
   const serials  = searchParams.get("serials")?.split(",").map((s) => s.trim()).filter(Boolean) ?? []
-  const limit    = Math.min(parseInt(searchParams.get("limit") ?? "500"), 2000)
+  const limitRaw = parseInt(searchParams.get("limit") ?? "500", 10)
+  const limit    = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 2000) : 500
 
   const client = await clientPromise
   const col    = client.db(DB).collection(COLL)
@@ -24,7 +28,7 @@ export async function GET(req: NextRequest) {
   const filter: Record<string, any> = {}
   if (branch) filter.branch = branch
   if (status) filter.status = status
-  if (prCode) filter.prCode = { $regex: prCode, $options: "i" }
+  if (prCode) filter.prCode = { $regex: escapeRe(prCode), $options: "i" }
   if (dateFrom || dateTo) {
     filter.depositDate = {}
     if (dateFrom) filter.depositDate.$gte = dateFrom
@@ -32,15 +36,16 @@ export async function GET(req: NextRequest) {
   }
   if (serials.length > 0) filter.serialNo = { $in: serials }
   if (q) {
+    const re = escapeRe(q)
     filter["$or"] = [
-      { prCode:      { $regex: q, $options: "i" } },
-      { ddCode:      { $regex: q, $options: "i" } },
-      { productCode: { $regex: q, $options: "i" } },
-      { productName: { $regex: q, $options: "i" } },
-      { serialNo:    { $regex: q, $options: "i" } },
-      { brand:       { $regex: q, $options: "i" } },
-      { tireSize:    { $regex: q, $options: "i" } },
-      { tireModel:   { $regex: q, $options: "i" } },
+      { prCode:      { $regex: re, $options: "i" } },
+      { ddCode:      { $regex: re, $options: "i" } },
+      { productCode: { $regex: re, $options: "i" } },
+      { productName: { $regex: re, $options: "i" } },
+      { serialNo:    { $regex: re, $options: "i" } },
+      { brand:       { $regex: re, $options: "i" } },
+      { tireSize:    { $regex: re, $options: "i" } },
+      { tireModel:   { $regex: re, $options: "i" } },
     ]
   }
 
@@ -55,9 +60,12 @@ export async function GET(req: NextRequest) {
 
 // POST /api/tire-stock — add new tire stock record
 export async function POST(req: NextRequest) {
-  const body = await req.json()
-  if (!body.branch?.trim())   return NextResponse.json({ error: "branch is required" }, { status: 400 })
-  if (!body.serialNo?.trim()) return NextResponse.json({ error: "กรุณาระบุ Serial No" }, { status: 400 })
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const body: any = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
+  if (typeof body.branch !== "string" || !body.branch.trim()) return NextResponse.json({ error: "branch is required" }, { status: 400 })
+  body.serialNo = String(body.serialNo ?? "")
+  if (!body.serialNo.trim()) return NextResponse.json({ error: "กรุณาระบุ Serial No" }, { status: 400 })
 
   const client = await clientPromise
   const col    = client.db(DB).collection(COLL)

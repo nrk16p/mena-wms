@@ -28,8 +28,9 @@ export function ApDashboardPage() {
     setLoading(true)
     try {
       const res = await fetch("/api/ap-tracking/dashboard", { cache: "no-store" })
-      const d = await res.json()
-      if (!res.ok) throw new Error(d?.error ?? "โหลดข้อมูลไม่สำเร็จ")
+      // เซิร์ฟเวอร์ล่ม/หมดเวลาอาจตอบเป็น HTML — อย่าให้ข้อความ "Unexpected token" หลุดถึงผู้ใช้
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d?.error ?? "โหลดข้อมูลไม่สำเร็จ ลองกดรีเฟรชอีกครั้ง")
       setEntries(d.entries ?? [])
       setDataAsOf(d.dataAsOf ?? "")
     } catch (e) {
@@ -103,13 +104,13 @@ export function ApDashboardPage() {
           </div>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <select value={ym} onChange={(e) => setYm(e.target.value)}
+          <select value={ym} onChange={(e) => setYm(e.target.value)} aria-label="เลือกเดือน"
             className="rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-sm dark:border-white/10 dark:bg-white/5">
             <option value="">ทุกเดือน</option>
             {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
           </select>
-          <button onClick={load} aria-label="รีเฟรช"
-            className="rounded-lg border border-gray-200 p-2 hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">
+          <button onClick={load} disabled={loading} aria-label="รีเฟรช" title="รีเฟรช"
+            className="rounded-lg border border-gray-200 p-2 hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5">
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </button>
         </div>
@@ -195,7 +196,7 @@ export function ApDashboardPage() {
               </tr>
             )}
             {!loading && byWh.length === 0 && (
-              <tr><td colSpan={AP_STAGES.length + 2} className="px-3 py-16 text-center text-gray-400">ไม่มีข้อมูล</td></tr>
+              <tr><td colSpan={AP_STAGES.length + 2} className="px-3 py-16 text-center text-gray-400">ยังไม่มีรายการ</td></tr>
             )}
           </tbody>
         </table>
@@ -215,7 +216,7 @@ export function ApDashboardPage() {
           <div className="space-y-1.5">
             {byMonth.map(([m, row]) => (
               <div key={m} className="flex items-center gap-2">
-                <button onClick={() => setYm(ym === m ? "" : m)}
+                <button onClick={() => setYm(ym === m ? "" : m)} aria-pressed={ym === m}
                   className={`w-14 shrink-0 text-left text-xs ${ym === m ? "font-bold text-[#14271C] dark:text-white" : "text-gray-500 hover:underline dark:text-gray-400"}`}>
                   {monthLabel(m)}
                 </button>

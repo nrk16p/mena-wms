@@ -87,13 +87,15 @@ export async function GET(req: NextRequest) {
   if (dept && (myScope.all || canUseDept(myScope, dept))) filter.dept = dept
 
   if (q) {
+    // escape อักขระพิเศษ — พิมพ์ ( + * [ ในช่องค้นหาแล้ว Mongo ไม่ error ทั้งหน้า
+    const rx = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     and.push({ $or: [
-      { title:     { $regex: q, $options: "i" } },
-      { detail:    { $regex: q, $options: "i" } },
-      { note:      { $regex: q, $options: "i" } },
-      { prCode:    { $regex: q, $options: "i" } },
-      { requester: { $regex: q, $options: "i" } },
-      { acceptedBy:{ $regex: q, $options: "i" } },
+      { title:     { $regex: rx, $options: "i" } },
+      { detail:    { $regex: rx, $options: "i" } },
+      { note:      { $regex: rx, $options: "i" } },
+      { prCode:    { $regex: rx, $options: "i" } },
+      { requester: { $regex: rx, $options: "i" } },
+      { acceptedBy:{ $regex: rx, $options: "i" } },
     ]})
   }
   if (and.length) filter.$and = and

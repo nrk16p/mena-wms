@@ -36,11 +36,15 @@ export async function PATCH(req: NextRequest) {
     }
 
     const at = new Date().toISOString()
-    await (await clientPromise).db(DB).collection("vendor_approval").updateOne(
+    const r = await (await clientPromise).db(DB).collection("vendor_approval").updateOne(
       { vendor },
       { $set: { location: { lat: p.lat, lng: p.lng, mapUrl: isShortMapLink(input) ? input : "", address: "", by: name, at } } },
       { upsert: false },
     )
+    // upsert: false — อู่ที่ยังไม่มีในรายชื่อ AVL จะไม่ถูกบันทึก ต้องบอกผู้ใช้ตรง ๆ ไม่ใช่ตอบว่าสำเร็จ
+    if (!r.matchedCount) {
+      return NextResponse.json({ error: `ไม่พบ "${vendor}" ในรายชื่อ AVL จึงบันทึกพิกัดไม่ได้` }, { status: 404 })
+    }
     clearGarageCache()
     return NextResponse.json({ ok: true, location: p })
   } catch (e) {

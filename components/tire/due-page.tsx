@@ -10,7 +10,7 @@
 // ตัวเลขทั้งหน้ามาจาก snapshot `tire_distance` ที่คำนวณรอบกลางคืน (ดู lib/tire-distance.ts)
 // ไม่ได้คำนวณสดตอนเปิดหน้า — ปุ่ม "คำนวณระยะทาง GPS ใหม่" มีไว้สำหรับตอนเพิ่งแก้ระยะกำหนดที่ /tire/master
 
-import React, { useCallback, useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useSession } from "next-auth/react"
 import {
@@ -188,6 +188,9 @@ export function TireDuePage({ branchFilter, onOpenVehicle }: {
   const [group, setGroup]     = useState("alert")
   const [unit, setUnit]       = useState<"head" | "trailer" | "all">("all")
   const [q, setQ]             = useState("")
+  // คำค้นที่ใช้จริง — รอพิมพ์เสร็จ 300ms ค่อยยิง ไม่ยิงทุกตัวอักษร
+  const [query, setQuery]     = useState("")
+  const [loadError, setLoadError] = useState(false)
   const [view, setView]       = useState<"vehicle" | "tire" | "dashboard">("vehicle")
   // บันทึกไว้ว่าใครกดเลื่อน — ยางที่ถูกเลื่อนซ้ำ ๆ ต้องตามตัวคนตัดสินใจได้
   const { data: session } = useSession()
@@ -195,25 +198,41 @@ export function TireDuePage({ branchFilter, onOpenVehicle }: {
     .filter(Boolean).join(" ") || session?.user?.employee?.username || session?.user?.email || ""
   const [opened, setOpened]   = useState<Set<string>>(new Set())
 
+  useEffect(() => {
+    if (q.trim() === query) return
+    const t = setTimeout(() => setQuery(q.trim()), 300)
+    return () => clearTimeout(t)
+  }, [q, query])
+
+  // กดสลับกลุ่ม/พิมพ์ค้นหาเร็ว ๆ → ผลรอบเก่าที่ตอบช้าห้ามทับรอบล่าสุด
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     setLoading(true)
     const qs = new URLSearchParams({ group })
     if (branchFilter) qs.set("branch", branchFilter)
     if (unit !== "all") qs.set("unit", unit)
-    if (q) qs.set("q", q)
+    if (query) qs.set("q", query)
     try {
-      const d = await fetch(`/api/tire-due?${qs}`).then((r) => r.json())
+      const res = await fetch(`/api/tire-due?${qs}`)
+      if (!res.ok) throw new Error(String(res.status))
+      const d = await res.json()
+      if (seq !== loadSeq.current) return
+      setLoadError(false)
       setRows(Array.isArray(d.items) ? d.items : [])
       setSummary(d.summary ?? {})
       setVehicles(d.vehicles ?? { over: 0, due: 0, warn: 0, alert: 0 })
       setMeta({ computedAt: d.computedAt ?? null, dataThrough: d.dataThrough ?? null, atms: Array.isArray(d.atms) ? d.atms : [] })
     } catch {
+      if (seq !== loadSeq.current) return
       setRows([])
+      setLoadError(true)
     } finally {
-      setLoading(false)
+      if (seq === loadSeq.current) setLoading(false)
     }
-  }, [branchFilter, group, unit, q])
+  }, [branchFilter, group, unit, query])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดรายการจาก API เมื่อตัวกรองเปลี่ยน
   useEffect(() => { load() }, [load])
 
   async function recalc() {
@@ -225,12 +244,13 @@ export function TireDuePage({ branchFilter, onOpenVehicle }: {
     setBusy(true)
     try {
       const res = await fetch("/api/tire-due", { method: "POST" })
-      const d   = await res.json()
-      if (!res.ok) throw new Error(d.error ?? "คำนวณไม่สำเร็จ")
+      // หมดเวลา/เซิร์ฟเวอร์ล่มจะได้หน้า HTML ไม่ใช่ JSON — อย่าโชว์ error ภาษาเครื่อง
+      const d   = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d.error ?? "คำนวณไม่สำเร็จ ลองใหม่อีกครั้ง")
       swalToast("success", `คำนวณเสร็จ ${fmtNum(d.computed)} เส้น`)
       await load()
     } catch (e) {
-      swalError((e as Error).message)
+      swalError(e instanceof TypeError ? "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง" : (e as Error).message)
     } finally {
       setBusy(false)
     }
@@ -293,17 +313,42 @@ export function TireDuePage({ branchFilter, onOpenVehicle }: {
     return value ? Number(value) : null
   }
 
+  // PATCH ที่ /api/tire-due — คืน body เมื่อสำเร็จ, null เมื่อพัง (แจ้งผู้ใช้ให้แล้ว)
+  // กันกดซ้ำระหว่างรอ: ปุ่มอยู่ในเมนู/ไอคอน ไม่มีสถานะ disabled ของตัวเอง
+  const patching = useRef(false)
+  async function patchDue(url: string, body: Record<string, unknown>) {
+    if (patching.current) return null
+    patching.current = true
+    try {
+      const res = await fetch(url, {
+        method:  "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify(body),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) { swalError(d.error ?? "บันทึกไม่สำเร็จ"); return null }
+      return d
+    } catch {
+      swalError("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง")
+      return null
+    } finally {
+      patching.current = false
+    }
+  }
+
   // พักทั้งคัน — ถามยืนยันก่อนเพราะกระทบยางหลายเส้นพร้อมกัน
   // รับเรื่อง = มีคนรับไปดำเนินการแล้ว (ยางยังไม่ได้เปลี่ยน จึงยังนับอยู่ในที่ต้องจัดการ)
   async function acceptVehicle(g: VehicleGroup, on: boolean) {
     if (on && !me) { swalError("ไม่ทราบชื่อผู้ใช้ — ลองเข้าสู่ระบบใหม่"); return }
-    const res = await fetch("/api/tire-due", {
-      method:  "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body:    JSON.stringify({ plate: g.plate, branch: g.branch, accept: on, by: me }),
-    })
-    const d = await res.json().catch(() => ({}))
-    if (!res.ok) { swalError(d.error ?? "บันทึกไม่สำเร็จ"); return }
+    if (!on) {
+      const { isConfirmed } = await swalConfirm(
+        `ยกเลิกรับเรื่อง ${g.plate}?`,
+        `ชื่อคนรับเรื่อง${g.acceptedBy ? ` (${g.acceptedBy})` : ""} จะหายจากยางทุกเส้นของคันนี้`,
+      )
+      if (!isConfirmed) return
+    }
+    const d = await patchDue("/api/tire-due", { plate: g.plate, branch: g.branch, accept: on, by: me })
+    if (!d) return
     swalToast("success", on ? `รับเรื่อง ${g.plate} แล้ว (${fmtNum(d.tires)} เส้น)` : `ยกเลิกรับเรื่อง ${g.plate}`)
     load()
   }
@@ -320,48 +365,54 @@ export function TireDuePage({ branchFilter, onOpenVehicle }: {
       gLabel,
       scope,
       unit === "head" ? "เฉพาะหัว" : unit === "trailer" ? "เฉพาะหาง" : null,
-      q ? `ค้นหา "${q}"` : null,
+      query ? `ค้นหา "${query}"` : null,
       ...colFilter.describe(),
     ].filter(Boolean).join(" · ")
 
-    const n = await downloadExcelTable({
-      fileName:  `ยางถึงกำหนดเปลี่ยน_${scope}_${bkkToday()}.xlsx`,
-      sheetName: "ยางถึงกำหนดเปลี่ยน",
-      title:     `ยางถึงกำหนดเปลี่ยน — ${scope}`,
-      subtitle:  `${filters} · ${fmtNum(ordered.length)} เส้น จากรถ ${fmtNum(new Set(ordered.map((r) => r.plate)).size)} คัน` +
-                 ` · ข้อมูลระยะถึง ${fmtDateOnly(meta.dataThrough)} · ส่งออก ${fmtDateOnly(new Date().toISOString())} โดยระบบ MENA WMS`,
-      freezeCols: 3,
-      columns: EXPORT_COLS,
-      rows: ordered.map((r) => {
-        const snoozedOn = !!r.snoozedUntil && new Date(r.snoozedUntil) > new Date()
-        return {
-          tone: r.level === "over" ? "danger" as const : r.level === "due" ? "warn" as const : undefined,
-          ink:  { level: LEVEL_INK[r.level] },
-          cells: {
-            branch:   branchLabel(r.branch),
-            plate:    r.plate,
-            fleetNo:  r.fleetNo || "",
-            fleet:    r.fleet || "",
-            plant:    r.plant || "",
-            type:     r.vehicleType || "",
-            pos:      r.tirePosition,
-            product:  r.product,
-            serial:   r.serialNo,
-            changeIn: xlsDate(r.changeIn),
-            kmUsed:   r.kmUsed || null,
-            spec:     r.specDistance || null,
-            pct:      r.usedPct,
-            level:    DUE_LABEL[r.level],
-            source:   SOURCE_LABEL[r.source],
-            partial:  r.partial ? "ไม่ครบ" : "",
-            acceptBy: r.acceptedBy ?? "",
-            acceptAt: xlsDate(r.acceptedAt),
-            snoozeTo: snoozedOn ? xlsDate(r.snoozedUntil) : null,
-            snoozeBy: snoozedOn ? (r.snoozedBy ?? "") : "",
-          },
-        }
-      }),
-    })
+    let n: number
+    try {
+      n = await downloadExcelTable({
+        fileName:  `ยางถึงกำหนดเปลี่ยน_${scope}_${bkkToday()}.xlsx`,
+        sheetName: "ยางถึงกำหนดเปลี่ยน",
+        title:     `ยางถึงกำหนดเปลี่ยน — ${scope}`,
+        subtitle:  `${filters} · ${fmtNum(ordered.length)} เส้น จากรถ ${fmtNum(new Set(ordered.map((r) => r.plate)).size)} คัน` +
+                   ` · ข้อมูลระยะถึง ${fmtDateOnly(meta.dataThrough)} · ส่งออก ${fmtDateOnly(new Date().toISOString())} โดยระบบ MENA WMS`,
+        freezeCols: 3,
+        columns: EXPORT_COLS,
+        rows: ordered.map((r) => {
+          const snoozedOn = !!r.snoozedUntil && new Date(r.snoozedUntil) > new Date()
+          return {
+            tone: r.level === "over" ? "danger" as const : r.level === "due" ? "warn" as const : undefined,
+            ink:  { level: LEVEL_INK[r.level] },
+            cells: {
+              branch:   branchLabel(r.branch),
+              plate:    r.plate,
+              fleetNo:  r.fleetNo || "",
+              fleet:    r.fleet || "",
+              plant:    r.plant || "",
+              type:     r.vehicleType || "",
+              pos:      r.tirePosition,
+              product:  r.product,
+              serial:   r.serialNo,
+              changeIn: xlsDate(r.changeIn),
+              kmUsed:   r.kmUsed || null,
+              spec:     r.specDistance || null,
+              pct:      r.usedPct,
+              level:    DUE_LABEL[r.level],
+              source:   SOURCE_LABEL[r.source],
+              partial:  r.partial ? "ไม่ครบ" : "",
+              acceptBy: r.acceptedBy ?? "",
+              acceptAt: xlsDate(r.acceptedAt),
+              snoozeTo: snoozedOn ? xlsDate(r.snoozedUntil) : null,
+              snoozeBy: snoozedOn ? (r.snoozedBy ?? "") : "",
+            },
+          }
+        }),
+      })
+    } catch {
+      swalError("สร้างไฟล์ Excel ไม่สำเร็จ ลองใหม่อีกครั้ง")
+      return
+    }
     swalToast("success", `ส่งออก ${fmtNum(n)} รายการ`)
   }
 
@@ -374,13 +425,8 @@ export function TireDuePage({ branchFilter, onOpenVehicle }: {
       )
       if (!days) return
     }
-    const res = await fetch("/api/tire-due", {
-      method:  "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body:    JSON.stringify({ plate: g.plate, branch: g.branch, snooze: on, days, by: me }),
-    })
-    const d = await res.json().catch(() => ({}))
-    if (!res.ok) { swalError(d.error ?? "บันทึกไม่สำเร็จ"); return }
+    const d = await patchDue("/api/tire-due", { plate: g.plate, branch: g.branch, snooze: on, days, by: me })
+    if (!d) return
     swalToast("success", on ? `พัก ${g.plate} ไป ${d.snoozeDays} วัน (${fmtNum(d.tires)} เส้น)` : `เปิดการแจ้งเตือน ${g.plate} อีกครั้ง`)
     load()
   }
@@ -391,13 +437,8 @@ export function TireDuePage({ branchFilter, onOpenVehicle }: {
       days = await askSnoozeDays("พักการแจ้งเตือนยางเส้นนี้", `${row.plate} · ${row.tirePosition}`)
       if (!days) return
     }
-    const res = await fetch(`/api/tire-due/${row._id}`, {
-      method:  "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body:    JSON.stringify({ snooze: on, days, by: me }),
-    })
-    const d = await res.json().catch(() => ({}))
-    if (!res.ok) { swalError("บันทึกไม่สำเร็จ"); return }
+    const d = await patchDue(`/api/tire-due/${row._id}`, { snooze: on, days, by: me })
+    if (!d) return
     swalToast("success", on ? `พักการแจ้งเตือน ${d.snoozeDays} วัน` : "เปิดการแจ้งเตือนอีกครั้ง")
     load()
   }
@@ -563,9 +604,16 @@ export function TireDuePage({ branchFilter, onOpenVehicle }: {
 
         <div className="relative ml-auto min-w-[220px]">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาทะเบียน / เบอร์รถ..." className={inp + " w-full pl-8"} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาทะเบียน / เบอร์รถ..." aria-label="ค้นหาทะเบียนหรือเบอร์รถ" className={inp + " w-full pl-8"} />
         </div>
       </div>
+
+      {loadError && !loading && (
+        <div className="mb-3 rounded-[11px] border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-700 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300" style={fontThai}>
+          โหลดรายการไม่สำเร็จ
+          <button type="button" onClick={load} className="ml-2 font-medium underline underline-offset-4 hover:opacity-80">ลองอีกครั้ง</button>
+        </div>
+      )}
 
       {view === "dashboard" ? (
         <TireDueDashboard

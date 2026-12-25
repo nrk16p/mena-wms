@@ -117,7 +117,7 @@ export function OptionCombobox({
             )
           })}
           {filtered.length === 0 && (
-            <li className="px-3.5 py-6 text-center text-xs text-gray-400">ไม่พบ “{query.trim()}”</li>
+            <li className="px-3.5 py-6 text-center text-xs text-gray-400">{query.trim() ? `ไม่พบ “${query.trim()}”` : "ยังไม่มีตัวเลือก"}</li>
           )}
         </ul>
       )}

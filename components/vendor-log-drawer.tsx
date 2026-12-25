@@ -3,10 +3,10 @@
 // ประวัติการแก้ตารางความสามารถของอู่ 1 ราย — ลิ้นชักฝั่งขวา
 // เปิดจากปุ่มนาฬิกาในคอลัมน์ชื่ออู่ · ดึงข้อมูลตอนเปิดเท่านั้น (ตารางมี 300+ อู่
 // ถ้าโหลดประวัติทุกอู่พร้อมหน้าจะกลายเป็นการยิง DB ทิ้งเปล่าเกือบทั้งหมด)
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { X, History } from "lucide-react"
 import { describeVendorLog, fmtLogAt, type VendorLogRow } from "@/lib/vendor-log"
-import { mitr } from "@/components/vendor-shared"
+import { mitr, readJson, httpError, errText } from "@/components/vendor-shared"
 
 const TONE: Record<string, { dot: string; bg: string }> = {
   tick:   { dot: "#1B8C4B", bg: "#F3FAF5" },
@@ -34,9 +34,9 @@ export function VendorLogDrawer({
     let dead = false
     fetch(`/api/vendors/capability/log?vendor=${encodeURIComponent(vendor)}`)
       .then(async (r) => {
-        const d = await r.json()
-        if (!r.ok) throw new Error(d?.error ?? "อ่านประวัติไม่สำเร็จ")
-        return d as VendorLogRow[]
+        const d = await readJson<VendorLogRow[]>(r)
+        if (!r.ok) throw new Error(httpError(r.status, d?.error, "อ่านประวัติไม่สำเร็จ"))
+        return Array.isArray(d) ? d : []
       })
       .then((d) => {
         if (dead) return
@@ -45,7 +45,7 @@ export function VendorLogDrawer({
       })
       .catch((e) => {
         if (dead) return
-        setRes({ vendor, rows: [], error: e instanceof Error ? e.message : String(e) })
+        setRes({ vendor, rows: [], error: errText(e) })
       })
     return () => { dead = true }
     // onLoaded เป็น callback ของ parent — ไม่ใส่ใน deps จะได้ไม่ยิงซ้ำทุก render
@@ -57,21 +57,25 @@ export function VendorLogDrawer({
   const error = ready ? res.error : ""
   const loading = !!vendor && !ready
 
+  // ปิดแล้วล้างผลเก่าทิ้ง — เปิดอู่เดิมซ้ำหลังเพิ่งติ๊ก จะได้ไม่เห็นประวัติชุดก่อนค้างอยู่
+  const close = useCallback(() => { setRes(null); onClose() }, [onClose])
+
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose()
+    if (!vendor) return
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && close()
     window.addEventListener("keydown", esc)
     return () => window.removeEventListener("keydown", esc)
-  }, [onClose])
+  }, [close, vendor])
 
   if (!vendor) return null
 
   return (
     <>
       <div
-        onClick={onClose}
+        onClick={close}
         style={{ position: "fixed", inset: 0, background: "rgba(17,24,39,.35)", zIndex: 60 }}
       />
-      <aside style={{
+      <aside role="dialog" aria-modal="true" aria-label={`ประวัติการแก้ ${vendor}`} style={{
         ...mitr,
         position: "fixed", top: 0, right: 0, bottom: 0, width: "min(460px, 100vw)",
         background: "#fff", zIndex: 61, boxShadow: "-8px 0 28px rgba(0,0,0,.12)",
@@ -86,7 +90,7 @@ export function VendorLogDrawer({
             <div style={{ fontSize: 14, fontWeight: 700, color: "#111827" }}>ประวัติการแก้</div>
             <div style={{ fontSize: 12, color: "#6B7280", wordBreak: "break-word" }}>{vendor}</div>
           </div>
-          <button onClick={onClose} aria-label="ปิด"
+          <button type="button" onClick={close} aria-label="ปิด"
             style={{ border: "none", background: "transparent", cursor: "pointer", color: "#6B7280", padding: 4 }}>
             <X size={18} />
           </button>

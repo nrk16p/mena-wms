@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { ArrowLeft, ChevronRight, Trash2, Loader2 } from "lucide-react"
@@ -28,6 +28,8 @@ const labelCls = "mb-1.5 block text-[13px] font-medium text-gray-700 dark:text-g
 const LATKRABANG = 4
 // "LBMR26100001 อู่ใน-CM-ระบบไฟ : 257041" → "อู่ใน-CM-ระบบไฟ" (ตัดเลข MR หน้า กับ id ท้าย)
 const mrItemName = (label: string) => label.replace(/^\S*MR\S*\d\s+/i, "").replace(/\s*:\s*\d+$/, "")
+// เน็ตหลุด/เซิร์ฟเวอร์ไม่ตอบ fetch โยน TypeError ภาษาอังกฤษ ("Failed to fetch") → แปลงเป็นข้อความไทย
+const errText = (e: unknown, fallback: string) => (e instanceof TypeError ? "เชื่อมต่อระบบไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่" : e instanceof Error ? e.message : fallback)
 
 /**
  * ฟอร์มยื่นคำขอเบิก · หน้าเต็ม (/store-withdraw/new) หรือฝังใน Dialog (onDone/onCancel)
@@ -66,16 +68,18 @@ export function RequestForm({ onDone, onCancel, backHref = "/store-withdraw" }: 
   const [docOpen, setDocOpen] = useState(false)   // อ้างอิง PR/PO/DD พับไว้ (ไม่บังคับ)
   const [tried, setTried] = useState(false)       // กดยื่นแล้วอย่างน้อยครั้งหนึ่ง → ขึ้นกรอบแดงช่องที่ยังขาด
   const [busy, setBusy] = useState(false)
+  const sending = useRef(false)   // กันกดยื่นซ้ำรัว ๆ ก่อนปุ่มเปลี่ยนเป็น disabled
 
   useEffect(() => {
     const ctl = new AbortController()
     fetch("/api/store-withdraw/options", { signal: ctl.signal })
       .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "โหลดรายการคลังไม่สำเร็จ"); return j })
       .then((j: { inventories: Opt[]; pickTos: Opt[] }) => {
-        setInvs(j.inventories); setPicks(j.pickTos)
-        setInventoryId(j.inventories.find((o) => o.id === LATKRABANG)?.id ?? j.inventories[0]?.id ?? "")
+        const inv = j.inventories ?? []
+        setInvs(inv); setPicks(j.pickTos ?? [])
+        setInventoryId(inv.find((o) => o.id === LATKRABANG)?.id ?? inv[0]?.id ?? "")
       })
-      .catch((e) => { if (!ctl.signal.aborted) setOptErr(e instanceof Error ? e.message : "โหลดรายการคลังไม่สำเร็จ") })
+      .catch((e) => { if (!ctl.signal.aborted) setOptErr(errText(e, "โหลดรายการคลังไม่สำเร็จ")) })
     return () => ctl.abort()
   }, [])
 
@@ -164,6 +168,7 @@ export function RequestForm({ onDone, onCancel, backHref = "/store-withdraw" }: 
     if (pendingFlow && !due) m.push("กำหนดสรุปยอด")
     if (!pendingFlow && !plate.trim()) m.push("ทะเบียนรถ")
     if (needMr && !mrCode) m.push("ใบแจ้งซ่อม (MR)")
+    else if (needMr && mrItems.length === 0) m.push("รายการซ่อมใน MR (ใบที่เลือกยังไม่มี เลือก MR อื่น)")
     else if (mrItems.length > 0 && chosen.length === 0) m.push("ประเภทการซ่อม")
     if (!inventoryId) m.push("คลัง")
     if (!pickToId) m.push("จุดประสงค์")
@@ -172,6 +177,7 @@ export function RequestForm({ onDone, onCancel, backHref = "/store-withdraw" }: 
   }, [pendingFlow, due, plate, needMr, mrCode, mrItems.length, chosen.length, inventoryId, pickToId, lines.length])
 
   const submit = async () => {
+    if (sending.current) return
     setTried(true)
     if (!pendingFlow && !plate.trim()) return swalError("ใส่ทะเบียนรถ/เบอร์รถก่อนยื่นคำขอ")
     const dueAt = due ? new Date(due) : null
@@ -187,6 +193,7 @@ export function RequestForm({ onDone, onCancel, backHref = "/store-withdraw" }: 
     if (lines.length === 0) return swalError("เพิ่มอะไหล่อย่างน้อย 1 รายการ")
     if ((needMr || chosen.length > 0) && lines.some((l) => !l.mrItemId)) return swalError("ทุกรายการอะไหล่ต้องระบุว่าใช้กับประเภทการซ่อมไหน")
     if (lines.some((l) => !(Number(l.qty) > 0))) return swalError("จำนวนที่ขอต้องมากกว่า 0 ทุกรายการ")
+    sending.current = true
     setBusy(true)
     try {
       const r = await fetch("/api/store-withdraw", {
@@ -204,7 +211,8 @@ export function RequestForm({ onDone, onCancel, backHref = "/store-withdraw" }: 
       if (onDone) { onDone(); return }
       router.push(backHref)
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "ยื่นคำขอไม่สำเร็จ ลองใหม่อีกครั้ง")
+      swalError(errText(e, "ยื่นคำขอไม่สำเร็จ ลองใหม่อีกครั้ง"))
+      sending.current = false
       setBusy(false)
     }
   }
@@ -457,10 +465,10 @@ export function RequestForm({ onDone, onCancel, backHref = "/store-withdraw" }: 
         <div className="flex w-full gap-2 sm:w-auto">
           {onCancel
             ? <button type="button" disabled={busy} onClick={onCancel} className="flex-1 rounded-md border border-[#D5DCD8] bg-white px-4 py-2 text-center text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-60 sm:flex-none dark:border-white/10 dark:bg-transparent dark:text-gray-300">ยกเลิก</button>
-            : <Link href={backHref} className="flex-1 rounded-md border border-[#D5DCD8] bg-white px-4 py-2 text-center text-sm text-gray-700 hover:bg-gray-50 sm:flex-none dark:border-white/10 dark:bg-transparent dark:text-gray-300">ยกเลิก</Link>}
+            : <Link href={backHref} aria-disabled={busy || undefined} className={`${busy ? "pointer-events-none opacity-60 " : ""}flex-1 rounded-md border border-[#D5DCD8] bg-white px-4 py-2 text-center text-sm text-gray-700 hover:bg-gray-50 sm:flex-none dark:border-white/10 dark:bg-transparent dark:text-gray-300`}>ยกเลิก</Link>}
           <button type="button" disabled={busy} onClick={submit} data-testid="submit"
             className="inline-flex flex-[2] items-center justify-center gap-2 rounded-md bg-[#1B8C4B] px-5 py-2 text-sm font-medium text-white hover:bg-[#157a40] disabled:opacity-60 sm:flex-none">
-            {busy && <Loader2 size={15} className="animate-spin" />}ยื่นคำขอ
+            {busy && <Loader2 size={15} className="animate-spin" />}{busy ? "กำลังยื่น…" : "ยื่นคำขอ"}
           </button>
         </div>
       </div>

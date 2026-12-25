@@ -55,7 +55,18 @@ type Result = {
   stage?: string
 }
 
+// ห่อ try/catch — ฐานหมดเวลา/bulkWrite พัง ต้องได้ JSON ข้อความไทย ไม่ใช่หน้า HTML 500
+// (bulkWrite แบบ ordered:false อาจเขียนไปบางใบแล้ว จึงบอกให้เปิดไฟล์ดูผลล่าสุดอีกรอบ — พรีวิวคิดจากฐานจริงเสมอ)
 export async function POST(req: NextRequest) {
+  try {
+    return await importPaidRound(req)
+  } catch (e) {
+    console.error("[ap-tracking/paid-round] POST failed", e)
+    return NextResponse.json({ error: "นำเข้าไม่สำเร็จ ลองใหม่อีกครั้ง — ถ้ากดยืนยันไปแล้ว ให้เปิดไฟล์อีกรอบเพื่อดูว่าบันทึกไปแล้วกี่ใบ" }, { status: 500 })
+  }
+}
+
+async function importPaidRound(req: NextRequest) {
   const session = await getServerSession(authOptions)
   // ปุ่มถูกซ่อนฝั่งหน้าเว็บอยู่แล้ว แต่การซ่อนปุ่มไม่ใช่การกันสิทธิ์ — ต้องตรวจที่เซิร์ฟเวอร์ด้วย
   if (!canImportPayment(session?.user?.email, session?.user?.employee?.department)) {
@@ -166,7 +177,12 @@ export async function POST(req: NextRequest) {
     if (!dryRun) {
       ops.push({
         updateOne: {
-          filter: { depositCode: code },
+          // ซ้ำเงื่อนไขที่ตรวจไว้ข้างบนตอนเขียน — ระหว่างอ่านกับเขียน บัญชีอาจตีกลับ หรือการเงินนำเข้า
+          // รายงานจ่ายชำระ (มีเลข PV) ไปก่อน ถ้าไม่กันไว้ paid ทั้งก้อนจะถูกทับจนเลข PV หาย
+          filter: {
+            depositCode: code, "review.status": "ผ่าน",
+            $nor: [{ "paid.paymentNos.0": { $exists: true } }, { "paid.date": { $nin: [null, ""] } }],
+          },
           update: {
             $set: {
               paid: { date: roundDate, amount: file.amount, source: "round-file", by, at },

@@ -15,8 +15,9 @@ import { EMPLOYEE_FIELD_LABELS, missingEmployeeFields } from "@/lib/session-prof
 
 const RETRY_KEY  = "mena_profile_retry"
 const BRAND      = "#1B8C4B"
-/** localStorage key ที่ไม่ควรล้างตอน logout (ค่าตั้งค่า UI ล้วน ๆ) */
-const KEEP_KEYS = new Set(["theme"])
+/** localStorage key ที่ไม่ควรล้างตอน logout (ค่าตั้งค่า UI ล้วน ๆ) — เมนูโปรด/หมุด sidebar หายทุกครั้งที่ session หมดไม่ได้ */
+const KEEP_KEYS = new Set(["theme", "sidebarPinned", "sidebarCatOpen", "navFavorites", "mena_tour_done"])
+const KEEP_PREFIXES = ["wms-nav-notice:"]
 
 function darkOpts(): { background?: string; color?: string } {
   if (typeof document === "undefined") return {}
@@ -27,7 +28,7 @@ function darkOpts(): { background?: string; color?: string } {
 /** เคลียร์ข้อมูลผู้ใช้ที่ค้างใน browser (MenaIT ใช้ localStorage.clear() — ที่นี่กันธีมหลุด) */
 function clearUserStorage() {
   for (const k of Object.keys(localStorage)) {
-    if (!KEEP_KEYS.has(k)) localStorage.removeItem(k)
+    if (!KEEP_KEYS.has(k) && !KEEP_PREFIXES.some((p) => k.startsWith(p))) localStorage.removeItem(k)
   }
 }
 
@@ -42,9 +43,7 @@ export function SessionGuard() {
   useEffect(() => {
     if (status === "loading") return
 
-    // ── 1) ไม่มี session (หมดอายุ / ถูก revoke ระหว่างเปิดแท็บค้างไว้)
-    if (status === "unauthenticated") {
-      if (fired.current) return
+    function showExpired() {
       fired.current = true
       Swal.fire({
         icon: "warning",
@@ -59,7 +58,38 @@ export function SessionGuard() {
         clearUserStorage()
         window.location.href = "/login"
       })
-      return
+    }
+
+    // ── 1) ไม่มี session (หมดอายุ / ถูก revoke ระหว่างเปิดแท็บค้างไว้)
+    // next-auth คืน null ทั้งตอน session หมดจริง และตอนเน็ตหลุด/เซิร์ฟเวอร์ตอบช้าชั่วคราว (เช่นเปิดโน้ตบุ๊กกลับมา)
+    // เลยถามเซิร์ฟเวอร์ซ้ำเองก่อนเตะออก — เน็ตหลุดแป๊บเดียวจะได้ไม่ต้อง login ใหม่ และงานที่พิมพ์ค้างไม่หาย
+    if (status === "unauthenticated") {
+      if (fired.current) return
+      let cancelled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const check = async () => {
+        let alive: boolean | null = null // null = ยังตอบไม่ได้ (เน็ตหลุด / 5xx)
+        try {
+          const r = await fetch("/api/auth/session", { cache: "no-store" })
+          if (r.ok) alive = Boolean((await r.json())?.user)
+        } catch { /* เน็ตหลุด */ }
+        if (cancelled || fired.current) return
+        if (alive !== false) {
+          // ยังมี session (หรือยังเช็กไม่ได้) → ให้ SessionProvider โหลด session ใหม่ แล้วเช็กซ้ำใน 30 วิ
+          // SessionProvider ไม่ดึงเองอีกหลังได้ null — กระตุ้นผ่านอีเวนต์ storage ที่มันใช้ซิงก์ข้ามแท็บ
+          if (alive) {
+            window.dispatchEvent(new StorageEvent("storage", {
+              key: "nextauth.message",
+              newValue: JSON.stringify({ event: "session", data: { trigger: "getSession" } }),
+            }))
+          }
+          timer = setTimeout(check, 30_000)
+          return
+        }
+        showExpired()
+      }
+      void check()
+      return () => { cancelled = true; if (timer) clearTimeout(timer) }
     }
 
     // ── 2) มี session แล้ว — ตรวจว่าโปรไฟล์พนักงานครบไหม

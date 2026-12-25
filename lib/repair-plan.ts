@@ -32,6 +32,14 @@ export function planStatusMeta(value: string): PlanStatusMeta {
   )
 }
 
+// อ่าน body ของ API แผนซ่อมเป็น object — JSON เสีย/ไม่ใช่ object คืน null (route ตอบ 400 แทน 500)
+export async function readPlanBody(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const body = await req.json()
+    return body && typeof body === "object" && !Array.isArray(body) ? body : null
+  } catch { return null }
+}
+
 // รูปแบบเอกสารใน Mongo (master_data.repair_plans)
 export type RepairPlan = {
   _id:            string

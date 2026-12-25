@@ -57,7 +57,7 @@ export function AttachPicker({ no, context, items, onChange, required = false, h
       await postJson(`${base}/confirm`, { id: p.id })
       patch(key, { id: p.id, state: "done" })
     } catch (e) {
-      patch(key, { state: "error", error: e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ" })
+      patch(key, { state: "error", error: e instanceof TypeError ? "เชื่อมต่อไม่ได้ เช็กอินเทอร์เน็ตแล้วแนบใหม่" : e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ" })
     }
   }
 
@@ -159,16 +159,18 @@ export function AttachChip({ no, count }: { no: string; count: number }) {
   const [items, setItems] = useState<Att[] | null>(null)
   const [err, setErr] = useState("")
   if (count <= 0) return null
+  // โหลดใหม่ทุกครั้งที่กางดู: ลิงก์ไฟล์หมดอายุใน 5 นาที และอาจมีไฟล์แนบเพิ่มหลังเปิดครั้งก่อน · ล้าง error เดิมให้ลองใหม่ได้
   const toggle = async () => {
     const next = !open
     setOpen(next)
-    if (!next || items) return
+    if (!next) return
+    setItems(null); setErr("")
     try {
       const r = await fetch(`/api/store-withdraw/${encodeURIComponent(no)}/attachments`)
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || "โหลดไฟล์แนบไม่สำเร็จ")
-      setItems(j.items as Att[])
-    } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไฟล์แนบไม่สำเร็จ") }
+      setItems((j.items ?? []) as Att[])
+    } catch (e) { setErr(e instanceof TypeError ? "เชื่อมต่อไม่ได้ ลองกดดูใหม่อีกครั้ง" : e instanceof Error ? e.message : "โหลดไฟล์แนบไม่สำเร็จ") }
   }
   return (
     <div className="mt-2">
@@ -179,7 +181,8 @@ export function AttachChip({ no, count }: { no: string; count: number }) {
       {open && (
         <ul data-testid="attach-list" className="mt-1.5 space-y-1 rounded-xl bg-[#F6F8F7] p-2 text-xs dark:bg-white/[0.04]">
           {err && <li className="text-red-600">{err}</li>}
-          {!items && !err && <li className="text-gray-500">กำลังโหลด</li>}
+          {!items && !err && <li className="text-gray-500">กำลังโหลด…</li>}
+          {items && items.length === 0 && <li className="text-gray-500">ยังไม่มีไฟล์แนบ</li>}
           {items?.map((a) => (
             <li key={a.id} className="flex flex-wrap items-baseline gap-x-2">
               <a href={a.url} target="_blank" rel="noopener noreferrer" className="break-all font-medium text-[#1B8C4B] underline">{a.filename}</a>

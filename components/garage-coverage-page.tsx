@@ -65,15 +65,21 @@ export function GarageCoveragePage() {
     } finally { setExporting(false) }
   }
 
+  // error ที่ไม่มีข้อความ (หรือตอบไม่ใช่ JSON) เดิมทำให้หมุนโหลดค้างตลอด — ใส่ข้อความสำรองไว้เสมอ
   const load = () =>
     fetch("/api/vendors/coverage")
-      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); setData(j) })
-      .catch((e) => setErr(e instanceof Error ? e.message : "โหลดข้อมูลไม่ได้ ลองใหม่อีกครั้ง"))
+      .then(async (r) => {
+        const j = await r.json().catch(() => null)
+        if (!r.ok || !j?.rows) throw new Error(j?.error || "โหลดข้อมูลไม่ได้ ลองใหม่อีกครั้ง")
+        setErr(""); setData(j)
+      })
+      .catch((e) => setErr(e instanceof Error && e.message ? e.message : "โหลดข้อมูลไม่ได้ ลองใหม่อีกครั้ง"))
   useEffect(() => { void load() }, [])
 
   const rows = useMemo(() => {
     if (!data) return []
-    let r = data.rows.filter((x) => !q || x.province.includes(q) || x.districts?.some((d) => d.district?.includes(q)))
+    const k = q.trim()
+    let r = data.rows.filter((x) => !k || x.province.includes(k) || x.districts?.some((d) => d.district?.includes(k)))
     if (sort === "trucks") r = [...r].sort((a, b) => b.trucks - a.trucks)
     if (sort === "garages") r = [...r].sort((a, b) => b.garages - a.garages)
     if (sort === "name") r = [...r].sort((a, b) => a.province.localeCompare(b.province, "th"))
@@ -96,7 +102,14 @@ export function GarageCoveragePage() {
       .filter((x) => x.why)
   }, [data])
 
-  if (err) return <Shell><div style={{ color: C.red, display: "flex", gap: 6, alignItems: "center" }}><TriangleAlert size={16} /> {err}</div></Shell>
+  if (err && !data) return (
+    <Shell>
+      <div style={{ color: C.red, display: "flex", gap: 6, alignItems: "center" }}>
+        <TriangleAlert size={16} /> {err}
+        <button onClick={() => { setErr(""); void load() }} style={{ border: 0, background: "none", color: C.brand, cursor: "pointer", fontSize: 13, textDecoration: "underline", fontFamily: BODY }}>ลองใหม่</button>
+      </div>
+    </Shell>
+  )
   if (!data) return <Shell><div style={{ color: C.muted, display: "flex", gap: 8, alignItems: "center" }}><Loader2 size={16} className="animate-spin" /> กำลังรวมข้อมูลอู่กับรถทุกจังหวัด…</div></Shell>
 
   const t = data.totals
@@ -112,8 +125,13 @@ export function GarageCoveragePage() {
         <AddGarageModal onClose={() => setAdding(false)}
           onSaved={(name) => { setAdding(false); void swalToast("success", `เพิ่ม ${name} แล้ว`); void load() }} />
       )}
+      {err && (
+        <div style={{ marginBottom: 10, color: C.red, fontSize: 12.5, display: "flex", gap: 6, alignItems: "center" }}>
+          <TriangleAlert size={14} /> โหลดตัวเลขล่าสุดไม่สำเร็จ ยังเห็นข้อมูลรอบก่อน · {err}
+        </div>
+      )}
       {/* คำตอบหลัก */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
         <Kpi icon={<Wrench size={18} />} tone="blue" label="อู่ทั้งหมดในระบบ" value={t.garages.toLocaleString()} sub={`อยู่ใน ${t.provincesWithGarages} จังหวัด`} />
         <Kpi icon={<Truck size={18} />} tone="ink" label="รถที่ประจำแพล้นท์" value={t.trucks.toLocaleString()} sub={data.asOf ? `ข้อมูลรถ ณ ${data.asOf}` : ""} />
         <Kpi icon={<TriangleAlert size={18} />} tone="sun" label="จังหวัดที่ต้องหาอู่เพิ่ม" value={needs.length.toLocaleString()}
@@ -143,10 +161,10 @@ export function GarageCoveragePage() {
 
       {/* ตาราง */}
       <div style={{ marginTop: 14, background: "#fff", borderRadius: 20, boxShadow: "0 8px 24px -10px rgba(21,86,201,.25)", overflow: "hidden" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${C.line}` }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${C.line}`, borderRadius: 12, padding: "6px 10px", width: 260 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${C.line}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${C.line}`, borderRadius: 12, padding: "6px 10px", width: 260, maxWidth: "100%" }}>
             <Search size={15} color={C.muted} />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นจังหวัด หรืออำเภอ"
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นจังหวัด หรืออำเภอ" aria-label="ค้นจังหวัด หรืออำเภอ"
               style={{ border: 0, outline: "none", fontSize: 13.5, flex: 1, fontFamily: BODY, color: C.ink }} />
           </div>
           <button onClick={() => void exportXlsx()} disabled={exporting}
@@ -185,6 +203,11 @@ export function GarageCoveragePage() {
               </tr>
             </thead>
             <tbody>
+              {rows.length === 0 && (
+                <tr><td colSpan={8} style={{ padding: "28px 16px", textAlign: "center", color: C.muted, fontSize: 13 }}>
+                  {q.trim() ? `ไม่เจอจังหวัดหรืออำเภอ “${q.trim()}”` : "ยังไม่มีข้อมูล"}
+                </td></tr>
+              )}
               {rows.map((r) => {
                 const lv = level(r)
                 const isOpen = open === r.province
@@ -199,8 +222,8 @@ export function GarageCoveragePage() {
                         </span>
                         {r.plants.length > 0 && <div style={{ fontSize: 11.5, color: C.muted, marginLeft: 21 }}>แพล้นท์ {r.plants.length} แห่ง</div>}
                       </Td>
-                      <Td right><b>{r.trucks || "—"}</b></Td>
-                      <Td right><b>{r.garages || "—"}</b></Td>
+                      <Td right><b>{r.trucks ? r.trucks.toLocaleString() : "—"}</b></Td>
+                      <Td right><b>{r.garages ? r.garages.toLocaleString() : "—"}</b></Td>
                       <Td><SourceBar r={r} /></Td>
                       <Td right>{r.trucksPerGarage === null ? "—" : r.trucksPerGarage}</Td>
                       <Td><span style={{ background: lv.bg, color: lv.color, borderRadius: 999, padding: "2px 10px", fontSize: 12, fontWeight: 600, whiteSpace: "nowrap" }}>{lv.label}</span></Td>
@@ -278,7 +301,8 @@ function SourceBar({ r }: { r: CoverageRow }) {
   if (!r.garages) return <span style={{ color: C.muted }}>—</span>
   const parts = [
     { n: r.bySource.avl, c: C.mint, l: "อู่ AVL" },
-    { n: r.bySource.fleet, c: C.brand, l: "อู่ที่ยังไม่ได้ยืนยัน" },
+    // อู่ที่เพิ่มเองในแผนที่ นับเป็น "ยังไม่ได้ยืนยัน" เหมือนป้ายในหน้าแผนที่ — เดิมไม่นับ แถบเลยไม่เต็ม
+    { n: r.bySource.fleet + (r.bySource.manual ?? 0), c: C.brand, l: "อู่ที่ยังไม่ได้ยืนยัน" },
     { n: r.bySource.pin, c: C.sun, l: "ยังไม่อนุมัติ" },
   ]
   return (
@@ -287,7 +311,7 @@ function SourceBar({ r }: { r: CoverageRow }) {
         {parts.map((p) => p.n > 0 && <div key={p.l} style={{ width: `${(p.n / r.garages) * 100}%`, background: p.c }} />)}
       </div>
       <div style={{ fontSize: 11, color: C.muted, marginTop: 3, whiteSpace: "nowrap" }}>
-        AVL {r.bySource.avl} · ยังไม่ยืนยัน {r.bySource.fleet} · ยังไม่อนุมัติ {r.bySource.pin}
+        AVL {r.bySource.avl} · ยังไม่ยืนยัน {r.bySource.fleet + (r.bySource.manual ?? 0)} · ยังไม่อนุมัติ {r.bySource.pin}
       </div>
     </div>
   )

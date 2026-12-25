@@ -18,9 +18,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!s?.user) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const { id } = await params
   const filter = docFilter(id)
-  if (!filter) return NextResponse.json({ error: "bad id" }, { status: 400 })
+  if (!filter) return NextResponse.json({ error: "เลขที่ใบเทียบราคาไม่ถูกต้อง" }, { status: 400 })
   const raw = await (await clientPromise).db(DB).collection(PC_COLL).findOne(filter)
-  if (!raw) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!raw) return NextResponse.json({ error: "ไม่พบใบเทียบราคานี้ (อาจถูกลบไปแล้ว)" }, { status: 404 })
   const doc = normalizeDoc(raw)
   try {
     const withAttachments = req.nextUrl.searchParams.get("attachments") !== "0"
@@ -35,6 +35,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     })
   } catch (e) {
     console.error("[price-compare pdf]", e)
-    return NextResponse.json({ error: "pdf generation failed", detail: e instanceof Error ? e.message : String(e) }, { status: 500 })
+    return NextResponse.json({ error: "สร้าง PDF ไม่สำเร็จ ลองใหม่อีกครั้ง", detail: e instanceof Error ? e.message : String(e) }, { status: 500 })
   }
 }

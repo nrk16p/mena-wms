@@ -7,5 +7,6 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const s = await getServerSession(authOptions)
   if (!s?.user) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const { id } = await params
-  return NextResponse.json({ log: await listLog(id) })
+  try { return NextResponse.json({ log: await listLog(id) }) }
+  catch (e) { console.error("[rfq] log", e); return NextResponse.json({ error: "โหลดประวัติไม่สำเร็จ" }, { status: 500 }) }
 }

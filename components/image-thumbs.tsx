@@ -49,6 +49,7 @@ export function ImageThumbs({ images, max = 4 }: { images?: Thumb[]; max?: numbe
               else { setPinned(true); showAt(e.currentTarget, full!) }
             }}
             title={img.filename}
+            aria-label={img.filename ? `ดูรูป ${img.filename}` : "ดูรูป"}
             className="h-6 w-6 shrink-0 overflow-hidden rounded border border-gray-200 bg-gray-50 transition-transform hover:scale-110 hover:border-[#1B8C4B] dark:border-white/15 dark:bg-white/5"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}

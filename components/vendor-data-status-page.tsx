@@ -110,7 +110,7 @@ export function VendorDataStatusPage() {
   const [perPage, setPerPage] = useState<number>(PAGE_SIZES[0])
   const [openId, setOpenId] = useState<string | null>(null)
   const [aiOpen, setAiOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<"" | "ok" | "fail">("")
 
   const searched = useMemo(() => {
     const needle = q.trim().toLowerCase()
@@ -169,9 +169,12 @@ export function VendorDataStatusPage() {
   async function copyFormLink() {
     try {
       await navigator.clipboard.writeText(`${window.location.origin}/form-vendor`)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1800)
-    } catch { /* เบราว์เซอร์ไม่ให้เข้าคลิปบอร์ด — เงียบไว้ */ }
+      setCopied("ok")
+    } catch {
+      // เบราว์เซอร์ไม่ให้เข้าคลิปบอร์ด — บอกให้รู้ ไม่งั้นคนนึกว่าคัดลอกแล้ว
+      setCopied("fail")
+    }
+    setTimeout(() => setCopied(""), 2200)
   }
 
   function addFromAi(doc: VendorDoc) {
@@ -196,8 +199,8 @@ export function VendorDataStatusPage() {
           style={fontThai}
           title="ลิงก์ภายนอก — ผู้ที่มีลิงก์ลงทะเบียนได้โดยไม่ต้องเข้าสู่ระบบ"
         >
-          {copied ? <Check size={12} className="text-[#1B8C4B]" /> : <Link2 size={12} />}
-          {copied ? "คัดลอกแล้ว" : "คัดลอกลิงก์ฟอร์มลงทะเบียน Vendor"}
+          {copied === "ok" ? <Check size={12} className="text-[#1B8C4B]" /> : copied === "fail" ? <X size={12} className="text-red-600" /> : <Link2 size={12} />}
+          {copied === "ok" ? "คัดลอกแล้ว" : copied === "fail" ? "คัดลอกไม่ได้ ลองใหม่อีกครั้ง" : "คัดลอกลิงก์ฟอร์มลงทะเบียน Vendor"}
         </button>
       </div>
       <p className="mb-4 text-[13px] text-[#9AA8A0]" style={fontThai}>
@@ -413,6 +416,8 @@ function DocBody({ doc, onStatus, onItems }: {
   function send() {
     if (!edited || !dirty) return
     onItems(edited)
+    // ปัดเป็นทศนิยมชุดเดียวกับค่าที่บันทึก — ไม่งั้นพิมพ์ทศนิยมยาวแล้วยังขึ้นว่า "ยังไม่ได้ส่ง"
+    setRows(toDrafts(edited))
     setSent(true)
     setTimeout(() => setSent(false), 2000)
   }
@@ -860,7 +865,11 @@ function AiReadBody({ nextSeq, onSave, onCancel }: { nextSeq: number; onSave: (d
   const [rows, setRows] = useState<ItemDraft[] | null>(null)
   const [zoomAt, setZoomAt] = useState<number | null>(null)
   const keep = useRef<string | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const items = rows ? fromDrafts(rows) : null
+
+  // ปิด Dialog / เปลี่ยนรูประหว่างอ่าน — ยกเลิกผลรอบเก่า ไม่ให้ไปโผล่กับรูปใหม่
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
 
   // คืนหน่วยความจำ object URL เมื่อเปลี่ยนรูป/ปิด — ยกเว้นรูปที่บันทึกเข้าตารางแล้ว (ตารางยังใช้อยู่)
   useEffect(() => {
@@ -869,15 +878,27 @@ function AiReadBody({ nextSeq, onSave, onCancel }: { nextSeq: number; onSave: (d
   }, [preview])
 
   function pick(f: File | null) {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null }
+    setReading(false)
     setFile(f)
     setPreview(f ? URL.createObjectURL(f) : null)
     setRows(null)
   }
 
+  // กดยกเลิกในหน้าต่างเลือกไฟล์ = ไม่เปลี่ยนรูป (Chrome ส่ง change มาแบบไม่มีไฟล์)
+  // ล้างค่า input ด้วย จะได้เลือกไฟล์เดิมซ้ำได้
+  function onPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0]
+    e.target.value = ""
+    if (f) pick(f)
+  }
+
   function read() {
     setReading(true); setRows(null)
     // จำลองเวลาที่ AI อ่านรูป — เลือกรายการตามขนาดไฟล์ให้แต่ละรูปได้ผลไม่ซ้ำกัน
-    setTimeout(() => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => {
+      timer.current = null
       const seed = file?.size ?? 7
       const n = 2 + (seed % 3)
       setRows(toDrafts(Array.from({ length: n }, (_, i) => ({
@@ -925,14 +946,14 @@ function AiReadBody({ nextSeq, onSave, onCancel }: { nextSeq: number; onSave: (d
             </button>
             <label className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-[8px] py-1 text-[12px] font-medium text-[#1B8C4B] hover:bg-[#F0FDF4] dark:text-green-300 dark:hover:bg-white/5" style={fontThai}>
               <Upload size={12} /> เปลี่ยนรูป
-              <input type="file" accept="image/*" className="sr-only" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+              <input type="file" accept="image/*" className="sr-only" onChange={onPick} />
             </label>
             <ImageLightbox images={[preview]} index={zoomAt} onIndex={setZoomAt} onClose={() => setZoomAt(null)} />
           </div>
         ) : (
           <label className="flex h-48 cursor-pointer flex-col items-center justify-center gap-1.5 overflow-hidden rounded-[12px] border border-dashed border-[#B9CFC1] bg-[#F6FAF7] text-[12px] text-[#6B7C72] transition-colors hover:border-[#1B8C4B] dark:border-white/15 dark:bg-white/3" style={fontThai}>
             <Upload size={20} /> เลือกรูปบิล<span className="text-[10.5px] text-[#9AA8A0]">JPG / PNG</span>
-            <input type="file" accept="image/*" className="sr-only" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+            <input type="file" accept="image/*" className="sr-only" onChange={onPick} />
           </label>
         )}
 

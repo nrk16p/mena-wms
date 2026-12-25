@@ -35,7 +35,7 @@ export default function Page() {
               เช่น <code>70-1234</code>, <code>M123</code>
             </Param>
             <Param name="scope">
-              กรองตามสถานะงาน — <code>active</code> = งานที่ยังไม่เสร็จทั้งหมด · <code>done</code> = งานที่ปิดแล้วทั้งหมด (รถเสร็จ / ลงคันเสร็จ) ·{" "}
+              กรองตามสถานะงาน — <code>active</code> = งานที่ยังไม่เสร็จทั้งหมด · <code>done</code> = งานที่ปิดแล้วทั้งหมด (รถเสร็จ / รถเสร็จ(เคลมอู่) / ชะลองานซ่อม / รถยุติการซ่อม / ลงคันเสร็จ) ·{" "}
               <b>ไม่ส่ง (ค่าเริ่มต้น)</b> = งานที่ยังไม่เสร็จทั้งหมด <b>+ งานปิดแล้วเฉพาะรายการล่าสุด 1 รายการ</b>
             </Param>
             <Param name="type">
@@ -169,7 +169,7 @@ console.log(data.count, data.items)`}</CodeBlock>
         <Section icon={PencilLine} title="การเขียนข้อมูล — POST / PUT / PATCH">
           <p className="flex items-center gap-1.5">
             <ShieldCheck size={14} className="shrink-0 text-[#B07D12]" />
-            ตอนนี้เขียนได้<b>โดยไม่ต้องใช้ API key</b> · กรุณาส่ง <code>x-user: ชื่อผู้ทำรายการ</code> ทุกครั้ง เพื่อบันทึกในประวัติ (ไม่ส่ง = "API ภายนอก")
+            ตอนนี้เขียนได้<b>โดยไม่ต้องใช้ API key</b> (บรรทัด <code>x-api-key</code> ในตัวอย่างใส่ไว้เผื่อเปิดใช้ภายหลัง ไม่ส่งก็ได้) · กรุณาส่ง <code>x-user: ชื่อผู้ทำรายการ</code> ทุกครั้ง เพื่อบันทึกในประวัติ (ไม่ส่ง = &quot;API ภายนอก&quot;)
           </p>
 
           <p className="pt-1 font-semibold text-[#14271C] dark:text-white">➕ POST — เปิดรายการใหม่</p>
@@ -265,7 +265,7 @@ curl -X PATCH "${BASE}/api/repair-external/sync" \\
   -d '{ "id": "665f1c...", "quotationImages": [ ...ไฟล์เดิม, <file> ] }'`}</CodeBlock>
           <p className="text-[#9AA8A0]">ไฟล์ที่ใส่ใน <code>images</code> / <code>quotationImages</code> / <code>negotiationImages</code> ต้องได้มาจาก <code>/sync/upload</code> หรือจาก GET เท่านั้น (ลิงก์ภายนอก = <code>400</code>) · ส่ง <code>[]</code> = ลบไฟล์ทั้งหมดออกจากใบ · รูปที่อัปโหลดผ่าน API ไม่มีรูปย่อ (<code>thumbnailUrl</code> ว่าง ใช้ <code>webpUrl</code> แทน)</p>
 
-          <p className="pt-2">กติกาที่ระบบบังคับทุก method: รายการที่ปิดงานแล้ว (รถเสร็จ/ลงคันเสร็จ) <b>ย้อนสถานะไม่ได้</b> (<code>409</code>) · ทุกการเขียนลงประวัติ (history) พร้อมชื่อจาก <code>x-user</code></p>
+          <p className="pt-2">กติกาที่ระบบบังคับทุก method: รายการที่ปิดงานแล้ว (สถานะปิดงานทุกแบบ ดูท้ายหน้า) <b>ย้อนสถานะไม่ได้</b> (<code>409</code>) · ทุกการเขียนลงประวัติ (history) พร้อมชื่อจาก <code>x-user</code></p>
         </Section>
 
         <Section icon={Bell} title="เชื่อมกับ Mena-Next — แจ้งเตือน · ข้อความ · feed">
@@ -280,7 +280,7 @@ curl -X PATCH "${BASE}/api/repair-external/sync" \\
     "parentId": "66a2f1..."        // ไม่บังคับ — ตอบกลับข้อความนั้น (comments[].id จาก GET)
   }'
 // ตอบกลับ 201 { "ok": true, "id": "665f1c...", "commentId": "66b0...", "parentId": null }`}</CodeBlock>
-          <p className="text-[#9AA8A0]">ขึ้นในไทม์ไลน์หน้าเว็บพร้อมป้าย 🔗 จาก Mena-Next · เขียนได้จนกว่าใบงานจะปิด (รถเสร็จ/ลงคันเสร็จ = <code>409</code>) · ≤ 2,000 ตัวอักษร · ใน GET ข้อความจาก API มี <code>kind: &quot;external&quot;</code></p>
+          <p className="text-[#9AA8A0]">ขึ้นในไทม์ไลน์หน้าเว็บพร้อมป้าย 🔗 จาก Mena-Next · เขียนได้จนกว่าใบงานจะปิด (ปิดแล้ว = <code>409</code>) · ≤ 2,000 ตัวอักษร · ใน GET ข้อความจาก API มี <code>kind: &quot;external&quot;</code></p>
 
           <p className="pt-2 font-semibold text-[#14271C] dark:text-white">📡 GET /sync/changes — feed เหตุการณ์ทุกใบงาน (ทางหลัก)</p>
           <CodeBlock>{`# ครั้งแรก: since = เวลาเริ่ม (ไม่ส่ง = 24 ชม.ล่าสุด)
@@ -319,8 +319,11 @@ curl "${BASE}/api/repair-external/sync/changes?after=66b1c2...&type=quotation.up
         <Section icon={ListOrdered} title="สถานะที่เป็นไปได้ (status)">
           <p><b>🔧 อู่นอก:</b></p>
           <p>
-            <code>แจ้งซ่อมอู่นอก</code> → <code>รถเข้าซ่อมอู่นอก</code> → <code>รอ PR</code> →{" "}
+            <code>แจ้งซ่อมอู่นอก</code> → <code>รถเข้าซ่อมอู่นอก</code> → <code>จัดทำใบเสนอราคา</code> → <code>รอ PR</code> → <code>รอ PR อนุมัติ</code> →{" "}
             <code>ซ่อมไม่มีกำหนด</code> / <code>ซ่อมมีกำหนดเสร็จ</code> → <code>รถเสร็จ(ไม่มี PR)</code> → <code>รถเสร็จ</code>
+          </p>
+          <p className="text-[#9AA8A0]">
+            ปิดงานแบบอื่นได้จากทุกสถานะ: <code>รถเสร็จ(เคลมอู่)</code> (อู่รับผิดชอบค่าซ่อม) · <code>ชะลองานซ่อม</code> (พักไว้ก่อน) · <code>รถยุติการซ่อม</code> (เลิกซ่อม)
           </p>
           <p className="text-[#9AA8A0]">
             หมายเหตุ: &quot;รอใบเสนอราคา&quot; ไม่ใช่สถานะของอู่นอกอีกต่อไป (ตั้งแต่ 11 ส.ค. 2026) — เป็น field แยก{" "}
@@ -332,7 +335,7 @@ curl "${BASE}/api/repair-external/sync/changes?after=66b1c2...&type=quotation.up
             <code>รอดำเนินการ</code> → <code>รอใบเสนอราคา</code> → <code>รอ PR</code> →{" "}
             <code>สั่งซื้อแล้ว-รอของ</code> → <code>ของถึง-รอลงคัน</code> → <code>ลงคันเสร็จ</code>
           </p>
-          <p>งานถือว่า "ปิดแล้ว" เมื่อสถานะเป็น <code>รถเสร็จ</code> (อู่นอก) หรือ <code>ลงคันเสร็จ</code> (อะไหล่ลงคัน) — ตรงกับ <code>scope=done</code></p>
+          <p>งานถือว่า &quot;ปิดแล้ว&quot; เมื่อสถานะเป็น <code>รถเสร็จ</code> / <code>รถเสร็จ(เคลมอู่)</code> / <code>ชะลองานซ่อม</code> / <code>รถยุติการซ่อม</code> (อู่นอก) หรือ <code>ลงคันเสร็จ</code> (อะไหล่ลงคัน) — ตรงกับ <code>scope=done</code></p>
         </Section>
       </div>
     </div>

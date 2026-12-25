@@ -44,6 +44,12 @@ const TABS: { key: Tab; label: string; hint: string; cls: string }[] = [
   { key: "notFound",   label: "ก่อนปี 69 / ไม่พบใน ATMS", hint: "เลข DD ในไฟล์ไม่มีใน ATMS (ข้อมูล ATMS เริ่มปี 69) — ข้าม",                                    cls: "border-gray-200 bg-white text-gray-500 dark:border-white/10 dark:bg-transparent dark:text-gray-400" },
 ]
 const SHOW_MAX = 300
+// fetch ล้มระดับเครือข่ายโยน TypeError ("Failed to fetch") — แปลเป็นภาษาคนก่อนโชว์
+const errText = (e: unknown, fallback: string) =>
+  e instanceof TypeError ? "ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่" : e instanceof Error ? e.message : fallback
+// ชื่อผู้ขายมาจาก ATMS แล้วถูกยัดลง html ของกล่อง SweetAlert — ต้อง escape ก่อน (ชื่อที่มี < หรือ & จะพังหน้า/ฝังสคริปต์ได้)
+const escHtml = (v: string | null | undefined) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c)
 const stageLabel = (k: string) => AP_STAGES.find((s) => s.key === k)?.label ?? (k || "—")
 
 const monthLabel = ddMonthLabel
@@ -64,17 +70,26 @@ export function ApVoucherImportDialog({ onClose, onDone }: { onClose: () => void
   const [view, setView] = useState<View>("list")
   const [saving, setSaving] = useState(false)
   const [answers, setAnswers] = useState<Record<string, Answer>>({})
+  const [answering, setAnswering] = useState<string | null>(null)   // เลขใบที่กำลังบันทึกคำตอบ — กันกดซ้ำ
   const [changed, setChanged] = useState(false)          // มีการเขียนจริงแล้ว → ปิดไดอะล็อกแล้วรีเฟรชตาราง
-  const close = () => { if (changed) onDone(); onClose() }
+  // กำลังบันทึกอยู่ห้ามปิด — ปิดกลางทางแล้วไม่รู้ว่าบันทึกไปกี่ใบ
+  const close = () => { if (saving) return; if (changed) onDone(); onClose() }
 
   const pickFile = async (file: File | undefined) => {
     if (!file) return
     setSheet(null); setReply(null); setError(""); setFileName(file.name); setQ(""); setTab("pass"); setMonth(null); setView("list"); setAnswers({})
     setBusy(true)
     try {
-      const XLSX = await import("xlsx")
-      const wb = XLSX.read(await file.arrayBuffer())
-      const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" })
+      // อ่านไฟล์พังให้บอกเป็นภาษาคน — ข้อความจากไลบรารี xlsx เป็นภาษาอังกฤษ
+      let rows: unknown[][]
+      try {
+        const XLSX = await import("xlsx")
+        const wb = XLSX.read(await file.arrayBuffer())
+        rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" })
+      } catch {
+        setError("อ่านไฟล์ไม่สำเร็จ — ต้องเป็นไฟล์ Excel (.xlsx/.xls) รายงานตั้งเจ้าหนี้")
+        return
+      }
       const parsed = parseApVoucherSheet(rows)
       setSheet(parsed)
       if (parsed.errors.length) return
@@ -90,7 +105,7 @@ export function ApVoucherImportDialog({ onClose, onDone }: { onClose: () => void
       const first = (["pass", "update", "unmatched"] as Tab[]).find((k) => (k === "unmatched" ? d.unmatched.length : d.summary[k as Action]) > 0)
       if (first) setTab(first)
     } catch (e) {
-      setError(e instanceof Error ? e.message : "อ่านไฟล์ไม่สำเร็จ — ต้องเป็นไฟล์ Excel รายงานตั้งเจ้าหนี้")
+      setError(errText(e, "ตรวจสอบไม่สำเร็จ"))
     } finally {
       setBusy(false)
     }
@@ -119,7 +134,7 @@ export function ApVoucherImportDialog({ onClose, onDone }: { onClose: () => void
       swalToast("success", `ผ่านแล้ว ${(data as Reply).written ?? 0} ใบ`)
       if ((data as Reply).unmatched.length) setTab("unmatched")
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ")
+      swalError(errText(e, "บันทึกไม่สำเร็จ"))
     } finally {
       setSaving(false)
     }
@@ -148,7 +163,7 @@ export function ApVoucherImportDialog({ onClose, onDone }: { onClose: () => void
       swalToast(skipped ? "warning" : "success",
         `อัปเดตแล้ว ${d.written ?? 0} ใบ${skipped ? ` · ข้าม ${skipped} ใบ (มีคนแก้ในหน้าเว็บก่อน — เปิดไฟล์ใหม่เพื่อดูเลขล่าสุด)` : ""}`)
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ")
+      swalError(errText(e, "บันทึกไม่สำเร็จ"))
     } finally {
       setSaving(false)
     }
@@ -156,19 +171,21 @@ export function ApVoucherImportDialog({ onClose, onDone }: { onClose: () => void
 
   // คำตอบของบัญชีสำหรับใบที่ไม่พบในไฟล์ — ใช้ PATCH รายใบตัวเดียวกับโมดัล (ตรวจสิทธิ์ + ลงประวัติที่นั่น)
   const answer = async (u: Unmatched, kind: "reject" | "nextRound" | "clear") => {
+    if (answering) return
     let body: Record<string, unknown>
     let next: Answer
     if (kind === "clear") {
       body = { nextRound: null }; next = { kind: "cleared" }
     } else {
       const r = await swalTextInput(kind === "reject"
-        ? { title: "ไม่ผ่าน (ตีกลับ)", html: `<code>${u.depositCode}</code> · ${u.supplier}`, label: "เหตุผลที่ไม่ผ่าน (บังคับ)", placeholder: "เช่น ใบกำกับภาษีไม่ถูกต้อง", required: true, confirmText: "ยืนยันไม่ผ่าน", danger: true }
-        : { title: "รอรอบเครดิตถัดไป", html: `<code>${u.depositCode}</code> · ${u.supplier}`, label: "หมายเหตุ (ไม่บังคับ)", placeholder: "เช่น เข้ารอบตั้งเบิกเดือนหน้า", confirmText: "บันทึก" })
+        ? { title: "ไม่ผ่าน (ตีกลับ)", html: `<code>${escHtml(u.depositCode)}</code> · ${escHtml(u.supplier)}`, label: "เหตุผลที่ไม่ผ่าน (บังคับ)", placeholder: "เช่น ใบกำกับภาษีไม่ถูกต้อง", required: true, confirmText: "ยืนยันไม่ผ่าน", danger: true }
+        : { title: "รอรอบเครดิตถัดไป", html: `<code>${escHtml(u.depositCode)}</code> · ${escHtml(u.supplier)}`, label: "หมายเหตุ (ไม่บังคับ)", placeholder: "เช่น เข้ารอบตั้งเบิกเดือนหน้า", confirmText: "บันทึก" })
       if (!r.isConfirmed) return
       const note = String(r.value ?? "").trim()
       body = kind === "reject" ? { review: { status: "ไม่ผ่าน", note } } : { nextRound: { note } }
       next = { kind, note }
     }
+    setAnswering(u.depositCode)
     try {
       const res = await fetch(`/api/ap-tracking/${encodeURIComponent(u.depositCode)}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -178,7 +195,9 @@ export function ApVoucherImportDialog({ onClose, onDone }: { onClose: () => void
       setAnswers((a) => ({ ...a, [u.depositCode]: next }))
       setChanged(true)
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ")
+      swalError(errText(e, "บันทึกไม่สำเร็จ"))
+    } finally {
+      setAnswering(null)
     }
   }
   const answerOf = (u: Unmatched): Answer | null =>
@@ -417,7 +436,7 @@ export function ApVoucherImportDialog({ onClose, onDone }: { onClose: () => void
               )}
               <label className="ml-auto flex items-center gap-1.5 rounded-lg border border-gray-200 px-2 py-1 text-sm dark:border-white/10">
                 <Search className="h-3.5 w-3.5 text-gray-400" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา DD / ซัพพลายเออร์ / Voucher"
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา DD / ซัพพลายเออร์ / Voucher" aria-label="ค้นหาในผลตรวจ"
                   className="w-56 bg-transparent outline-none" />
               </label>
             </div>
@@ -486,16 +505,21 @@ export function ApVoucherImportDialog({ onClose, onDone }: { onClose: () => void
                             return (
                               <span className="flex items-center gap-1.5 text-xs text-sky-700 dark:text-sky-300">
                                 <span title={a.note}>⏳ รอรอบเครดิตถัดไป{a.note ? ` · ${a.note}` : ""}</span>
-                                <button onClick={() => void answer(u, "clear")} className="text-gray-400 underline hover:text-gray-600">ยกเลิก</button>
+                                <button onClick={() => void answer(u, "clear")} disabled={!!answering} className="text-gray-400 underline hover:text-gray-600 disabled:opacity-50">
+                                  {answering === u.depositCode ? "กำลังบันทึก…" : "ยกเลิก"}
+                                </button>
                               </span>
                             )
                           }
+                          if (answering === u.depositCode) {
+                            return <span className="text-xs text-gray-500">กำลังบันทึก…</span>
+                          }
                           return (
                             <div className="flex gap-1.5">
-                              <button onClick={() => void answer(u, "reject")}
-                                className="rounded-lg border border-rose-300 px-2 py-0.5 text-xs text-rose-700 hover:bg-rose-50 dark:border-rose-700/60 dark:text-rose-300 dark:hover:bg-rose-900/20">ไม่ผ่าน</button>
-                              <button onClick={() => void answer(u, "nextRound")}
-                                className="rounded-lg border border-sky-300 px-2 py-0.5 text-xs text-sky-700 hover:bg-sky-50 dark:border-sky-700/60 dark:text-sky-300 dark:hover:bg-sky-900/20">รอรอบเครดิตถัดไป</button>
+                              <button onClick={() => void answer(u, "reject")} disabled={!!answering}
+                                className="rounded-lg border border-rose-300 px-2 py-0.5 text-xs text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-700/60 dark:text-rose-300 dark:hover:bg-rose-900/20">ไม่ผ่าน</button>
+                              <button onClick={() => void answer(u, "nextRound")} disabled={!!answering}
+                                className="rounded-lg border border-sky-300 px-2 py-0.5 text-xs text-sky-700 hover:bg-sky-50 disabled:opacity-50 dark:border-sky-700/60 dark:text-sky-300 dark:hover:bg-sky-900/20">รอรอบเครดิตถัดไป</button>
                             </div>
                           )
                         })()}
@@ -563,7 +587,7 @@ export function ApVoucherImportDialog({ onClose, onDone }: { onClose: () => void
               <FileDown className="h-4 w-4" />Export Excel
             </button>
           )}
-          <button onClick={close} className={`${reply ? "" : "ml-auto "}rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5`}>ปิด</button>
+          <button onClick={close} disabled={saving} className={`${reply ? "" : "ml-auto "}rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5`}>ปิด</button>
           {(reply?.summary.update ?? 0) > 0 && (
             <button onClick={() => void confirmUpdate()} disabled={saving || busy}
               className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">

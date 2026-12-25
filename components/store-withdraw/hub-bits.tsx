@@ -3,7 +3,7 @@
 // ชิ้นส่วนอะไหล่ Hub ที่คิวสโตร์ · แผงรายละเอียด · หน้าใบของฉันใช้ร่วมกัน
 // ใบที่ไม่มี Hub (hubCount = 0) ไม่ render อะไรเลย
 import { useState } from "react"
-import { AlertTriangle } from "lucide-react"
+import { AlertTriangle, Loader2 } from "lucide-react"
 import { swalError, swalToast } from "@/lib/swal"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { hubSentText } from "@/lib/store-withdraw/hub-core"
@@ -60,6 +60,7 @@ export function HubBindDialog({ no, plate, inventoryId, current, onClose, onDone
   const [picked, setPicked] = useState<DocHit | null>(null)
   const [busy, setBusy] = useState(false)
   const submit = async () => {
+    if (busy) return
     if (!picked) return swalError("เลือก PR ก่อน")
     setBusy(true)
     try {
@@ -84,7 +85,7 @@ export function HubBindDialog({ no, plate, inventoryId, current, onClose, onDone
           picked={picked} onPick={setPicked} onClear={() => setPicked(null)} panelOpen={false} onTogglePanel={() => {}} />
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} disabled={busy} className="rounded-xl border border-[#E2E8E4] px-4 py-2.5 text-sm dark:border-white/10">ปิด</button>
-          <button type="button" data-testid="hub-bind-submit" onClick={submit} disabled={busy || !picked} className="rounded-xl bg-[#1B8C4B] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">ผูก PR</button>
+          <button type="button" data-testid="hub-bind-submit" onClick={submit} disabled={busy || !picked} className="inline-flex items-center gap-1.5 rounded-xl bg-[#1B8C4B] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{busy && <Loader2 size={14} className="animate-spin" />}ผูก PR</button>
         </div>
       </DialogContent>
     </Dialog>

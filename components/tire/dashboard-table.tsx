@@ -6,7 +6,7 @@
 
 import { useMemo, useState } from "react"
 import { CheckCircle2, Search, Truck, Undo2, X } from "lucide-react"
-import { ColHead, useColFilter, type FacetDef, type SortDef } from "@/components/tire/col-filter"
+import { ColHead, useColFilter, type ColHeadCtx, type FacetDef, type SortDef } from "@/components/tire/col-filter"
 import {
   FOLLOW_CHIP, FOLLOW_DOT, FOLLOW_LABEL, FOLLOW_ORDER, LEVEL_DOT, type Row,
 } from "@/components/tire/dashboard-shared"
@@ -47,8 +47,10 @@ const SORTS: Record<string, SortDef<Row>> = {
 const canAccept = (r: Row) => r.follow === "n"
 const canUnaccept = (r: Row) => r.follow === "a"
 
-export function TireDashTable({ rows, acting, onOpenVehicle, onAccept, onAcceptVehicle }: {
+export function TireDashTable({ rows, resetKey, acting, onOpenVehicle, onAccept, onAcceptVehicle }: {
   rows:            Row[]
+  /** เปลี่ยนเมื่อ Slicer ด้านบนเปลี่ยน — กลับไปหน้า 1 (กดรับเรื่องแล้วไม่ต้องเด้งกลับ) */
+  resetKey?:       string
   acting:          boolean
   onOpenVehicle:   (v: { branch: string; plate: string }) => void
   onAccept:        (targets: Row[], on: boolean) => Promise<boolean>
@@ -58,6 +60,8 @@ export function TireDashTable({ rows, acting, onOpenVehicle, onAccept, onAcceptV
   const [perPage, setPerPage] = useState<number>(PAGE_SIZES[1])
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [prevReset, setPrevReset] = useState(resetKey)
+  if (prevReset !== resetKey) { setPrevReset(resetKey); setPage(1) }
 
   // ยังไม่เลือกเรียง = เกินกำหนดหนักสุดก่อน (เรียงมาให้ตั้งแต่ต้น ไม่ต้องกดเอง)
   const searched = useMemo(() => {
@@ -69,6 +73,13 @@ export function TireDashTable({ rows, acting, onOpenVehicle, onAccept, onAcceptV
   }, [rows, q])
   const col = useColFilter(searched, FACETS, SORTS)
   const list = col.rows
+  // เปลี่ยนตัวกรอง/การเรียงในหัวคอลัมน์ = กลับไปหน้า 1 ไม่ค้างอยู่หน้าเดิมของรายการชุดใหม่
+  const colCtx: ColHeadCtx = {
+    ...col.ctx,
+    onSort: (k, d) => { col.ctx.onSort(k, d); setPage(1) },
+    onPick: (k, v) => { col.ctx.onPick(k, v); setPage(1) },
+  }
+  const clearCol = () => { col.clear(); setPage(1) }
 
   const pageCount = Math.max(1, Math.ceil(list.length / perPage))
   const current = Math.min(page, pageCount)
@@ -110,7 +121,7 @@ export function TireDashTable({ rows, acting, onOpenVehicle, onAccept, onAcceptV
         <h2 className="text-[15px] text-[#14271C] dark:text-white" style={fontHead}>รายการยางรายเส้น</h2>
         <span className="text-[12px] text-[#9AA8A0]" style={fontThai}>{fmtNum(list.length)} เส้น</span>
         {col.active && (
-          <button type="button" onClick={col.clear}
+          <button type="button" onClick={clearCol}
             className="inline-flex items-center gap-1 text-[12px] text-[#1B8C4B] underline-offset-4 hover:underline" style={fontThai}>
             <X size={12} /> ล้างตัวกรองในตาราง
           </button>
@@ -118,26 +129,27 @@ export function TireDashTable({ rows, acting, onOpenVehicle, onAccept, onAcceptV
         <div className="relative ml-auto w-full sm:w-[260px]">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
           <input value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }}
-            placeholder="ค้นหาทะเบียน / เบอร์รถ / ซีเรียล" className={inp + " w-full pl-8"} style={fontThai} />
+            placeholder="ค้นหาทะเบียน / เบอร์รถ / ซีเรียล" aria-label="ค้นหาทะเบียน เบอร์รถ หรือซีเรียล"
+            className={inp + " w-full pl-8"} style={fontThai} />
         </div>
       </div>
 
       {/* แถบทำรายการพร้อมกัน — โผล่เฉพาะตอนติ๊กเลือก (แบบหน้า คำขอ/อนุมัติ) */}
       {selectedRows.length > 0 && (
         <div className="sticky top-2 z-30 mb-2.5 flex flex-wrap items-center gap-2.5 rounded-2xl border border-[#1B8C4B]/25 bg-[#EAF7EF]/95 px-4 py-2.5 backdrop-blur dark:border-[#1B8C4B]/40 dark:bg-[#132018]/90">
-          <span className="text-[13px] font-medium text-[#14271C] dark:text-white" style={fontThai}>เลือกไว้ {selectedRows.length} เส้น</span>
+          <span className="text-[13px] font-medium text-[#14271C] dark:text-white" style={fontThai}>เลือกไว้ {fmtNum(selectedRows.length)} เส้น</span>
           {acceptTargets.length > 0 && (
             <button type="button" disabled={acting} onClick={() => bulk(acceptTargets, true)}
               className="inline-flex cursor-pointer items-center gap-1 rounded-[10px] bg-[#1B8C4B] px-3 py-1.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
               style={fontThai}>
-              <CheckCircle2 size={12} /> รับเรื่องที่เลือก ({acceptTargets.length})
+              <CheckCircle2 size={12} /> {acting ? "กำลังบันทึก..." : `รับเรื่องที่เลือก (${fmtNum(acceptTargets.length)})`}
             </button>
           )}
           {unacceptTargets.length > 0 && (
             <button type="button" disabled={acting} onClick={() => bulk(unacceptTargets, false)}
               className="inline-flex cursor-pointer items-center gap-1 rounded-[10px] border border-[#1B8C4B]/40 bg-white px-3 py-1.5 text-[12px] font-semibold text-[#14271C] transition-colors hover:bg-[#F0FDF4] disabled:opacity-50 dark:bg-transparent dark:text-white dark:hover:bg-white/5"
               style={fontThai}>
-              <Undo2 size={12} /> ยกเลิกรับเรื่อง ({unacceptTargets.length})
+              <Undo2 size={12} /> {acting ? "กำลังบันทึก..." : `ยกเลิกรับเรื่อง (${fmtNum(unacceptTargets.length)})`}
             </button>
           )}
           <button type="button" onClick={() => setSelected(new Set())}
@@ -158,24 +170,25 @@ export function TireDashTable({ rows, acting, onOpenVehicle, onAccept, onAcceptV
                   type="checkbox" checked={allPageSelected} onChange={toggleAllPage}
                   disabled={pageSelectable.length === 0}
                   title="เลือกทุกเส้นที่รับเรื่อง/ยกเลิกได้ในหน้านี้"
+                  aria-label="เลือกทุกเส้นในหน้านี้"
                   className="h-4 w-4 cursor-pointer accent-[#1B8C4B] disabled:opacity-30"
                 />
               </th>
-              <ColHead ctx={col.ctx} label="ทะเบียน / เบอร์รถ" className={thCls}
+              <ColHead ctx={colCtx} label="ทะเบียน / เบอร์รถ" className={thCls}
                 sortKey="plate" sortLabels={["ทะเบียน ก → ฮ", "ทะเบียน ฮ → ก"]} facetKey="plate" />
-              <ColHead ctx={col.ctx} label="แพล้นท์ / ฟลีท" className={thCls}
+              <ColHead ctx={colCtx} label="แพล้นท์ / ฟลีท" className={thCls}
                 sortKey="plant" sortLabels={["แพล้นท์ ก → ฮ", "แพล้นท์ ฮ → ก"]} facetKey="plant" />
-              <ColHead ctx={col.ctx} label="ตำแหน่ง" className={thCls}
+              <ColHead ctx={colCtx} label="ตำแหน่ง" className={thCls}
                 sortKey="position" sortLabels={["ตำแหน่ง ก → ฮ", "ตำแหน่ง ฮ → ก"]} facetKey="position" />
-              <ColHead ctx={col.ctx} label="รุ่นยาง / ซีเรียล" className={thCls}
+              <ColHead ctx={colCtx} label="รุ่นยาง / ซีเรียล" className={thCls}
                 sortKey="product" sortLabels={["รุ่น ก → ฮ", "รุ่น ฮ → ก"]} facetKey="product" />
-              <ColHead ctx={col.ctx} label="เปลี่ยนเข้า" className={thCls}
+              <ColHead ctx={colCtx} label="เปลี่ยนเข้า" className={thCls}
                 sortKey="changeIn" sortLabels={["เก่าสุดก่อน", "ใหม่สุดก่อน"]} />
-              <ColHead ctx={col.ctx} label="ระยะที่ใช้" className={thCls + " min-w-[150px]"}
+              <ColHead ctx={colCtx} label="ระยะที่ใช้" className={thCls + " min-w-[150px]"}
                 sortKey="usedPct" sortLabels={["ใช้ไปน้อยสุดก่อน", "ใช้ไปมากสุดก่อน"]} />
-              <ColHead ctx={col.ctx} label="สถานะยาง" className={thCls}
+              <ColHead ctx={colCtx} label="สถานะยาง" className={thCls}
                 sortKey="level" sortLabels={["ปกติก่อน", "หนักสุดก่อน"]} facetKey="level" />
-              <ColHead ctx={col.ctx} label="งานติดตาม" className={thCls}
+              <ColHead ctx={colCtx} label="งานติดตาม" className={thCls}
                 sortKey="follow" sortLabels={["รับเรื่อง → เปลี่ยนแล้ว", "เปลี่ยนแล้ว → รับเรื่อง"]} facetKey="follow" />
               <th className={thCls + " w-14 text-center"}>จัดการ</th>
             </tr>
@@ -193,6 +206,7 @@ export function TireDashTable({ rows, acting, onOpenVehicle, onAccept, onAcceptV
                   <td className={tdCls}>
                     <input type="checkbox" checked={selected.has(r.id)} disabled={!selectable} onChange={() => toggle(r.id)}
                       title={selectable ? "เลือกเพื่อทำรายการพร้อมกัน" : "มีคำขอเปลี่ยนแล้ว — ติดตามต่อที่หน้า คำขอ/อนุมัติ"}
+                      aria-label={`เลือกยาง ${r.plate} ${r.position}`}
                       className="h-4 w-4 cursor-pointer accent-[#1B8C4B] disabled:opacity-30" />
                   </td>
 
@@ -286,7 +300,7 @@ export function TireDashTable({ rows, acting, onOpenVehicle, onAccept, onAcceptV
         <p className="text-[12px] text-[#9AA8A0]" style={fontThai}>
           {list.length ? (
             <>
-              แสดง <span className="font-medium text-[#14271C] dark:text-white">{sliceFrom + 1}–{sliceFrom + pageRows.length}</span> จาก {fmtNum(list.length)} เส้น
+              แสดง <span className="font-medium text-[#14271C] dark:text-white">{fmtNum(sliceFrom + 1)}–{fmtNum(sliceFrom + pageRows.length)}</span> จาก {fmtNum(list.length)} เส้น
               {list.length !== rows.length ? ` (ตามตัวกรองด้านบน ${fmtNum(rows.length)})` : ""}
             </>
           ) : "ไม่มีรายการที่ตรงกับเงื่อนไข"}

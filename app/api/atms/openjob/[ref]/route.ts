@@ -10,7 +10,9 @@ type Params = { params: Promise<{ ref: string }> }
 //   คืน { maintenance_request_id, info, fields, labels, items } — fields ชื่อตรงกับตอน POST
 export async function GET(req: NextRequest, { params }: Params) {
   const { ref } = await params
-  const clean = decodeURIComponent(ref).trim()
+  let clean = ref
+  try { clean = decodeURIComponent(ref) } catch { /* % ที่ถอดไม่ได้ — ใช้ค่าดิบ */ }
+  clean = clean.trim()
   if (!clean) return NextResponse.json({ error: "ref is required" }, { status: 400 })
 
   // "options" เป็น route ของตัวเอง — กันชนกันเวลา Next จับคู่ path

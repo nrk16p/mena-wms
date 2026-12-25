@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, Database, CalendarRange, Link2, Calculator, BookOpen, ShieldCheck, Lightbulb, Download } from "lucide-react"
+import { ArrowLeft, Database, CalendarRange, Link2, Calculator, BookOpen, ShieldCheck, Lightbulb, Download, Loader2 } from "lucide-react"
 
 type MonthRow = { month: string; count: number }
 
@@ -17,6 +17,12 @@ const PREVIEW_MAX_W = 1920
 function monthLabel(month: string): string {
   const [y, m] = month.split("-")
   return `${TH_MONTHS[+m - 1]} ${(+y + 543) % 100}`
+}
+
+// เดือนนี้ตามเวลาไทย "YYYY-MM" — field month ในฐานมาจากวันที่ที่ ATMS แสดง (เวลาไทย)
+function bkkMonthKey(): string {
+  const d = new Date(Date.now() + 7 * 3600_000)
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`
 }
 
 function Card({ icon: Icon, no, title, children }: {
@@ -49,6 +55,7 @@ function QA({ q, a }: { q: string; a: React.ReactNode }) {
 export default function AtmsNewSkuBaselinePage() {
   const [monthly, setMonthly] = useState<MonthRow[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [savingPng, setSavingPng] = useState(false)
   const slideRef = useRef<HTMLDivElement>(null)
   // พรีวิวสเกลตามความกว้างจอ แต่ตัวที่ export ยังเป็น 1280×720 เป๊ะเสมอ
@@ -65,15 +72,18 @@ export default function AtmsNewSkuBaselinePage() {
 
   useEffect(() => {
     fetch("/api/atms-sku-report")
-      .then((r) => r.json())
-      .then((d) => setMonthly(d.monthly ?? []))
-      .catch(() => {})
+      .then(async (r) => {
+        const d = await r.json().catch(() => null)
+        if (!r.ok || !d) throw new Error("load failed")
+        setMonthly(d.monthly ?? [])
+      })
+      .catch(() => setLoadFailed(true))
       .finally(() => setLoading(false))
   }, [])
 
   const stat = useMemo(() => {
-    const now = new Date()
-    const curKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
+    // เดือนที่ยังไม่จบไม่นับเข้า baseline
+    const curKey = bkkMonthKey()
     const last12 = monthly.filter((r) => r.month < curKey).slice(-12)
     if (last12.length === 0) return null
     const vals = last12.map((r) => r.count)
@@ -119,7 +129,7 @@ export default function AtmsNewSkuBaselinePage() {
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
     } catch (e) {
       console.error("save png failed", e)
-      alert(`บันทึก PNG ไม่สำเร็จ: ${e instanceof Error ? e.message : e}`)
+      alert("บันทึก PNG ไม่สำเร็จ ลองกดใหม่อีกครั้ง หรือลองเปิดด้วย Chrome")
     } finally {
       setSavingPng(false)
     }
@@ -183,8 +193,12 @@ export default function AtmsNewSkuBaselinePage() {
 
         {/* 4. สูตร Baseline */}
         <Card icon={Calculator} no="4." title="สูตรการคำนวณ Baseline">
-          {loading || !stat ? (
+          {loading ? (
             <p className="text-gray-400">กำลังคำนวณจากข้อมูลจริง...</p>
+          ) : !stat ? (
+            <p className="text-red-500">
+              {loadFailed ? "โหลดข้อมูลไม่สำเร็จ ลองรีเฟรชหน้านี้อีกครั้ง" : "ยังไม่มีข้อมูลเดือนที่จบแล้ว คำนวณ baseline ไม่ได้"}
+            </p>
           ) : (
             <>
               <div className="rounded-lg bg-gray-50 dark:bg-white/[0.03] p-3 font-mono text-[12.5px] space-y-1">
@@ -286,7 +300,7 @@ export default function AtmsNewSkuBaselinePage() {
             disabled={savingPng || loading}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#0F6A3C] disabled:opacity-50 transition-colors"
           >
-            <Download size={14} />
+            {savingPng ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
             {savingPng ? "กำลังบันทึก..." : "Export PNG"}
           </button>
         </div>

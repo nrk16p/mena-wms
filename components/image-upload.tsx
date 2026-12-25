@@ -110,8 +110,21 @@ export function ImageUpload({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items])
 
-  // revoke blob URLs on unmount
-  useEffect(() => () => { items.forEach((i) => URL.revokeObjectURL(i.previewUrl)) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // revoke blob URLs on unmount — อ่านจาก ref เพราะ closure ของ effect ว่างเห็นแค่รายการตอนเปิดหน้า
+  // (รูปที่เพิ่งแนบหลังจากนั้นเลยไม่เคยถูกคืนหน่วยความจำ)
+  const itemsRef = useRef(items)
+  useEffect(() => { itemsRef.current = items }, [items])
+  useEffect(() => () => {
+    itemsRef.current.forEach((i) => { if (i.previewUrl.startsWith("blob:")) URL.revokeObjectURL(i.previewUrl) })
+  }, [])
+
+  // ปิดรูปขยายด้วย Esc
+  useEffect(() => {
+    if (!lightbox) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setLightbox(null) }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [lightbox])
 
   async function uploadOne(file: File, localId: string, safeName: string) {
     const fail = (msg: string) =>
@@ -125,7 +138,11 @@ export function ImageUpload({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ filename: safeName, file_size: file.size }),
         })
-        if (!pres.ok) { const e = await pres.json().catch(() => ({})); return fail(e.error || "ขอ upload url ไม่สำเร็จ") }
+        if (!pres.ok) {
+          if (pres.status === 401) return fail("หลุดจากระบบ รีเฟรชหน้าแล้วลองใหม่")
+          const e = await pres.json().catch(() => ({}))
+          return fail(e.error || "เริ่มอัปโหลดไม่ได้ ลองใหม่")
+        }
         const { upload_url, public_url } = await pres.json()
         const put = await fetch(upload_url, { method: "PUT", headers: { "Content-Type": "application/pdf", "x-amz-acl": "public-read" }, body: file })
         if (put.status !== 200 && put.status !== 204) return fail("อัปโหลดไฟล์ไม่สำเร็จ")
@@ -146,9 +163,9 @@ export function ImageUpload({
           ...(batchRef.current ? { batch_id: batchRef.current } : {}),
         }),
       })
-      if (!presignRes.ok) return fail("ขอ upload url ไม่สำเร็จ")
+      if (!presignRes.ok) return fail(presignRes.status === 401 ? "หลุดจากระบบ รีเฟรชหน้าแล้วลองใหม่" : "เริ่มอัปโหลดไม่ได้ ลองใหม่")
       const { media_id, batch_id, upload_url } = await presignRes.json()
-      if (!media_id || !upload_url) return fail("presign ตอบไม่ครบ")
+      if (!media_id || !upload_url) return fail("เริ่มอัปโหลดไม่ได้ ลองใหม่")
       if (!batchRef.current) batchRef.current = batch_id
 
       // 2. PUT directly to S3
@@ -157,7 +174,7 @@ export function ImageUpload({
         headers: { "Content-Type": file.type },
         body:    file,
       })
-      if (putRes.status !== 200 && putRes.status !== 204) return fail("อัปโหลดไป S3 ไม่สำเร็จ")
+      if (putRes.status !== 200 && putRes.status !== 204) return fail("อัปโหลดไฟล์ไม่สำเร็จ")
 
       // 3. complete → worker builds webp + thumbnail
       const compRes = await fetch(`/api/media/${media_id}/complete`, { method: "POST" })
@@ -178,7 +195,7 @@ export function ImageUpload({
         )
       )
     } catch {
-      fail("เกิดข้อผิดพลาดระหว่างอัปโหลด")
+      fail("อัปโหลดไม่สำเร็จ เช็กเน็ตแล้วลองใหม่")
     }
   }
 
@@ -209,28 +226,37 @@ export function ImageUpload({
     // รับรูปภาพ + PDF — อื่น ๆ บล็อกพร้อมแจ้ง
     const accepted = all.filter((f) => f.type.startsWith("image/") || isPdfFile(f))
     const blocked  = all.filter((f) => !f.type.startsWith("image/") && !isPdfFile(f))
+    // รวมข้อความแจ้งไว้เด้งครั้งเดียว — swal เด้งซ้อนกันได้ทีละกล่อง เรียกหลายครั้งข้อความแรก ๆ หายไปหมด
+    const errors: string[] = []
+    const infos: string[]  = []
+    const names = (fs: File[]) => fs.map((f) => f.name).slice(0, 3).join(", ") + (fs.length > 3 ? " ..." : "")
     if (blocked.length) {
-      swalToast("error", `อัปโหลดได้เฉพาะรูปภาพและ PDF — บล็อก ${blocked.length} ไฟล์: ${blocked.map((f) => f.name).slice(0, 3).join(", ")}${blocked.length > 3 ? " ..." : ""}`)
+      errors.push(`แนบได้เฉพาะรูปและ PDF ข้าม ${blocked.length} ไฟล์: ${names(blocked)}`)
     }
     // PDF เกิน 25MB ย่อไม่ได้ — บล็อกพร้อมแจ้ง · รูปเกิน 50MB ไม่รับ
     const pdfTooBig = accepted.filter((f) => isPdfFile(f) && f.size > MEDIA_MAX_BYTES)
     if (pdfTooBig.length) {
-      swalToast("error", `PDF ใหญ่เกิน 25MB — อัปโหลดไม่ได้: ${pdfTooBig.map((f) => f.name).slice(0, 3).join(", ")}`)
+      errors.push(`PDF ใหญ่เกิน 25MB อัปโหลดไม่ได้: ${names(pdfTooBig)}`)
     }
     const tooBig = accepted.filter((f) => !isPdfFile(f) && f.size > MEDIA_UI_MAX_BYTES)
     if (tooBig.length) {
-      swalToast("error", `ไฟล์ใหญ่เกิน 50MB — อัปโหลดไม่ได้ ${tooBig.length} ไฟล์: ${tooBig.map((f) => f.name).slice(0, 3).join(", ")}`)
+      errors.push(`รูปใหญ่เกิน 50MB อัปโหลดไม่ได้ ${tooBig.length} ไฟล์: ${names(tooBig)}`)
     }
     // รูป 25–50MB → รับไว้แล้วย่ออัตโนมัติ (แจ้งให้รู้)
     const needShrink = accepted.filter((f) => !isPdfFile(f) && f.size <= MEDIA_UI_MAX_BYTES && f.size > MEDIA_MAX_BYTES)
     if (needShrink.length) {
-      swalToast("info", `รูปใหญ่เกิน 25MB จำนวน ${needShrink.length} ไฟล์ — ระบบกำลังย่อให้อัตโนมัติ`)
+      infos.push(`รูปใหญ่เกิน 25MB ${needShrink.length} ไฟล์ กำลังย่อให้อัตโนมัติ`)
     }
 
     const remaining = max - items.length
-    const picked = accepted
-      .filter((f) => (isPdfFile(f) ? f.size <= MEDIA_MAX_BYTES : f.size <= MEDIA_UI_MAX_BYTES))
-      .slice(0, Math.max(0, remaining))
+    const sizeOk = accepted.filter((f) => (isPdfFile(f) ? f.size <= MEDIA_MAX_BYTES : f.size <= MEDIA_UI_MAX_BYTES))
+    const picked = sizeOk.slice(0, Math.max(0, remaining))
+    // เกินจำนวนที่แนบได้ — เดิมตัดทิ้งเงียบ ๆ คนเลยไม่รู้ว่าบางรูปไม่ได้แนบ
+    if (sizeOk.length > picked.length) {
+      errors.push(`แนบได้สูงสุด ${max} ไฟล์ ข้าม ${sizeOk.length - picked.length} ไฟล์`)
+    }
+    if (errors.length) swalToast("error", [...errors, ...infos].join(" · "))
+    else if (infos.length) swalToast("info", infos.join(" · "))
 
     // sanitize ชื่อไฟล์ก่อนอัปโหลด — อักขระอย่าง # ทำ URL รูปพัง (กลายเป็น fragment)
     const safeNames = picked.map((f) =>
@@ -251,7 +277,7 @@ export function ImageUpload({
       if (!isPdfFile(f) && f.size > MEDIA_MAX_BYTES) {
         toSend = await shrinkImage(f)
         if (!toSend) {
-          setItems((prev) => prev.map((it) => (it.localId === fresh[i].localId ? { ...it, status: "error", error: "ย่อรูปไม่สำเร็จ — ไฟล์ใหญ่เกิน 25MB" } : it)))
+          setItems((prev) => prev.map((it) => (it.localId === fresh[i].localId ? { ...it, status: "error", error: "ย่อรูปไม่ได้ ไฟล์ยังเกิน 25MB" } : it)))
           return
         }
       }
@@ -373,7 +399,7 @@ export function ImageUpload({
               )}
 
               {/* hover actions */}
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 bg-black/0 opacity-0 transition-all group-hover:bg-black/40 group-hover:opacity-100">
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 bg-black/0 opacity-0 transition-all group-hover:bg-black/40 group-hover:opacity-100 group-focus-within:bg-black/40 group-focus-within:opacity-100">
                 {item.status !== "error" && (
                   <button
                     type="button"
@@ -381,6 +407,7 @@ export function ImageUpload({
                       ? window.open(item.webpUrl || item.previewUrl, "_blank")
                       : setLightbox(item.webpUrl || item.previewUrl)}
                     title={isPdfName(item.filename) ? "เปิดไฟล์" : "ดูรูป"}
+                    aria-label={isPdfName(item.filename) ? `เปิดไฟล์ ${item.filename}` : `ดูรูป ${item.filename}`}
                     className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-gray-800 shadow hover:bg-white"
                   >
                     <Eye size={15} />
@@ -391,6 +418,7 @@ export function ImageUpload({
                     type="button"
                     onClick={() => downloadItem(item)}
                     title="ดาวน์โหลด"
+                    aria-label={`ดาวน์โหลด ${item.filename}`}
                     className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-gray-800 shadow hover:bg-[#1B8C4B] hover:text-white"
                   >
                     <Download size={15} />
@@ -400,7 +428,8 @@ export function ImageUpload({
                   <button
                     type="button"
                     onClick={() => removeItem(item)}
-                    title="ลบรูป"
+                    title={isPdfName(item.filename) ? "ลบไฟล์" : "ลบรูป"}
+                    aria-label={`ลบ ${item.filename}`}
                     className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-red-500 shadow hover:bg-red-500 hover:text-white"
                   >
                     <Trash2 size={15} />
@@ -428,6 +457,8 @@ export function ImageUpload({
           <button
             type="button"
             onClick={() => setLightbox(null)}
+            aria-label="ปิดรูป"
+            title="ปิด (Esc)"
             className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
           >
             <X size={18} />

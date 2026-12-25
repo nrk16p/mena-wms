@@ -6,7 +6,9 @@ import { VALHALLA, TRUCK_COSTING, decodePolyline6 } from "@/lib/garage-map"
 
 export const dynamic = "force-dynamic"
 
+// ช่องที่ไม่ได้ส่งมา (null) หรือว่าง ต้องนับเป็น "ไม่มี" — Number(null) / Number("") ได้ 0 ซึ่งผ่าน isFinite
 const n = (v: string | null) => {
+  if (v === null || v.trim() === "") return null
   const x = Number(v)
   return Number.isFinite(x) ? x : null
 }

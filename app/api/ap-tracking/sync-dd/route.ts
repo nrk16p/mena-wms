@@ -25,7 +25,17 @@ async function lastRun(code: string) {
 /** created_at ของ procurement_runs เป็น Date (pymongo) — เผื่อเป็นสตริงไม่มี timezone = UTC */
 const ms = (v: unknown) => v instanceof Date ? v.getTime() : Date.parse(String(v ?? "") + (/(Z|[+-]\d\d:?\d\d)$/.test(String(v)) ? "" : "Z"))
 
+// ห่อ try/catch — ฐานหมดเวลา (maxTimeMS 5 วิ) ต้องตอบรูป DdSyncResult เดิม ปุ่มจะขึ้น "ดึงไม่สำเร็จ" ให้กดใหม่
 export async function POST(req: NextRequest) {
+  try {
+    return await startSync(req)
+  } catch (e) {
+    console.error("[ap-tracking/sync-dd] POST failed", e)
+    return json({ status: "error", error: "db_error" }, 500)
+  }
+}
+
+async function startSync(req: NextRequest) {
   const body = await req.json().catch(() => ({}))
   const code = ddCodeOf(String(body?.code ?? ""))
   if (!code) return json({ status: "error", error: "bad_code" }, 400)
@@ -59,6 +69,17 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  try {
+    return await pollSync(req)
+  } catch (e) {
+    // หน้าเว็บมองผลที่ไม่ใช่ running/found/not_found เป็น error — ส่ง running แทน ให้รอบถัดไปถามใหม่
+    // (ฐานสะดุดรอบเดียวไม่ควรตัดการรอทั้งที่ ATMS อาจกำลังดึงอยู่ · หน้าเว็บมีเพดานรอ 90 วิอยู่แล้ว)
+    console.error("[ap-tracking/sync-dd] GET failed", e)
+    return json({ status: "running" })
+  }
+}
+
+async function pollSync(req: NextRequest) {
   const code = ddCodeOf(req.nextUrl.searchParams.get("code") ?? "")
   const since = Date.parse(req.nextUrl.searchParams.get("since") ?? "")
   if (!code || isNaN(since)) return json({ status: "error", error: "bad_params" }, 400)

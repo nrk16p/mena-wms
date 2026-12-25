@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
   const status = sp.get("status")?.trim() || ""
   const month  = sp.get("month")?.trim() || ""       // "2609"
   const q      = sp.get("q")?.trim() || ""
-  const limit  = Math.min(parseInt(sp.get("limit") ?? "500", 10) || 500, 2000)
+  const limit  = Math.max(1, Math.min(parseInt(sp.get("limit") ?? "500", 10) || 500, 2000))
 
   const filter: Record<string, unknown> = {}
   if (status) filter.status = status

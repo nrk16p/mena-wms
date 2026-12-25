@@ -23,6 +23,7 @@ export function StatusChip({ status }: { status: PcStatus }) {
   return <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_STYLE[status]}`}>{status}</span>
 }
 
+const LIST_LIMIT = 500   // ดึงครั้งเดียวแล้วกรองในเครื่อง — ใบที่เกินจากนี้ไม่ขึ้น (บอกผู้ใช้ใต้ช่องค้นหา)
 const fmtDate = (iso: string) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "")
 const monthOf = (docNo: string) => docNo.split("-")[1] ?? ""   // "2609"
 const monthLabel = (yymm: string) => `${yymm.slice(2)}/${2543 + Number(yymm.slice(0, 2))}`   // "2609" → "09/2569" (ปี พ.ศ. เต็ม)
@@ -37,13 +38,13 @@ export function PriceCompareList() {
   const [creating, setCreating] = useState(false)
 
   useEffect(() => {
-    fetch("/api/price-compare?limit=500")
+    fetch(`/api/price-compare?limit=${LIST_LIMIT}`)
       .then(async (r) => {
         const d = await r.json().catch(() => null)
         if (!r.ok) throw new Error((d && d.error) || `โหลดไม่สำเร็จ (${r.status})`)
         setRows(Array.isArray(d) ? d : [])
       })
-      .catch((e) => { setRows([]); setLoadError(e instanceof Error ? e.message : "โหลดไม่สำเร็จ") })
+      .catch((e) => { setRows([]); setLoadError(e instanceof TypeError ? "โหลดไม่สำเร็จ — เช็กอินเทอร์เน็ตแล้วรีเฟรชหน้า" : e instanceof Error ? e.message : "โหลดไม่สำเร็จ") })
   }, [])
 
   const months = useMemo(() => Array.from(new Set((rows ?? []).map((r) => monthOf(r.docNo)))).sort().reverse(), [rows])
@@ -63,10 +64,13 @@ export function PriceCompareList() {
     setCreating(true)
     try {
       const res = await fetch("/api/price-compare", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
-      const d = await res.json()
-      if (!res.ok) throw new Error(d.error || "สร้างไม่สำเร็จ")
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok || !d.docNo) throw new Error(d.error || `สร้างใบไม่สำเร็จ (${res.status})`)
       router.push(`/price-compare/${d.docNo}`)
-    } catch (e) { swalError(e instanceof Error ? e.message : "สร้างไม่สำเร็จ"); setCreating(false) }
+    } catch (e) {
+      swalError(e instanceof TypeError ? "สร้างใบไม่สำเร็จ — เช็กอินเทอร์เน็ตแล้วลองใหม่" : e instanceof Error ? e.message : "สร้างใบไม่สำเร็จ")
+      setCreating(false)
+    }
   }
 
   const inputCls = "rounded-lg border border-[#E2E8E4] dark:border-white/10 bg-white dark:bg-[#0f1117] px-3 py-2 text-sm focus:border-[#1B8C4B] focus:outline-none"
@@ -89,17 +93,24 @@ export function PriceCompareList() {
       <div className="mb-3 flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา เลขที่ / ชื่องาน / supplier / ผู้จัดทำ" className={`${inputCls} w-full pl-9`} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="ค้นหาใบเทียบราคา" placeholder="ค้นหา เลขที่ / ชื่องาน / หน่วยงาน / ผู้ได้รับเลือก / ผู้จัดทำ" className={`${inputCls} w-full pl-9`} />
         </div>
-        <select value={fStatus} onChange={(e) => setFStatus(e.target.value)} className={inputCls}>
+        <select value={fStatus} onChange={(e) => setFStatus(e.target.value)} aria-label="กรองตามสถานะ" className={inputCls}>
           <option value="">ทุกสถานะ</option>
           {PC_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
-        <select value={fMonth} onChange={(e) => setFMonth(e.target.value)} className={inputCls}>
+        <select value={fMonth} onChange={(e) => setFMonth(e.target.value)} aria-label="กรองตามเดือน" className={inputCls}>
           <option value="">ทุกเดือน</option>
           {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
         </select>
       </div>
+
+      {rows !== null && rows.length > 0 && (
+        <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
+          แสดง {filtered.length.toLocaleString("th-TH")} จาก {rows.length.toLocaleString("th-TH")} ใบ
+          {rows.length >= LIST_LIMIT && ` · ดึงมาเฉพาะ ${LIST_LIMIT} ใบที่แก้ล่าสุด ใบเก่ากว่านี้ไม่ขึ้นในรายการ`}
+        </p>
+      )}
 
       <div className="overflow-x-auto rounded-2xl border border-[#EEF2F0] dark:border-white/8 bg-white dark:bg-[#151a10]">
         <table className="w-full text-sm">
@@ -115,7 +126,7 @@ export function PriceCompareList() {
             {rows !== null && filtered.length === 0 && (
               <tr>
                 <td colSpan={9} className={`px-3 py-8 text-center ${loadError ? "text-red-600" : "text-gray-400"}`}>
-                  {loadError ? `⚠ ${loadError}` : "ไม่มีรายการ"}
+                  {loadError ? `⚠ ${loadError}` : rows.length === 0 ? "ยังไม่มีใบเทียบราคา — กด “สร้างใบเทียบราคา” ด้านบนเพื่อเริ่ม" : "ไม่พบใบที่ตรงกับคำค้น/ตัวกรอง"}
                 </td>
               </tr>
             )}

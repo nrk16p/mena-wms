@@ -99,22 +99,27 @@ export function ApPaidRoundDialog({ onClose, onDone, initialFile }: { onClose: (
         onDone()
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "นำเข้าไม่สำเร็จ")
+      // fetch ล้มระดับเครือข่ายโยน TypeError ("Failed to fetch") — แปลเป็นภาษาคนก่อนโชว์
+      setError(e instanceof TypeError ? "ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่"
+        : e instanceof Error ? e.message : "นำเข้าไม่สำเร็จ")
     } finally {
       setBusy(false)
     }
   }
 
+  // กำลังบันทึกอยู่ห้ามปิด — ปิดกลางทางแล้วไม่รู้ว่าบันทึกไปกี่ใบ
+  const close = () => { if (!busy) onClose() }
+
   const shown = saved ?? reply
   const canPreview = Boolean(sheet && !sheet.errors.length && roundDate && !saved)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={close}>
       <div onClick={(e) => e.stopPropagation()}
         className="flex max-h-[90vh] w-full max-w-3xl flex-col gap-3 overflow-hidden rounded-2xl border border-gray-200/80 bg-white p-4 dark:border-white/10 dark:bg-[#161a23]">
         <div className="flex items-center gap-2">
           <h2 className="text-base font-bold text-[#14271C] dark:text-white" style={mitr}>นำเข้าการจ่ายจากไฟล์รอบโอน</h2>
-          <button onClick={onClose} aria-label="ปิด" className="ml-auto rounded-lg p-1.5 hover:bg-gray-100 dark:hover:bg-white/10">
+          <button onClick={close} aria-label="ปิด" className="ml-auto rounded-lg p-1.5 hover:bg-gray-100 dark:hover:bg-white/10">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -128,13 +133,14 @@ export function ApPaidRoundDialog({ onClose, onDone, initialFile }: { onClose: (
           <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">
             <Upload className="h-4 w-4" />เลือกไฟล์ Excel
             <input type="file" accept=".xlsx,.xls" className="hidden" disabled={busy}
-              onChange={(e) => void pickFile(e.target.files?.[0])} />
+              onChange={(e) => { void pickFile(e.target.files?.[0]); e.target.value = "" }} />
           </label>
           {fileName && (
             <span className="flex items-center gap-1 text-xs text-gray-500">
               <FileSpreadsheet className="h-3.5 w-3.5" />{fileName}
             </span>
           )}
+          {busy && !sheet && <span className="text-xs text-gray-500">กำลังอ่านไฟล์…</span>}
           {sheet && !sheet.errors.length && (
             <span className={`text-xs text-gray-500 ${NUM}`}>
               {sheet.dds.length} ใบ · {sheet.lineCount} บรรทัด · {baht(sheet.total)} บาท
@@ -226,7 +232,7 @@ export function ApPaidRoundDialog({ onClose, onDone, initialFile }: { onClose: (
               <span className="text-xs text-gray-400">
                 {reply?.roundDate ? `รอบโอน ${thaiDate(reply.roundDate)}` : ""}
               </span>
-              <button onClick={onClose} className="ml-auto rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">
+              <button onClick={close} disabled={busy} className="ml-auto rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5">
                 ยกเลิก
               </button>
               <button onClick={() => void send(false)} disabled={busy || !reply || reply.summary.willWrite === 0}

@@ -225,40 +225,51 @@ function NotifBell({ session, isAdmin }: {
 
   useEffect(() => {
     if (!session?.user) return
+    // เปลี่ยนหน้าเร็ว ๆ แล้วคำตอบเก่ามาทีหลัง → ไม่เอามาทับของใหม่
+    let alive = true
+    // ตอบไม่ OK (403/500) = ถือว่าไม่มีรายการ แทนที่จะอ่าน JSON error
+    const getItems = (url: string) =>
+      fetch(url).then(r => (r.ok ? r.json() : null)).then((d): SkuItem[] => (Array.isArray(d?.items) ? d.items : []))
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- เริ่มโหลดรอบใหม่
     setLoading(true)
     if (isAdmin) {
-      fetch("/api/sku?status=pending&limit=6")
-        .then(r => r.json())
-        .then(d => setNotifs(d.items ?? []))
+      getItems("/api/sku?status=pending&limit=6")
+        .then(items => { if (alive) setNotifs(items) })
         .catch(() => { })
-        .finally(() => setLoading(false))
+        .finally(() => { if (alive) setLoading(false) })
     } else {
       const email = encodeURIComponent(session.user.email ?? "")
       Promise.all([
-        fetch(`/api/sku?status=approved&createdBy=${email}&limit=5`).then(r => r.json()),
-        fetch(`/api/sku?status=rejected&createdBy=${email}&limit=5`).then(r => r.json()),
+        getItems(`/api/sku?status=approved&createdBy=${email}&limit=5`),
+        getItems(`/api/sku?status=rejected&createdBy=${email}&limit=5`),
       ])
         .then(([approved, rejected]) => {
-          const combined: SkuItem[] = [
-            ...(approved.items ?? []),
-            ...(rejected.items ?? []),
-          ]
+          if (!alive) return
+          const combined: SkuItem[] = [...approved, ...rejected]
           combined.sort((a, b) =>
             new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime()
           )
           setNotifs(combined.slice(0, 6))
         })
         .catch(() => { })
-        .finally(() => setLoading(false))
+        .finally(() => { if (alive) setLoading(false) })
     }
+    return () => { alive = false }
   }, [session, isAdmin, pathname])
 
   useEffect(() => {
     function outside(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
+    function esc(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false)
+    }
     document.addEventListener("mousedown", outside)
-    return () => document.removeEventListener("mousedown", outside)
+    document.addEventListener("keydown", esc)
+    return () => {
+      document.removeEventListener("mousedown", outside)
+      document.removeEventListener("keydown", esc)
+    }
   }, [])
 
   const count = notifs.length
@@ -274,6 +285,9 @@ function NotifBell({ session, isAdmin }: {
             : "bg-white text-[#5B7568] hover:bg-[#F0FDF4] hover:text-[#1B8C4B] dark:bg-[#111714] dark:border-white/10 dark:text-gray-400 dark:hover:bg-white/5",
         ].join(" ")}
         title="การแจ้งเตือน"
+        aria-label={count > 0 ? `การแจ้งเตือน ${count} รายการ` : "การแจ้งเตือน"}
+        aria-haspopup="true"
+        aria-expanded={open}
       >
         <Bell size={15} />
         {count > 0 && (
@@ -288,7 +302,7 @@ function NotifBell({ session, isAdmin }: {
         <div className="absolute right-0 top-[calc(100%+8px)] w-80 rounded-[16px] border border-[#EEF2F0] dark:border-white/10 bg-white dark:bg-[#111714] shadow-xl z-50 overflow-hidden">
           <div className="flex items-center justify-between px-4 py-3 border-b border-[#EEF2F0] dark:border-white/[0.07]">
             <span className="text-[13px] font-bold text-[#14271C] dark:text-white" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>
-              {isAdmin ? "รออนุมัติ" : "สถานะ SKU ของฉัน"}
+              {isAdmin ? "SKU รออนุมัติ" : "สถานะ SKU ของฉัน"}
             </span>
             {count > 0 && (
               <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#EAF6EE] px-1.5 text-[10px] font-bold text-[#1B8C4B]" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>
@@ -304,7 +318,7 @@ function NotifBell({ session, isAdmin }: {
           ) : notifs.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-10 text-[#9AA8A0]">
               <Bell size={22} strokeWidth={1.5} />
-              <p className="text-[12px]" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>ไม่มีการแจ้งเตือน</p>
+              <p className="text-[12px]" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>ยังไม่มีการแจ้งเตือน</p>
             </div>
           ) : (
             <div className="divide-y divide-[#F4F7F5] dark:divide-white/5 max-h-72 overflow-y-auto">

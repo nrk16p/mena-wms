@@ -94,6 +94,7 @@ function ListInner() {
     queueMicrotask(() => { setLoading(true); setError("") })
     fetch(`/api/sku-convert?${apiQuery}`, { signal: ac.signal })
       .then(async (r) => {
+        if (r.status === 401) throw new Error("หลุดจากระบบ — รีเฟรชหน้าแล้วเข้าใหม่")
         if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `โหลดไม่สำเร็จ (${r.status})`)
         return r.json() as Promise<ConvertListResponse>
       })
@@ -109,6 +110,13 @@ function ListInner() {
   const counts = data?.counts
   const pages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1
   const filtered = !!(q || group || status || hint || stock)
+
+  // หน้าเกินจำนวนหน้าจริง (เช่นกลับจากหน้าแก้ไขแล้วรายการ "ยังไม่ทำ" ลดลง หรือเปิดลิงก์เก่า)
+  // → พาไปหน้าสุดท้ายที่มีข้อมูล แทนที่จะโชว์ตารางว่างกับ "แสดง 101–50 จาก 50"
+  useEffect(() => {
+    if (!data || loading || error || data.rows.length || !data.total || page <= 1) return
+    setParams({ page: pages > 1 ? String(pages) : null })
+  }, [data, loading, error, page, pages, setParams])
 
   const cards = [
     { key: "all", label: "ทั้งหมด", value: counts?.all, icon: Layers, tile: "v2-tile-ink", active: !status && !hint, on: () => setParams({ status: null, hint: null }) },
@@ -127,8 +135,10 @@ function ListInner() {
     setXlsx(true)
     try {
       const res = await fetch("/api/sku-convert/export")
-      const d = await res.json()
-      if (!res.ok) throw new Error(d?.error ?? "ดึงข้อมูลไม่สำเร็จ")
+      // เซิร์ฟเวอร์ล่ม/หมดเวลาอาจตอบเป็น HTML — อย่าโชว์ "Unexpected token <" ให้คนอ่าน
+      const d = await res.json().catch(() => null)
+      if (res.status === 401) throw new Error("หลุดจากระบบ — รีเฟรชหน้าแล้วเข้าใหม่")
+      if (!res.ok || !d) throw new Error(d?.error ?? `ดึงข้อมูลไม่สำเร็จ (${res.status}) ลองใหม่อีกครั้ง`)
       const { downloadConvertXlsx } = await import("@/components/sku-convert/export-xlsx")
       await downloadConvertXlsx(d.rows, d.entries, d.asOf)
       swalToast("success",

@@ -1,11 +1,11 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   Bot, Truck, Search, Sparkles, ClipboardCheck, Wrench, Check, ChevronRight,
   AlertTriangle, Loader2, RotateCcw, ShieldAlert, PackageSearch, Settings2, Database, ChevronDown, X,
 } from "lucide-react"
-import { swalError, swalToast } from "@/lib/swal"
+import { swalConfirm, swalError, swalToast } from "@/lib/swal"
 import { ImageUpload } from "./image-upload"
 import type { SkuImage } from "@/lib/media"
 
@@ -29,6 +29,17 @@ type CheckResult = { result: "" | "ปกติ" | "พบปัญหา" | "�
 type KbSymptom = {
   symptom_code: string; name_th: string; system_code: string
   severity_default: string; safety_critical: boolean; wo_case_count: number; downtime_median_h: number | null
+}
+
+// อ่าน JSON แบบไม่พัง — Vercel timeout / ngrok ล่ม จะตอบเป็น HTML ทำให้ res.json() โยน error ภาษาอังกฤษ
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function readJson(res: Response): Promise<any> {
+  try { return await res.json() } catch { return {} }
+}
+function httpErrorMsg(status: number, fallback: string): string {
+  if (status === 504) return "ใช้เวลานานเกินไป (หมดเวลา) ลองใหม่อีกครั้ง หรือลดจำนวนอาการลง"
+  if (status === 401 || status === 403) return "ไม่มีสิทธิ์ใช้หน้านี้ หรือหลุดจากระบบ ลองรีเฟรชหน้าแล้วเข้าใหม่"
+  return fallback
 }
 
 function kbSeverityLabel(s: string): string {
@@ -61,6 +72,8 @@ export function AiMixerMaintenancePage() {
   const [step, setStep] = useState(1)
   const [loading, setLoading] = useState(false)
   const [loadingMsg, setLoadingMsg] = useState("")
+  // กันกดซ้ำเร็วๆ ก่อน state loading ทันได้ render (ยิง AI ซ้ำ = เสียเงิน/บันทึกซ้ำ)
+  const busyRef = useRef(false)
 
   // ขั้น 1
   const [notifyText, setNotifyText] = useState("")
@@ -91,6 +104,7 @@ export function AiMixerMaintenancePage() {
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("aiMixerKb") ?? "{}")
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- อ่าน localStorage ได้หลัง mount เท่านั้น (กัน hydration ไม่ตรง)
       if (saved.url) setKbUrl(saved.url)
       if (saved.key) setKbKey(saved.key)
       if (saved.engine === "kb" || saved.engine === "claude") setEngine(saved.engine)
@@ -112,8 +126,8 @@ export function AiMixerMaintenancePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kb: { url: kbUrl.trim(), key: kbKey.trim() } }),
       })
-        .then((r) => r.json())
-        .then((d) => { if (Array.isArray(d.symptoms)) setCatalog(d.symptoms) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (Array.isArray(d?.symptoms)) setCatalog(d.symptoms) })
         .catch(() => {})
     }, 600) // หน่วงกัน fetch ถี่ตอนกำลังพิมพ์ URL/key
     return () => clearTimeout(t)
@@ -141,14 +155,15 @@ export function AiMixerMaintenancePage() {
   const [showPlateSug, setShowPlateSug] = useState(false)
   useEffect(() => {
     const q = vehicle.plate.trim()
-    if (q.length < 2) { setPlateSug([]); return }
+    if (q.length < 2) return // รายการเก่าถูกซ่อนตอน render (เช็คความยาวซ้ำ)
+    let cancelled = false // ผลค้นรอบเก่าที่ตอบช้า ห้ามทับรอบใหม่
     const t = setTimeout(() => {
       fetch(`/api/vehicles?q=${encodeURIComponent(q)}&limit=8`)
-        .then((r) => r.json())
-        .then((d) => setPlateSug(Array.isArray(d) ? d.slice(0, 8) : []))
-        .catch(() => setPlateSug([]))
+        .then((r) => (r.ok ? r.json() : []))
+        .then((d) => { if (!cancelled) setPlateSug(Array.isArray(d) ? d.slice(0, 8) : []) })
+        .catch(() => { if (!cancelled) setPlateSug([]) })
     }, 300)
-    return () => clearTimeout(t)
+    return () => { cancelled = true; clearTimeout(t) }
   }, [vehicle.plate])
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -181,9 +196,9 @@ export function AiMixerMaintenancePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kb: { url: kbUrl, key: kbKey } }),
       })
-      const data = await res.json()
+      const data = await readJson(res)
       setKbStatus(data.ok ? "ok" : "fail")
-      if (!data.ok) swalError(data.error || "เชื่อมต่อ KB ไม่สำเร็จ")
+      if (!data.ok) swalError(data.error || httpErrorMsg(res.status, "เชื่อมต่อ KB ไม่สำเร็จ"))
     } catch {
       setKbStatus("fail")
       swalError("เชื่อมต่อ KB ไม่สำเร็จ")
@@ -198,9 +213,10 @@ export function AiMixerMaintenancePage() {
     setLookingUp(true)
     try {
       const res = await fetch(`/api/vehicles?plates=${encodeURIComponent(plate)}`)
-      const data = await res.json()
+      if (!res.ok) { swalError(httpErrorMsg(res.status, "ดึงข้อมูลรถไม่สำเร็จ ลองใหม่อีกครั้ง")); return }
+      const data = await readJson(res)
       const v = Array.isArray(data) ? data[0] : null
-      if (!v) { swalToast("warning", "ไม่พบทะเบียนนี้ใน Vehicle Master — กรอกข้อมูลเองได้"); return }
+      if (!v) { swalToast("warning", "ไม่พบทะเบียนนี้ใน Vehicle Master กรอกข้อมูลรถเองได้เลย"); return }
       // ปี ค.ศ./พ.ศ. → อายุรถโดยประมาณ
       let age = ""
       const y = Number(v.year)
@@ -224,6 +240,8 @@ export function AiMixerMaintenancePage() {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   async function analyze(payload: Record<string, unknown>, msg: string): Promise<any | null> {
+    if (busyRef.current) return null
+    busyRef.current = true
     setLoading(true)
     setLoadingMsg(msg)
     try {
@@ -232,8 +250,9 @@ export function AiMixerMaintenancePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...payload, vehicle, engine, kb: kbUrl.trim() ? { url: kbUrl.trim(), key: kbKey.trim() } : undefined }),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "วิเคราะห์ไม่สำเร็จ")
+      const data = await readJson(res)
+      if (!res.ok) throw new Error(data.error || httpErrorMsg(res.status, "วิเคราะห์ไม่สำเร็จ ลองใหม่อีกครั้ง"))
+      if (!data.result) throw new Error("ไม่ได้รับผลวิเคราะห์ ลองใหม่อีกครั้ง")
       setKbUsed(Boolean(data.kbUsed))
       if (data.kbError) swalToast("warning", `KB API ใช้ไม่ได้ (${data.kbError}) — วิเคราะห์โดยไม่มีข้อมูลอ้างอิง`)
       if (data.fallbackToKb) swalToast("info", "เซิร์ฟเวอร์ยังไม่มี Claude API key — ใช้โหมดฐานความรู้ให้อัตโนมัติ")
@@ -242,12 +261,13 @@ export function AiMixerMaintenancePage() {
       swalError(e instanceof Error ? e.message : "วิเคราะห์ไม่สำเร็จ")
       return null
     } finally {
+      busyRef.current = false
       setLoading(false)
     }
   }
 
   async function runStep1() {
-    if (!notifyText.trim()) { swalError("กรุณากรอกข้อความแจ้งซ่อม"); return }
+    if (!notifyText.trim()) { swalError("กรุณากรอกอาการเสียที่แจ้ง"); return }
     if (!vehicle.plate.trim()) { swalError("กรุณากรอกทะเบียนรถ"); return }
     const result = await analyze({ step: 1, notifyText }, engine === "kb" ? "กำลังค้นฐานความรู้ประวัติซ่อม..." : "AI กำลังวิเคราะห์การแจ้งซ่อม...")
     if (result) setStep1(result)
@@ -255,14 +275,21 @@ export function AiMixerMaintenancePage() {
 
   async function confirmStep1() {
     if (!step1) return
+    if (!step1.symptoms.length) { swalError("ยังไม่มีอาการให้ยืนยัน แก้ข้อความแจ้งซ่อมให้ละเอียดขึ้นแล้วกดวิเคราะห์ใหม่"); return }
+    if (step1.symptoms.some((s) => !s.symptom.trim())) { swalError("มีช่องอาการที่ว่างอยู่ กรอกให้ครบก่อนยืนยัน"); return }
     const result = await analyze(
       { step: 2, confirmedTicket: { notifyText, symptoms: step1.symptoms, overall_urgency: step1.overall_urgency } },
       engine === "kb" ? "กำลังดึง Checklist จากฐานความรู้..." : "AI กำลังสร้าง Checklist สำหรับ QC...",
     )
     if (!result) return
     // แปะ key คงที่ต่อข้อ — กัน state ของ uploader เพี้ยนตอนลบข้อกลางลิสต์
-    setStep2({ ...result, checklist: (result.checklist as ChecklistItem[]).map((c) => ({ ...c, _key: crypto.randomUUID() })) })
-    setCheckResults((result.checklist as ChecklistItem[]).map(() => ({ result: "", note: "", images: [] })))
+    const checklist: ChecklistItem[] = Array.isArray(result.checklist) ? result.checklist : []
+    setStep2({
+      checklist: checklist.map((c) => ({ ...c, _key: crypto.randomUUID() })),
+      expected_parts: Array.isArray(result.expected_parts) ? result.expected_parts : [],
+      safety_precautions: Array.isArray(result.safety_precautions) ? result.safety_precautions : [],
+    })
+    setCheckResults(checklist.map(() => ({ result: "", note: "", images: [] })))
     setSymptomFound(step1.symptoms.map(() => true))
     setStep(2)
   }
@@ -272,7 +299,13 @@ export function AiMixerMaintenancePage() {
     setStep2((p) => p && ({ ...p, checklist: [...p.checklist, { item: "", method: "", expected: "", related_symptom: "เพิ่มโดย QC", custom: true, _key: crypto.randomUUID() }] }))
     setCheckResults((p) => [...p, { result: "", note: "", images: [] }])
   }
-  function removeChecklistItem(i: number) {
+  async function removeChecklistItem(i: number) {
+    // ข้อที่บันทึกผล/หมายเหตุ/รูปไว้แล้ว ถามก่อนลบ กันเผลอกด
+    const r = checkResults[i]
+    if (r && (r.result || r.note.trim() || r.images.length)) {
+      const ok = await swalConfirm("ลบข้อตรวจนี้?", "ผลตรวจ หมายเหตุ และรูปที่แนบไว้ในข้อนี้จะหายไปด้วย")
+      if (!ok.isConfirmed) return
+    }
     setStep2((p) => p && ({ ...p, checklist: p.checklist.filter((_, j) => j !== i) }))
     setCheckResults((p) => p.filter((_, j) => j !== i))
   }
@@ -295,7 +328,11 @@ export function AiMixerMaintenancePage() {
     const entries = step2.checklist
       .map((c, i) => ({ c, r: checkResults[i] }))
       .filter(({ c }) => !(c.custom && !c.item.trim()))
-    if (entries.some(({ r }) => !r?.result)) { swalError("กรุณาบันทึกผลตรวจให้ครบทุกข้อ"); return }
+    const missing = step2.checklist
+      .map((c, i) => ({ c, i }))
+      .filter(({ c, i }) => !(c.custom && !c.item.trim()) && !checkResults[i]?.result)
+      .map(({ i }) => i + 1)
+    if (missing.length) { swalError(`ยังไม่ได้เลือกผลตรวจข้อ ${missing.join(", ")} (ปกติ / พบปัญหา / ไม่ได้ตรวจ)`); return }
     const qcResult = {
       confirmed_symptoms: step1.symptoms.map((s, i) => ({ ...s, qc_confirmed: symptomFound[i] ? "พบจริง" : "ไม่พบ" })),
       // ไม่ส่ง images เข้า analyze (URL ยาว เปลือง prompt) — รูปถูกเก็บตอนบันทึก session แทน
@@ -305,13 +342,16 @@ export function AiMixerMaintenancePage() {
     }
     const result = await analyze({ step: 3, qcResult }, engine === "kb" ? "กำลังสรุปแผนซ่อมจากสถิติประวัติจริง..." : "AI กำลังวิเคราะห์อาการ จัดลำดับงาน และสรุปอะไหล่...")
     if (!result) return
-    ;(result.analysis as AnalysisItem[]).sort((a, b) => a.priority - b.priority)
-    setStep3(result)
+    const analysis: AnalysisItem[] = Array.isArray(result.analysis) ? [...result.analysis] : []
+    analysis.sort((a, b) => a.priority - b.priority)
+    setStep3({ ...result, analysis })
     setStep(3)
   }
 
   async function confirmStep3() {
     if (!step1 || !step3) return
+    if (busyRef.current) return
+    busyRef.current = true
     setLoading(true)
     setLoadingMsg("กำลังบันทึกผล...")
     try {
@@ -330,13 +370,14 @@ export function AiMixerMaintenancePage() {
           step3,
         }),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "บันทึกไม่สำเร็จ")
+      const data = await readJson(res)
+      if (!res.ok) throw new Error(data.error || httpErrorMsg(res.status, "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง"))
       setSavedId(String(data.id))
       setStep(4)
     } catch (e) {
       swalError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ")
     } finally {
+      busyRef.current = false
       setLoading(false)
     }
   }
@@ -344,7 +385,7 @@ export function AiMixerMaintenancePage() {
   function resetAll() {
     setStep(1); setStep1(null); setStep2(null); setStep3(null)
     setNotifyText(""); setExtraFindings(""); setSavedId(null)
-    setCheckResults([]); setSymptomFound([])
+    setCheckResults([]); setSymptomFound([]); setKbUsed(false)
     setVehicle({ plate: "", fleetNo: "", customer: "", plant: "", vehicleType: "", vehicleAge: "", mileage: "" })
   }
 
@@ -363,7 +404,7 @@ export function AiMixerMaintenancePage() {
 
       {/* ตั้งค่า KB API */}
       <div className="mb-4 rounded-[14px] border border-[#EEF2F0] dark:border-white/[0.07] bg-white dark:bg-[#151a17]">
-        <button onClick={() => setKbOpen((v) => !v)} className="flex w-full items-center gap-2 px-4 py-3">
+        <button type="button" onClick={() => setKbOpen((v) => !v)} aria-expanded={kbOpen} className="flex w-full items-center gap-2 px-4 py-3">
           <Settings2 size={14} className="text-[#1B8C4B]" />
           <span className="flex-1 text-left text-[12.5px] font-bold text-[#14271C] dark:text-white">
             ตั้งค่าฐานความรู้ (Mixer Repair KB API)
@@ -425,7 +466,7 @@ export function AiMixerMaintenancePage() {
                 <button onClick={testKb} disabled={kbStatus === "testing" || !kbUrl.trim() || !kbKey.trim()}
                   className="flex h-[42px] items-center gap-1.5 rounded-[11px] border border-[#1B8C4B] px-3.5 text-[12.5px] font-bold text-[#1B8C4B] hover:bg-[#F0FDF4] disabled:opacity-50 dark:hover:bg-[#1B8C4B]/10">
                   {kbStatus === "testing" ? <Loader2 size={13} className="animate-spin" /> : <Database size={13} />}
-                  ทดสอบการเชื่อมต่อ
+                  {kbStatus === "testing" ? "กำลังทดสอบ..." : "ทดสอบการเชื่อมต่อ"}
                 </button>
               </div>
             </div>
@@ -503,12 +544,12 @@ export function AiMixerMaintenancePage() {
                     onChange={(e) => { setV("plate", e.target.value); setShowPlateSug(true) }}
                     onFocus={() => setShowPlateSug(true)}
                     onBlur={() => setTimeout(() => setShowPlateSug(false), 150)} />
-                  <button onClick={lookupVehicle} disabled={lookingUp} title="ดึงข้อมูลจาก Vehicle Master"
+                  <button type="button" onClick={lookupVehicle} disabled={lookingUp || !vehicle.plate.trim()} title="ดึงข้อมูลจาก Vehicle Master" aria-label="ดึงข้อมูลรถจาก Vehicle Master"
                     className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-[11px] bg-[#1B8C4B] text-white hover:bg-[#0F6A3C] disabled:opacity-50">
                     {lookingUp ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
                   </button>
                 </div>
-                {showPlateSug && plateSug.length > 0 && (
+                {showPlateSug && plateSug.length > 0 && vehicle.plate.trim().length >= 2 && (
                   <div className="absolute left-0 right-0 z-20 mt-1 max-h-64 overflow-y-auto rounded-[11px] border border-[#E2E8E4] bg-white shadow-lg dark:border-white/10 dark:bg-[#0f1117]">
                     {plateSug.map((v) => (
                       <button key={v.plate} type="button"
@@ -532,7 +573,8 @@ export function AiMixerMaintenancePage() {
             </div>
             <button onClick={runStep1} disabled={loading}
               className="mt-4 flex items-center gap-2 rounded-[11px] bg-[#1B8C4B] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0F6A3C] disabled:opacity-50">
-              <Sparkles size={15} /> วิเคราะห์ด้วย AI
+              {loading ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+              {loading ? "กำลังวิเคราะห์..." : engine === "kb" ? "วิเคราะห์จากฐานความรู้" : "วิเคราะห์ด้วย AI"}
             </button>
           </div>
 
@@ -553,6 +595,11 @@ export function AiMixerMaintenancePage() {
               </div>
               <p className="mb-3 rounded-[11px] bg-[#F6FAF7] p-3 text-[13px] text-[#4B5F54] dark:bg-white/5 dark:text-gray-300">{step1.summary_for_confirm}</p>
               <div className="space-y-2.5">
+                {step1.symptoms.length === 0 && (
+                  <p className="rounded-[11px] border border-dashed border-[#E2E8E4] py-4 text-center text-[12.5px] text-[#9AA8A0] dark:border-white/10">
+                    ยังไม่พบอาการ ลองเขียนอาการให้ละเอียดขึ้น เช่น ตำแหน่ง ข้างซ้าย/ขวา เสียงที่ได้ยิน แล้วกดวิเคราะห์ใหม่
+                  </p>
+                )}
                 {step1.symptoms.map((s, i) => (
                   <div key={i} className="rounded-[11px] border border-[#EEF2F0] p-3 dark:border-white/10">
                     <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
@@ -560,7 +607,7 @@ export function AiMixerMaintenancePage() {
                       <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${severityCls(s.severity)}`}>{s.severity}</span>
                       {s.safety_risk && <span className="flex items-center gap-1 rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700 dark:bg-red-950/40 dark:text-red-400"><ShieldAlert size={11} /> เสี่ยงความปลอดภัย</span>}
                     </div>
-                    <input className={inputCls} value={s.symptom}
+                    <input className={inputCls} value={s.symptom} aria-label={`อาการข้อ ${i + 1}`} placeholder="ชื่ออาการ"
                       onChange={(e) => setStep1((p) => p && ({ ...p, symptoms: p.symptoms.map((x, j) => j === i ? { ...x, symptom: e.target.value } : x) }))} />
                     <p className="mt-1.5 text-[12px] text-[#9AA8A0]">{s.initial_note}</p>
                   </div>
@@ -574,9 +621,9 @@ export function AiMixerMaintenancePage() {
                   </ul>
                 </div>
               )}
-              <button onClick={confirmStep1} disabled={loading}
+              <button onClick={confirmStep1} disabled={loading || step1.symptoms.length === 0}
                 className="mt-4 flex items-center gap-2 rounded-[11px] bg-[#1B8C4B] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0F6A3C] disabled:opacity-50">
-                <Check size={15} /> ยืนยันอาการ → สร้าง Checklist QC
+                {loading ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} ยืนยันอาการ → สร้าง Checklist QC
               </button>
             </div>
           )}
@@ -606,9 +653,12 @@ export function AiMixerMaintenancePage() {
               </button>
             </div>
             <div className="space-y-2.5">
+              {step2.checklist.length === 0 && (
+                <p className="py-3 text-center text-[12px] text-[#9AA8A0]">ยังไม่มีข้อตรวจ กด &quot;+ เพิ่มข้อตรวจ&quot; เพื่อเพิ่มเอง</p>
+              )}
               {step2.checklist.map((c, i) => (
                 <div key={c._key ?? i} className="relative rounded-[11px] border border-[#EEF2F0] p-3 dark:border-white/10">
-                  <button onClick={() => removeChecklistItem(i)} title="ลบข้อนี้"
+                  <button type="button" onClick={() => removeChecklistItem(i)} title="ลบข้อนี้" aria-label={`ลบข้อตรวจที่ ${i + 1}`}
                     className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-lg text-[#9AA8A0] hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/20">
                     <X size={13} />
                   </button>
@@ -685,7 +735,7 @@ export function AiMixerMaintenancePage() {
                         </>
                       )}
                       <td className="py-1.5 text-right">
-                        <button onClick={() => removePart(i)} title="ลบอะไหล่นี้"
+                        <button type="button" onClick={() => removePart(i)} title="ลบอะไหล่นี้" aria-label={`ลบอะไหล่ ${p.part_name || "แถวนี้"}`}
                           className="flex h-6 w-6 items-center justify-center rounded-lg text-[#9AA8A0] hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/20">
                           <X size={13} />
                         </button>
@@ -695,7 +745,7 @@ export function AiMixerMaintenancePage() {
                 </tbody>
               </table>
               {step2.expected_parts.length === 0 && (
-                <p className="py-3 text-center text-[12px] text-[#9AA8A0]">ไม่มีรายการ — กด "+ เพิ่มอะไหล่" เพื่อเพิ่มเอง</p>
+                <p className="py-3 text-center text-[12px] text-[#9AA8A0]">ยังไม่มีรายการ กด &quot;+ เพิ่มอะไหล่&quot; เพื่อเพิ่มเอง</p>
               )}
             </div>
           </div>
@@ -729,7 +779,7 @@ export function AiMixerMaintenancePage() {
             </div>
             <button onClick={confirmStep2} disabled={loading}
               className="mt-4 flex items-center gap-2 rounded-[11px] bg-[#1B8C4B] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0F6A3C] disabled:opacity-50">
-              <Check size={15} /> ยืนยันผลตรวจ → ส่งให้ Supervisor วิเคราะห์
+              {loading ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} ยืนยันผลตรวจ → ส่งให้ Supervisor วิเคราะห์
             </button>
           </div>
         </div>
@@ -753,12 +803,17 @@ export function AiMixerMaintenancePage() {
               </div>
             </div>
             <div className="space-y-3">
+              {step3.analysis.length === 0 && (
+                <p className="rounded-[11px] border border-dashed border-[#E2E8E4] py-4 text-center text-[12.5px] text-[#9AA8A0] dark:border-white/10">
+                  ไม่มีงานซ่อมให้วิเคราะห์ อาจเพราะทุกอาการถูกเลือกว่า &quot;ไม่พบ&quot; หรือฐานความรู้ไม่มีข้อมูลอาการนี้
+                </p>
+              )}
               {step3.analysis.map((a, i) => (
                 <div key={i} className={`rounded-[11px] border p-3.5 ${a.repair_now ? "border-[#1B8C4B]/40" : "border-[#EEF2F0] opacity-80 dark:border-white/10"}`}>
                   <div className="mb-2 flex flex-wrap items-center gap-2">
                     <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#1B8C4B] text-[12px] font-bold text-white">{a.priority}</span>
                     <p className="flex-1 text-[13.5px] font-bold text-[#14271C] dark:text-white">{a.symptom}</p>
-                    <button
+                    <button type="button" title="กดเพื่อสลับ ซ่อมรอบนี้ / เลื่อนได้" aria-pressed={a.repair_now}
                       onClick={() => setStep3((p) => p && ({ ...p, analysis: p.analysis.map((x, j) => j === i ? { ...x, repair_now: !x.repair_now } : x) }))}
                       className={`rounded-full px-3 py-1 text-[12px] font-bold ${a.repair_now ? "bg-[#1B8C4B] text-white" : "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400"}`}>
                       {a.repair_now ? "ซ่อมรอบนี้" : "เลื่อนได้/เฝ้าระวัง"}
@@ -803,7 +858,7 @@ export function AiMixerMaintenancePage() {
             </div>
             <button onClick={confirmStep3} disabled={loading}
               className="mt-4 flex items-center gap-2 rounded-[11px] bg-[#1B8C4B] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0F6A3C] disabled:opacity-50">
-              <Check size={15} /> ยืนยันแผนซ่อม & บันทึก
+              {loading ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} ยืนยันแผนซ่อม & บันทึก
             </button>
           </div>
         </div>

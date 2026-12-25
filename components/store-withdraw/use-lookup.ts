@@ -25,7 +25,8 @@ export function useLookup<T>(kind: string, q: string, extra: Record<string, stri
         setDone({ key, rows: j.results ?? [], error: "" })
       } catch (e) {
         if (ctl.signal.aborted) return
-        setDone({ key, rows: [], error: e instanceof Error ? e.message : "ค้นหาไม่สำเร็จ ลองใหม่อีกครั้ง" })
+        // TypeError = เน็ตหลุด/เซิร์ฟเวอร์ไม่ตอบ (ข้อความอังกฤษ "Failed to fetch") → บอกเป็นภาษาไทย
+        setDone({ key, rows: [], error: e instanceof TypeError ? "เชื่อมต่อระบบไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่" : e instanceof Error ? e.message : "ค้นหาไม่สำเร็จ ลองใหม่อีกครั้ง" })
       }
     }, 300)
     return () => { clearTimeout(t); ctl.abort() }

@@ -14,5 +14,11 @@ export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams.get("q")?.trim() ?? ""
   // สั้นกว่า 3 ตัวอักษร = กว้างเกินกว่าจะมีความหมาย — ตอบทันทีโดยไม่โหลดภาพรวม
   if (q.length < AP_SEARCH_MIN_Q) return NextResponse.json({ hits: [] })
-  return NextResponse.json(searchApIndex(await getApSearchIndex(), q))
+  try {
+    return NextResponse.json(searchApIndex(await getApSearchIndex(), q))
+  } catch (e) {
+    // โหลดภาพรวมไม่สำเร็จ — หน้าเว็บซ่อนกล่องผลค้นข้ามเดือนเองเมื่อได้ non-OK (ช่องค้นหลักยังใช้ได้)
+    console.error("[ap-tracking/search] GET failed", e)
+    return NextResponse.json({ error: "ค้นข้ามเดือนไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 })
+  }
 }

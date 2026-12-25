@@ -119,7 +119,7 @@ export function OnboardingAdminPage() {
 
   const ctx: HeadCtx<SortKey, FacetKey> = {
     sort,
-    onSort: (key, dir) => setSort(dir ? { key, dir } : null),
+    onSort: (key, dir) => { setSort(dir ? { key, dir } : null); setPage(1) },
     facets,
     options,
     onPick: (key, values) => { setFacets((f) => ({ ...f, [key]: values })); setPage(1) },
@@ -140,7 +140,9 @@ export function OnboardingAdminPage() {
 
   const canSettings = roles.includes("approver") || isAdmin
   async function copyFormLink() {
-    try { await navigator.clipboard.writeText(`${window.location.origin}/form-vendor`); setCopied(true); setTimeout(() => setCopied(false), 1800) } catch { /* เบราว์เซอร์ไม่ให้คัดลอก */ }
+    const url = `${window.location.origin}/form-vendor`
+    try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1800) }
+    catch { window.prompt("คัดลอกลิงก์นี้ไปส่งให้ผู้ส่งมอบ", url) } // เบราว์เซอร์ไม่ให้คัดลอกอัตโนมัติ
   }
 
   return (
@@ -171,6 +173,12 @@ export function OnboardingAdminPage() {
           <span>{loadError}</span>
           <button type="button" className={btn.ghost} onClick={() => void load()}>ลองใหม่</button>
         </div>
+      )}
+
+      {data?.capped && (
+        <p role="status" className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-[12.5px] text-amber-800 dark:border-amber-400/30 dark:bg-amber-500/10 dark:text-amber-200">
+          แสดงเฉพาะ {data.rows.length.toLocaleString("th-TH")} ใบล่าสุด ใบที่เก่ากว่านี้ไม่อยู่ในตาราง
+        </p>
       )}
 
       {/* การ์ดสรุป */}

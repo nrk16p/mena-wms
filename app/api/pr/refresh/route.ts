@@ -11,13 +11,18 @@ const ETA_SEC = 720            // light run (30 วัน) ~11-12 นาที
 
 // POST /api/pr/refresh — สั่งดึงข้อมูลใหม่ (7 วันล่าสุด) ผ่าน pipeline atms_procurement_light
 export async function POST() {
-  const client = await clientPromise
-  const db = client.db("atms")
-
   // rate-limit: กดได้ทุก 30 นาที นับเฉพาะรอบดึงเต็ม (lib/pr-refresh.ts) — ไม่นับรอบ PR รายชั่วโมง
-  const last = await db.collection("procurement_runs")
-    .find({ pipeline: { $in: REFRESH_COUNTED_PIPELINES } }).sort({ created_at: -1 }).limit(1).next()
-  const wait = refreshWaitMin(last?.created_at as string | Date | null, Date.now())
+  // อ่าน DB พลาด → ตอบ JSON 502 (เดิมหลุดเป็น 500 ไม่มี body หน้าเว็บแจ้งผู้ใช้ไม่ได้)
+  let wait = 0
+  try {
+    const client = await clientPromise
+    const db = client.db("atms")
+    const last = await db.collection("procurement_runs")
+      .find({ pipeline: { $in: REFRESH_COUNTED_PIPELINES } }).sort({ created_at: -1 }).limit(1).next()
+    wait = refreshWaitMin(last?.created_at as string | Date | null, Date.now())
+  } catch (e) {
+    return NextResponse.json({ error: "trigger_error", detail: String(e) }, { status: 502 })
+  }
   if (wait > 0) {
     return NextResponse.json({ error: "rate_limited", retry_after_min: wait }, { status: 429 })
   }

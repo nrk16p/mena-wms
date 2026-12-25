@@ -51,18 +51,24 @@ export function TireChangePage({ branch, branchLabel }: { branch: string; branch
     const qs = new URLSearchParams({ branch, page: String(page), limit: "100" })
     if (q)            qs.set("q", q)
     if (latestFilter) qs.set("latest", latestFilter)
-    const res = await fetch(`/api/tire-change?${qs}`)
-    const d   = await res.json()
-    setItems(Array.isArray(d.items) ? d.items : [])
-    setTotal(d.total ?? 0)
-    setPages(d.pages ?? 1)
-    setSyncedAt(d.syncedAt ?? null)
-    setCronStatus(d.cronStatus ?? null)
-    setLoading(false)
+    try {
+      const res = await fetch(`/api/tire-change?${qs}`)
+      const d   = await res.json().catch(() => ({}))
+      if (!res.ok) { swalError(d.error ?? "โหลดประวัติเปลี่ยนยางไม่สำเร็จ ลองใหม่อีกครั้ง"); return }
+      setItems(Array.isArray(d.items) ? d.items : [])
+      setTotal(d.total ?? 0)
+      setPages(d.pages ?? 1)
+      setSyncedAt(d.syncedAt ?? null)
+      setCronStatus(d.cronStatus ?? null)
+    } catch {
+      swalError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่")
+    } finally {
+      setLoading(false)
+    }
   }, [branch, q, latestFilter, page])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- เริ่มโหลดรอบใหม่เมื่อเงื่อนไขเปลี่ยน
   useEffect(() => { load() }, [load])
-  useEffect(() => { setPage(1) }, [q, latestFilter])
 
   async function doSync(phpsessid?: string) {
     setSyncing(true)
@@ -70,8 +76,9 @@ export function TireChangePage({ branch, branchLabel }: { branch: string; branch
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ branch, ...(phpsessid ? { phpsessid } : {}) }),
-    })
+    }).catch(() => null)
     setSyncing(false)
+    if (!res) { swalError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่"); return }
     const d = await res.json().catch(() => ({}))
 
     if (res.status === 401) {
@@ -122,9 +129,9 @@ export function TireChangePage({ branch, branchLabel }: { branch: string; branch
       <div className="flex flex-wrap gap-3 mb-4">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาทะเบียน / Serial / สินค้า / เลขแจ้งซ่อม..." className={inp + " pl-8"} />
+          <input value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} aria-label="ค้นหา" placeholder="ค้นหาทะเบียน / Serial / สินค้า / เลขแจ้งซ่อม..." className={inp + " pl-8"} />
         </div>
-        <select value={latestFilter} onChange={(e) => setLatestFilter(e.target.value)} className={inp + " max-w-[160px]"}>
+        <select value={latestFilter} onChange={(e) => { setLatestFilter(e.target.value); setPage(1) }} aria-label="กรองรายการล่าสุด" className={inp + " max-w-[160px]"}>
           <option value="">— ทั้งหมด —</option>
           <option value="yes">ล่าสุด (yes)</option>
           <option value="no">ไม่ล่าสุด (no)</option>
@@ -165,7 +172,7 @@ export function TireChangePage({ branch, branchLabel }: { branch: string; branch
                 <tr><td colSpan={13} className="px-4 py-10 text-center text-sm text-gray-400">กำลังโหลด...</td></tr>
               ) : items.length === 0 ? (
                 <tr><td colSpan={13} className="px-4 py-10 text-center text-sm text-gray-400">
-                  ไม่พบรายการ — กด &quot;Sync from ATMS&quot; เพื่อดึงข้อมูล
+                  {q || latestFilter ? "ไม่พบรายการที่ตรงกับคำค้น" : <>ยังไม่มีรายการ — กด &quot;Sync from ATMS&quot; เพื่อดึงข้อมูล</>}
                 </td></tr>
               ) : items.map((t, i) => (
                 <tr key={t._id} className={`border-b border-gray-100 dark:border-white/5 ${i % 2 === 1 ? "bg-gray-50/50 dark:bg-white/1" : ""}`}>

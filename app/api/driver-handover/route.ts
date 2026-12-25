@@ -22,7 +22,8 @@ export async function GET() {
 
 // POST — ยืนยันรถให้ พจส. (เขียนเบอร์รถ+ทะเบียนกลับชีต)
 export async function POST(req: NextRequest) {
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง ลองใหม่อีกครั้ง" }, { status: 400 })
   const row = Number(body.row) || 0
   const name = s(body.name)
   const trucknum = s(body.trucknum)
@@ -58,7 +59,8 @@ export async function POST(req: NextRequest) {
 
 // PATCH — อัปเดตสถานะ พจส. (เขียนสถานะ+วันที่กลับชีต)
 export async function PATCH(req: NextRequest) {
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง ลองใหม่อีกครั้ง" }, { status: 400 })
   const row = Number(body.row) || 0
   const name = s(body.name)
   const toStatus = s(body.toStatus)

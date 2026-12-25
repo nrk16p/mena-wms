@@ -366,7 +366,7 @@ function Flow({ config, initial }: { config: FormConfig; initial: Draft }) {
         {submitError && <div className="vo-alert" role="alert">{submitError}</div>}
         <div className="vo-bar-row">
           {stage > 0 && (
-            <button type="button" className="vo-btn ghost" onClick={() => goTo(stage - 1)} aria-label="ย้อนกลับ"><ChevronLeft size={18} aria-hidden /> กลับ</button>
+            <button type="button" className="vo-btn ghost" onClick={() => goTo(stage - 1)} disabled={saving} aria-label="ย้อนกลับ"><ChevronLeft size={18} aria-hidden /> กลับ</button>
           )}
           {stage < LAST ? (
             <button type="button" className="vo-btn" onClick={next} disabled={(stage === 0 && !consentReady) || (stage === 3 && uploading)}>

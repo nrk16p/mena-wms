@@ -20,7 +20,8 @@ export async function GET(req: NextRequest) {
   const prefix = l3 ? `${wh}-${type}-${l1}-${l2}-${l3}-` : `${wh}-${type}-${l1}-${l2}-`
   const client = await clientPromise
   const last   = await client.db(DB).collection(COLL)
-    .find({ SKU: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}` } })
+    // ต่อท้ายด้วยเลขล้วน — ไม่งั้นประเภทที่ไม่มี L3 จะไปนับเลขของ SKU ที่มี L3 ในกลุ่มเดียวกันด้วย
+    .find({ SKU: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\d+$` } })
     .sort({ SKU: -1 })
     .limit(1)
     .toArray()

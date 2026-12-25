@@ -33,6 +33,7 @@ export function GarageMappingPage() {
   const [hist, setHist]       = useState<Hist[]>([])
   const [atms, setAtms]       = useState<Garage[]>([])
   const [nextOk, setNextOk]   = useState(true)
+  const [atmsErr, setAtmsErr] = useState(false)
   const [loading, setLoading] = useState(true)
   const [q, setQ]             = useState("")
   const [busy, setBusy]       = useState("")
@@ -41,24 +42,28 @@ export function GarageMappingPage() {
   const [open, setOpen]       = useState<Record<string, boolean>>({})
   const [checked, setChecked] = useState<Record<string, Set<string>>>({})
 
+  // ไม่ตั้ง loading ใหม่ตอนโหลดซ้ำหลังจับคู่/ย้อน — รายการเดิมค้างไว้จนได้ของใหม่ ไม่กระพริบเป็น "กำลังโหลด"
   const load = useCallback(async () => {
-    setLoading(true)
     try {
-      const m = await fetch("/api/garages/mapping").then((r) => r.json())
-      if (!m?.ok) throw new Error(m?.error || "โหลดไม่สำเร็จ")
+      const m = await fetch("/api/garages/mapping").then((r) => r.json().catch(() => ({})))
+      if (!m?.ok) throw new Error(m?.error || "โหลดรายการไม่สำเร็จ ลองรีเฟรชหน้า")
       setRows(m.rows); setHist(m.history); setNextOk(!!m.nextOk)
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "โหลดไม่สำเร็จ")
+      swalError(e instanceof Error && e.message ? e.message : "โหลดรายการไม่สำเร็จ ลองรีเฟรชหน้า")
     } finally {
       setLoading(false)
     }
   }, [])
-  useEffect(() => { load() }, [load])
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดข้อมูลจาก API ตอนเปิดหน้า
+  useEffect(() => { void load() }, [load])
   // รายชื่อ ATMS ทั้งหมด (สำหรับ "เลือกอู่อื่น") — โหลดครั้งเดียว
   useEffect(() => {
-    fetch("/api/garages/atms").then((r) => r.json())
-      .then((a) => { if (a?.garages) setAtms(a.garages.map((g: { atmsId: number; name: string; type: string }) => ({ _id: String(g.atmsId), name: g.name, type: g.type }))) })
-      .catch(() => {})
+    fetch("/api/garages/atms").then((r) => r.json().catch(() => ({})))
+      .then((a) => {
+        if (a?.garages) setAtms(a.garages.map((g: { atmsId: number; name: string; type: string }) => ({ _id: String(g.atmsId), name: g.name, type: g.type })))
+        else setAtmsErr(true)
+      })
+      .catch(() => setAtmsErr(true))
   }, [])
 
   const chosen = (r: Row): number => pick[r.name] ?? r.suggestions[0]?.atmsId ?? 0
@@ -179,7 +184,7 @@ export function GarageMappingPage() {
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อเดิม / ชื่อ ATMS..." className={inputCls + " pl-9"} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อเดิม / ชื่อ ATMS..." aria-label="ค้นหาชื่ออู่" className={inputCls + " pl-9"} />
         </div>
         {exactRows.length > 0 && (
           <button onClick={() => void confirmExact()} disabled={!!busy}
@@ -189,6 +194,7 @@ export function GarageMappingPage() {
         )}
       </div>
       {!nextOk && <p className="mb-3 text-[12px] text-amber-600">ดึง Mena-Next ไม่สำเร็จ — รอบนี้ไม่มีคำแนะนำจากรถคันเดียวกัน</p>}
+      {atmsErr && <p className="mb-3 text-[12px] text-amber-600">โหลดรายชื่ออู่ ATMS ไม่สำเร็จ — ช่อง &quot;เลือกอู่อื่น&quot; จะว่าง ลองรีเฟรชหน้า</p>}
 
       <div className="overflow-hidden rounded-[16px] border border-[#EEF2F0] dark:border-white/8 bg-white dark:bg-[#151a10]">
         {loading ? (
@@ -202,7 +208,8 @@ export function GarageMappingPage() {
           return (
             <div key={r.name} className="border-b border-[#F1F5F2] dark:border-white/5 px-4 py-3">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <button onClick={() => setOpen((o) => ({ ...o, [r.name]: !o[r.name] }))} className="text-gray-400 hover:text-gray-600" title="ดู/เลือกทีละใบ">
+                <button onClick={() => setOpen((o) => ({ ...o, [r.name]: !o[r.name] }))} className="text-gray-400 hover:text-gray-600" title="ดู/เลือกทีละใบ"
+                  aria-label={isOpen ? `ซ่อนใบงานของ ${r.name}` : `ดูใบงานของ ${r.name} ทีละใบ`} aria-expanded={isOpen}>
                   {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                 </button>
                 <span className="text-sm font-semibold text-[#14271C] dark:text-white">{r.name}</span>
@@ -268,7 +275,7 @@ export function GarageMappingPage() {
                 ) : (
                   <button onClick={() => void undo(h)} disabled={!!busy}
                     className="ml-auto inline-flex items-center gap-1 rounded-md border border-[#E2E8E4] px-2 py-0.5 text-[11.5px] text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:text-gray-300">
-                    <Undo2 size={12} /> {busy === "undo:" + h.id ? "..." : "ย้อนกลับ"}
+                    <Undo2 size={12} /> {busy === "undo:" + h.id ? "กำลังย้อน..." : "ย้อนกลับ"}
                   </button>
                 )}
               </div>

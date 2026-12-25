@@ -12,7 +12,7 @@ export default function PendingSubmittedPage() {
       <h1 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">ส่ง SKU เรียบร้อยแล้ว</h1>
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
         SKU ของคุณอยู่ในสถานะ <span className="font-medium text-amber-600 dark:text-amber-400">รออนุมัติ</span><br />
-        Admin จะตรวจสอบและอนุมัติในเร็วๆ นี้
+        ผู้จัดการหรือแอดมินจะตรวจแล้วอนุมัติให้
       </p>
       <div className="flex gap-3 justify-center">
         <Link
@@ -29,6 +29,12 @@ export default function PendingSubmittedPage() {
           ดูรายการ SKU
         </Link>
       </div>
+      <p className="mt-5 text-xs text-gray-500 dark:text-gray-400">
+        ติดตามสถานะได้ที่{" "}
+        <Link href="/sku/my-submissions" className="font-medium text-gray-700 dark:text-gray-300 underline hover:text-gray-900 dark:hover:text-white">
+          รายการของฉัน
+        </Link>
+      </p>
     </div>
   )
 }

@@ -19,10 +19,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   for (const k of ["pr", "preparer", "approver1", "approver2"]) if (k in b) set[k] = String(b[k] ?? "").trim()
   if ("plateNotes" in b) set.plateNotes = cleanPlateNotes(b.plateNotes)
   if (("fromDate" in set && !set.fromDate) || ("toDate" in set && !set.toDate)) return NextResponse.json({ error: "วันที่ไม่ถูกต้อง" }, { status: 400 })
+  if ("pr" in set && !set.pr) return NextResponse.json({ error: "ต้องมีเลข PR" }, { status: 400 })
+  if (set.fromDate && set.toDate && set.fromDate > set.toDate) return NextResponse.json({ error: "จากวันที่ต้องไม่เกินถึงวันที่" }, { status: 400 })
   set.updatedAt = new Date()
   set.updatedBy = session.user?.name ?? session.user?.email ?? ""
   const db = await sheetDb()
-  await db.collection(ROUNDS_COLL).updateOne({ _id }, { $set: set })
+  const r = await db.collection(ROUNDS_COLL).updateOne({ _id }, { $set: set })
+  if (r.matchedCount === 0) return NextResponse.json({ error: "ไม่พบรอบนี้ (อาจถูกลบไปแล้ว)" }, { status: 404 })
   return NextResponse.json({ ok: true })
 }
 

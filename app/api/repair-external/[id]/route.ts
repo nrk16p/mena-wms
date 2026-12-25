@@ -7,7 +7,7 @@ import { buildDoc } from "../route"
 import { diffRepair, writeRepairLog } from "@/lib/repair-log"
 import { bkkToday } from "@/lib/bkk-time"
 import { emitRepairEvents, eventBase, quotationChange } from "@/lib/repair-events"
-import { badDateError, isDoneStatus, openJobConflictFilter } from "@/lib/repair-external"
+import { badDateError, isDoneStatus, normalizeStatus, openJobConflictFilter } from "@/lib/repair-external"
 import { attachGarageId } from "@/lib/atms-garage"
 
 const DB   = process.env.MONGO_DB ?? "master_data"
@@ -17,7 +17,7 @@ type Params = { params: Promise<{ id: string }> }
 // GET /api/repair-external/[id] — ดึงรายการเดียว (สำหรับลิงก์แชร์ ?id=)
 export async function GET(_req: NextRequest, { params }: Params) {
   const { id } = await params
-  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 })
+  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "รหัสรายการไม่ถูกต้อง" }, { status: 400 })
   const client = await clientPromise
   const doc    = await client.db(DB).collection(COLL).findOne({ _id: new ObjectId(id) })
   if (!doc) return NextResponse.json({ error: "ไม่พบรายการ" }, { status: 404 })
@@ -27,9 +27,13 @@ export async function GET(_req: NextRequest, { params }: Params) {
 // PUT /api/repair-external/[id]
 export async function PUT(req: NextRequest, { params }: Params) {
   const { id } = await params
-  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 })
-  const body = await req.json()
+  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "รหัสรายการไม่ถูกต้อง" }, { status: 400 })
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง ลองใหม่อีกครั้ง" }, { status: 400 })
   const doc  = await attachGarageId(buildDoc(body))
+  // กติกาเดียวกับตอนสร้าง — บันทึกทับโดยไม่มีทะเบียน/สถานะ จะได้ใบงานที่หาไม่เจอในตาราง
+  if (!doc.plate)  return NextResponse.json({ error: "กรุณาระบุทะเบียนรถ" }, { status: 400 })
+  if (!doc.status) return NextResponse.json({ error: "กรุณาเลือกสถานะ" }, { status: 400 })
 
   const session = await getServerSession(authOptions)
   const client  = await clientPromise
@@ -60,7 +64,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
   const changes = diffRepair(existing, doc)
   const now = new Date()
   // อัปเดตวันเข้าสถานะเมื่อสถานะเปลี่ยนเท่านั้น (ไว้คำนวณ "ค้างในสถานะกี่วัน")
-  const statusChanged = String(existing.status ?? "") !== doc.status
+  // เทียบหลังแปลงชื่อเก่า — ใบที่ยังเก็บ "รอรถเข้า" ไม่ถือว่าเปลี่ยนสถานะ (วันค้างในสถานะไม่ถูกรีเซ็ต)
+  const statusChanged = normalizeStatus(String(existing.status ?? "")) !== doc.status
   const statusSince = statusChanged ? bkkToday() : (existing.statusSince ?? "")
   const statusSinceAt = statusChanged ? now.toISOString() : (existing.statusSinceAt ?? "")
   const editedBy = session?.user?.name || session?.user?.email || existing.editedBy || ""
@@ -94,7 +99,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
 // DELETE /api/repair-external/[id]
 export async function DELETE(_req: NextRequest, { params }: Params) {
   const { id } = await params
-  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 })
+  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "รหัสรายการไม่ถูกต้อง" }, { status: 400 })
 
   const session = await getServerSession(authOptions)
   const client  = await clientPromise
@@ -102,16 +107,15 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   const col     = db.collection(COLL)
 
   const existing = await col.findOne({ _id: new ObjectId(id) })
+  if (!existing) return NextResponse.json({ error: "ไม่พบรายการ อาจถูกลบไปแล้ว" }, { status: 404 })
   await col.deleteOne({ _id: new ObjectId(id) })
-  if (existing) {
-    await writeRepairLog(db, {
-      repairId: id,
-      plate: existing.plate ?? "", fleetNo: existing.fleetNo ?? "",
-      action: "delete",
-      by:      session?.user?.name  || "",
-      byEmail: session?.user?.email || "",
-      at: new Date(),
-    })
-  }
+  await writeRepairLog(db, {
+    repairId: id,
+    plate: existing.plate ?? "", fleetNo: existing.fleetNo ?? "",
+    action: "delete",
+    by:      session?.user?.name  || "",
+    byEmail: session?.user?.email || "",
+    at: new Date(),
+  })
   return NextResponse.json({ ok: true })
 }

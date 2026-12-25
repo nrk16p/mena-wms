@@ -8,10 +8,11 @@ import { AP_TEMPLATE_DOCS, cleanTemplateDocs, type ApDocTemplate, type ApTplDocK
 
 // PUT แม่แบบ — คีย์ = code (รหัส ATMS) · ไม่มีรหัสใช้ชื่อแทน (ฝั่ง API ใช้กติกาเดียวกัน)
 export async function putDocTemplate(code: string, name: string, docs: ApTplDocKey[]): Promise<ApDocTemplate> {
+  // fetch ล้มระดับเครือข่ายโยน TypeError ("Failed to fetch") — แปลเป็นภาษาคนก่อนส่งให้คนเรียกโชว์
   const res = await fetch("/api/ap-doc-templates", {
     method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code, name, docs }),
-  })
+  }).catch(() => { throw new Error("บันทึกแม่แบบไม่สำเร็จ ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่") })
   const d = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(d?.error ?? "บันทึกแม่แบบไม่สำเร็จ")
   return d.template as ApDocTemplate

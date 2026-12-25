@@ -10,6 +10,9 @@ const SORTABLE = new Set([
   "standardDistance", "standardPrice", "standardBahtPerKm", "updatedAt",
 ])
 
+// ค้นหาด้วย regex — escape ก่อน ไม่งั้นพิมพ์ "(" หรือ "+" แล้ว Mongo โยน error เป็น 500
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 // GET /api/tire-master?page=1&limit=50&q=&brand=&tireType=&sortBy=brand&sortDir=asc
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl
@@ -19,8 +22,8 @@ export async function GET(req: NextRequest) {
   const sortByRaw  = searchParams.get("sortBy")  ?? "brand"
   const sortBy     = SORTABLE.has(sortByRaw) ? sortByRaw : "brand"
   const sortDir    = searchParams.get("sortDir") === "desc" ? -1 : 1
-  const page  = Math.max(1, parseInt(searchParams.get("page") ?? "1"))
-  const limit = Math.min(200, Math.max(1, parseInt(searchParams.get("limit") ?? "50")))
+  const page  = Math.max(1, parseInt(searchParams.get("page") ?? "1") || 1)
+  const limit = Math.min(200, Math.max(1, parseInt(searchParams.get("limit") ?? "50") || 50))
 
   const client = await clientPromise
   const col    = client.db(DB).collection(COLL)
@@ -30,11 +33,12 @@ export async function GET(req: NextRequest) {
   if (brand)    filter.brand    = brand
   if (tireType) filter.tireType = tireType
   if (q) {
+    const re = escapeRe(q)
     filter["$or"] = [
-      { brand:     { $regex: q, $options: "i" } },
-      { tireSize:  { $regex: q, $options: "i" } },
-      { tireModel: { $regex: q, $options: "i" } },
-      { note:      { $regex: q, $options: "i" } },
+      { brand:     { $regex: re, $options: "i" } },
+      { tireSize:  { $regex: re, $options: "i" } },
+      { tireModel: { $regex: re, $options: "i" } },
+      { note:      { $regex: re, $options: "i" } },
     ]
   }
 
@@ -54,7 +58,8 @@ export async function GET(req: NextRequest) {
 
 // POST /api/tire-master — create a master entry
 export async function POST(req: NextRequest) {
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
   const brand    = String(body.brand    ?? "").trim()
   const tireSize = String(body.tireSize ?? "").trim()
   if (!brand)    return NextResponse.json({ error: "กรุณาระบุยี่ห้อยาง" }, { status: 400 })

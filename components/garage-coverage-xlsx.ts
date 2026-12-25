@@ -5,6 +5,7 @@ import { downloadExcelBook, type ExcelCol, type ExcelRow } from "@/lib/excel-tab
 import { COVERAGE_WORKS, doesWork } from "@/lib/garage-coverage-works"
 import type { CoverageRow } from "@/lib/garage-coverage"
 import type { GarageHit, GarageSource } from "@/lib/garage-geo"
+import { bkkToday } from "@/lib/bkk-time"
 
 export const SOURCE_LABEL: Record<GarageSource, string> = { avl: "อู่ AVL", fleet: "อู่ที่ยังไม่ได้ยืนยัน", pin: "ยังไม่ผ่านอนุมัติ", manual: "เพิ่มเองในแผนที่" }
 
@@ -38,7 +39,8 @@ function areaRow(r: CoverageRow, withLevel: boolean): ExcelRow {
   const lv = level(r)
   const cells: ExcelRow["cells"] = {
     province: r.province, district: r.district ?? "", trucks: r.trucks, plants: [...new Set(r.plants)].join(", "),
-    garages: r.garages, avl: r.bySource.avl, fleet: r.bySource.fleet, pin: r.bySource.pin, withPhone: r.withPhone,
+    // อู่ที่เพิ่มเองในแผนที่นับรวมช่อง "ยังไม่ได้ยืนยัน" (เหมือนหน้าเว็บ) — ไม่งั้นสามช่องรวมกันไม่เท่า "อู่รวม"
+    garages: r.garages, avl: r.bySource.avl, fleet: r.bySource.fleet + (r.bySource.manual ?? 0), pin: r.bySource.pin, withPhone: r.withPhone,
     tpg: r.trucksPerGarage, tpgAvl: r.trucks && r.bySource.avl ? Math.round((r.trucks / r.bySource.avl) * 10) / 10 : null,
     per100: r.per100, level: lv.label,
   }
@@ -84,16 +86,18 @@ function garageRow(g: GarageHit): ExcelRow {
 
 export async function downloadCoverageXlsx(data: { asOf: string; rows: CoverageRow[]; totals: { unknownPlants: string[] } }) {
   const r = await fetch("/api/vendors/map")
-  const j = await r.json()
-  if (!r.ok) throw new Error(j.error ?? "โหลดรายชื่ออู่ไม่สำเร็จ")
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok || !Array.isArray(j.items)) throw new Error(j.error ?? "โหลดรายชื่ออู่ไม่สำเร็จ ลองใหม่อีกครั้ง")
+  const ORDER: GarageSource[] = ["avl", "fleet", "manual", "pin"]
   const garages = (j.items as GarageHit[]).slice().sort((a, b) =>
     (a.address?.province || "ฮ").localeCompare(b.address?.province || "ฮ", "th") ||
-    ["avl", "fleet", "pin"].indexOf(a.source) - ["avl", "fleet", "pin"].indexOf(b.source) || a.name.localeCompare(b.name, "th"))
+    ORDER.indexOf(a.source) - ORDER.indexOf(b.source) || a.name.localeCompare(b.name, "th"))
 
-  const now = new Date().toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" })
+  const now = new Date().toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" })
   const sub = `ส่งออก ${now} · ข้อมูลรถ ณ ${data.asOf || "-"} · อู่นับทุกแหล่ง (AVL / ยังไม่ได้ยืนยัน / ยังไม่ผ่านอนุมัติ) แยกคอลัมน์ไว้ให้`
   const districts = data.rows.flatMap((p) => p.districts ?? [])
-  const stamp = new Date().toISOString().slice(0, 10)
+  // วันที่ตามเวลาไทย — toISOString เป็น UTC ก่อน 7 โมงเช้าชื่อไฟล์จะได้วันเมื่อวาน
+  const stamp = bkkToday()
   return downloadExcelBook(`สรุปอู่รายจังหวัด_${stamp}.xlsx`, [
     { sheetName: "รายจังหวัด", title: "สรุปอู่รายจังหวัด เทียบจำนวนรถ", subtitle: sub, columns: areaCols(false), rows: data.rows.map((x) => areaRow(x, true)), freezeCols: 1 },
     { sheetName: "รายอำเภอ", title: "สรุปอู่รายอำเภอ", subtitle: sub, columns: areaCols(true), rows: districts.map((x) => areaRow(x, false)), freezeCols: 2 },

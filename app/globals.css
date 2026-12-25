@@ -158,6 +158,9 @@
 }
 .m-float { animation: floaty 3.4s ease-in-out infinite; }
 .m-wave  { transform-box: fill-box; transform-origin: 50% 95%; animation: wave 1.7s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .m-float, .m-wave { animation: none; }
+}
 
 /* ── แถบคืบหน้าแบบไม่รู้เวลาจบ (indeterminate) ──
    ใช้ตอนรอข้อมูลที่ไม่รู้ว่าจะนานแค่ไหน เช่นสลับเดือนในหน้าติดตามเจ้าหนี้

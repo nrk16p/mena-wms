@@ -1,7 +1,9 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
+import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
+import { useSession } from "next-auth/react"
 import { WAREHOUSE, EXPENSE_TYPE, SYSTEM_L1, SUB_ASSEMBLY_L2, POSITION, UNIT, GRADE, VEHICLE_TYPE, EXPENSE_TYPES_NO_PRICE } from "@/lib/codes"
 import { COMPONENT_L3 } from "@/lib/codes-l3"
 import { BrandCombobox } from "@/components/brand-combobox"
@@ -9,6 +11,7 @@ import { VehicleMultiSelect } from "@/components/vehicle-multi-select"
 import { ImageUpload } from "@/components/image-upload"
 import type { SkuImage } from "@/lib/media"
 import { swalToast, swalError } from "@/lib/swal"
+import { isAdmin } from "@/lib/roles"
 
 type SkuDoc = Record<string, unknown>
 type CodeMap = Record<string, { th: string; en: string }>
@@ -26,10 +29,17 @@ function toStaticMap(obj: Record<string, any>): CodeMap {
 export default function EditSkuPage() {
   const { sku } = useParams<{ sku: string }>()
   const router  = useRouter()
+  const { data: session, status: authStatus } = useSession()
 
   const [doc, setDoc]         = useState<SkuDoc | null>(null)
+  const [loadError, setLoadError] = useState("")
   const [saving, setSaving]   = useState(false)
+  const savingRef             = useRef(false)   // กันกดบันทึกซ้ำก่อนปุ่มจะ disable ทัน
   const [error, setError]     = useState("")
+  // Grade/หน่วย คุมค่าเอง — ตัวเลือกโหลดตามมาทีหลัง ถ้าใช้ defaultValue
+  // ค่าเดิมจะหลุดไปเป็นตัวเลือกแรก แล้วกดบันทึกทับ Grade/หน่วยผิดโดยไม่รู้ตัว
+  const [gradeValue, setGradeValue] = useState("")
+  const [unitValue, setUnitValue]   = useState("")
   const [atmsCodes, setAtmsCodes]     = useState<string[]>([])
   const [atmsInput, setAtmsInput]     = useState("")
   const [brandValue, setBrandValue]   = useState("")
@@ -63,10 +73,16 @@ export default function EditSkuPage() {
   }, [])
 
   useEffect(() => {
-    fetch(`/api/sku/${sku}`)
-      .then((r) => r.json())
+    fetch(`/api/sku/${encodeURIComponent(sku)}`)
+      .then(async (r) => {
+        const d = await r.json().catch(() => null)
+        if (!r.ok || !d) throw new Error(r.status === 404 ? "ไม่พบ SKU นี้ อาจถูกลบไปแล้ว" : (d?.error ?? "โหลดข้อมูล SKU ไม่สำเร็จ"))
+        return d
+      })
       .then((d) => {
         setDoc(d)
+        setGradeValue(String(d["Grade"] ?? ""))
+        setUnitValue(String(d["หน่วย"] ?? ""))
         const raw = d["รหัสATMS"]
         setAtmsCodes(Array.isArray(raw) ? raw : raw ? [raw] : [])
         setBrandValue(String(d["ยี่ห้อ"] ?? ""))
@@ -85,9 +101,24 @@ export default function EditSkuPage() {
             if (rows.length) setGradeOptions(Object.fromEntries(rows.map((r) => [r.code, { th: r.th, en: r.en }])))
           }).catch(() => {})
       })
+      // TypeError = เน็ตหลุด/เรียกไม่ถึงเซิร์ฟเวอร์ · Error อื่นคือข้อความที่เราตั้งไว้ข้างบน
+      .catch((e) => setLoadError(e instanceof Error && !(e instanceof TypeError) ? e.message : "เชื่อมต่อไม่ได้ ลองรีเฟรชหน้าอีกครั้ง"))
   }, [sku])
 
+  if (loadError) {
+    return (
+      <div className="max-w-3xl p-6">
+        <p className="text-sm text-red-500">{loadError}</p>
+        <Link href="/sku" className="mt-3 inline-block text-sm text-gray-600 dark:text-gray-300 underline">กลับไปรายการ SKU</Link>
+      </div>
+    )
+  }
   if (!doc) return <div className="text-sm text-gray-400 p-6">กำลังโหลด...</div>
+
+  // กติกาเดียวกับ PUT /api/sku/[id]: แอดมินแก้ได้ทุกใบ · คนอื่นแก้ได้แค่ใบที่ตัวเองส่งและยังรออนุมัติ
+  const email = session?.user?.email ?? ""
+  const readOnly = authStatus === "authenticated" && !isAdmin(email)
+    && !(doc["createdBy"] === email && doc["status"] === "pending")
 
   const type = String(doc["ประเภทค่าใช้จ่าย"] ?? "")
   const l1   = String(doc["ระบบ_L1"] ?? "")
@@ -104,7 +135,9 @@ export default function EditSkuPage() {
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (savingRef.current || readOnly) return
     if (atmsCodes.length === 0) { setError("กรุณาระบุรหัส ATMS อย่างน้อย 1 รหัส"); return }
+    savingRef.current = true
     setSaving(true)
     setError("")
 
@@ -119,12 +152,22 @@ export default function EditSkuPage() {
     body["images"] = images
     if (noPrice) body["ราคาต่อหน่วย"] = "0"
 
-    const res = await fetch(`/api/sku/${sku}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    })
+    let res: Response
+    try {
+      res = await fetch(`/api/sku/${encodeURIComponent(sku)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    } catch {
+      savingRef.current = false
+      setSaving(false)
+      setError("เชื่อมต่อไม่ได้ ยังไม่ได้บันทึก ลองกดอีกครั้ง")
+      swalError("เชื่อมต่อไม่ได้ ยังไม่ได้บันทึก ลองกดอีกครั้ง")
+      return
+    }
 
+    savingRef.current = false
     setSaving(false)
     if (!res.ok) {
       // ให้เห็นเหตุผลจริงจากเซิร์ฟเวอร์ เช่น แก้ใบที่คนอื่นส่ง หรือใบที่อนุมัติแล้ว
@@ -156,8 +199,15 @@ export default function EditSkuPage() {
   return (
     <div className="max-w-3xl">
       <div className="mb-6">
-        <h1 className="text-xl font-semibold text-gray-900 dark:text-white">แก้ไข SKU</h1>
+        <h1 className="text-xl font-semibold text-gray-900 dark:text-white">{readOnly ? "ข้อมูล SKU" : "แก้ไข SKU"}</h1>
         <p className="font-mono text-sm text-gray-500 dark:text-gray-400 mt-0.5">{sku}</p>
+        {readOnly && (
+          <div className="mt-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 px-4 py-2.5 text-sm text-amber-700 dark:text-amber-400">
+            {doc["createdBy"] === email
+              ? "SKU นี้ไม่ได้อยู่ในสถานะรออนุมัติแล้ว ดูได้อย่างเดียว ถ้าต้องแก้ให้แจ้งแอดมิน"
+              : "ดูได้อย่างเดียว แก้ได้เฉพาะแอดมินหรือคนที่ส่ง SKU นี้ (ตอนยังรออนุมัติ)"}
+          </div>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
@@ -214,7 +264,7 @@ export default function EditSkuPage() {
               {positions.map((p) => (
                 <span key={p} className="inline-flex items-center gap-1 rounded bg-gray-100 dark:bg-white/10 text-gray-700 dark:text-gray-300 px-1.5 py-0.5 text-xs font-mono">
                   {p} — {posOptions[p]?.th ?? p}
-                  <button type="button" onClick={() => setPositions((prev) => prev.filter((x) => x !== p))} className="hover:text-red-500">×</button>
+                  <button type="button" aria-label={`เอาตำแหน่ง ${p} ออก`} onClick={() => setPositions((prev) => prev.filter((x) => x !== p))} className="hover:text-red-500">×</button>
                 </span>
               ))}
               <select
@@ -236,7 +286,8 @@ export default function EditSkuPage() {
           </div>
           <div>
             <label className={labelCls}>หน่วย</label>
-            <select name="หน่วย" defaultValue={field("หน่วย")} className={selectCls}>
+            <select name="หน่วย" value={unitValue} onChange={(e) => setUnitValue(e.target.value)} className={selectCls}>
+              {unitValue && !unitOptions[unitValue] && <option value={unitValue}>{unitValue}</option>}
               {Object.entries(unitOptions).map(([k, v]) => <option key={k} value={k}>{k} — {v.th}</option>)}
             </select>
           </div>
@@ -256,7 +307,8 @@ export default function EditSkuPage() {
           </div>
           <div>
             <label className={labelCls}>Grade</label>
-            <select name="Grade" defaultValue={field("Grade")} className={selectCls}>
+            <select name="Grade" value={gradeValue} onChange={(e) => setGradeValue(e.target.value)} className={selectCls}>
+              {gradeValue && !gradeOptions[gradeValue] && <option value={gradeValue}>{gradeValue}</option>}
               {Object.entries(gradeOptions).map(([k, v]) => <option key={k} value={k}>{k} — {v.th}</option>)}
             </select>
           </div>
@@ -273,7 +325,7 @@ export default function EditSkuPage() {
               {compatRefs.map((c) => (
                 <span key={c} className="inline-flex items-center gap-1 rounded bg-gray-100 dark:bg-white/10 text-gray-700 dark:text-gray-300 px-1.5 py-0.5 text-xs font-mono">
                   {c}
-                  <button type="button" onClick={() => setCompatRefs((p) => p.filter((x) => x !== c))} className="hover:text-red-500">×</button>
+                  <button type="button" aria-label={`เอาเบอร์ ${c} ออก`} onClick={() => setCompatRefs((p) => p.filter((x) => x !== c))} className="hover:text-red-500">×</button>
                 </span>
               ))}
               <input
@@ -318,7 +370,7 @@ export default function EditSkuPage() {
             {atmsCodes.map((code) => (
               <span key={code} className="inline-flex items-center gap-1 rounded-md bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300 px-2 py-0.5 text-xs font-mono">
                 {code}
-                <button type="button" onClick={() => setAtmsCodes((p) => p.filter((c) => c !== code))} className="hover:text-red-500 transition-colors">×</button>
+                <button type="button" aria-label={`เอารหัส ${code} ออก`} onClick={() => setAtmsCodes((p) => p.filter((c) => c !== code))} className="hover:text-red-500 transition-colors">×</button>
               </span>
             ))}
           </div>
@@ -351,11 +403,14 @@ export default function EditSkuPage() {
         {error && <p className="text-sm text-red-500">{error}</p>}
 
         <div className="flex gap-3 pt-2">
-          <button type="submit" disabled={saving} className="flex-1 rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 py-2.5 text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50">
-            {saving ? "กำลังบันทึก..." : "บันทึก"}
-          </button>
+          {!readOnly && (
+            <button type="submit" disabled={saving} className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 py-2.5 text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50">
+              {saving && <span className="h-3.5 w-3.5 rounded-full border-2 border-current border-t-transparent animate-spin" aria-hidden />}
+              {saving ? "กำลังบันทึก..." : "บันทึก"}
+            </button>
+          )}
           <button type="button" onClick={() => router.back()} className="rounded-lg border border-gray-200 dark:border-white/10 px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/8 transition-colors">
-            ยกเลิก
+            {readOnly ? "กลับ" : "ยกเลิก"}
           </button>
         </div>
       </form>

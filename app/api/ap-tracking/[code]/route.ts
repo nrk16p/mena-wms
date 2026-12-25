@@ -49,10 +49,26 @@ function isValidYmd(v: string): boolean {
   return day >= 1 && day <= daysInMonth
 }
 
+// เลขใบจาก URL — มี "%" หลุดมาแบบไม่ครบรูป decodeURIComponent จะโยน URIError ให้ทั้ง route ตอบ 500
+// ถอดไม่ได้ก็ใช้ค่าดิบ (เลข DD จริงไม่มี % อยู่แล้ว จะได้ "ไม่พบ" แทนหน้าพัง)
+function codeOf(raw: string): string {
+  try { return decodeURIComponent(raw).trim() } catch { return String(raw ?? "").trim() }
+}
+
 // GET — รายละเอียดใบ DD: รายการสินค้า + PO + tracking (พร้อม log)
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ code: string }> }) {
+// ห่อ try/catch ไว้ชั้นนอก — ฐานล่ม/หมดเวลาต้องได้ JSON ข้อความไทย ไม่ใช่หน้า HTML 500 ที่โมดัลอ่านไม่ออก
+export async function GET(req: NextRequest, ctx: { params: Promise<{ code: string }> }) {
+  try {
+    return await getDetail(req, ctx)
+  } catch (e) {
+    console.error("[ap-tracking/[code]] GET failed", e)
+    return NextResponse.json({ error: "โหลดรายละเอียดใบนี้ไม่สำเร็จ ลองเปิดใหม่อีกครั้ง" }, { status: 500 })
+  }
+}
+
+async function getDetail(_req: NextRequest, ctx: { params: Promise<{ code: string }> }) {
   const { code } = await ctx.params            // Next 16: params เป็น Promise
-  const depositCode = decodeURIComponent(code).trim()
+  const depositCode = codeOf(code)
   if (!depositCode) return NextResponse.json({ error: "ไม่พบเลขที่ใบรับของ" }, { status: 400 })
 
   const client = await clientPromise
@@ -197,9 +213,19 @@ async function payOnPass(o: { client: Awaited<typeof clientPromise>; depositCode
 }
 
 // PATCH — บันทึกการติ๊ก/วันที่ส่งบัญชี/หมายเหตุ (สร้าง doc ครั้งแรกแบบ lazy) + ลง log ทุกครั้ง
+// ห่อ try/catch แบบเดียวกับ GET — ผู้ใช้ต้องเห็นว่า "บันทึกไม่สำเร็จ" ไม่ใช่ error ดิบ
 export async function PATCH(req: NextRequest, ctx: { params: Promise<{ code: string }> }) {
+  try {
+    return await patchTracking(req, ctx)
+  } catch (e) {
+    console.error("[ap-tracking/[code]] PATCH failed", e)
+    return NextResponse.json({ error: "บันทึกไม่สำเร็จ ลองกดบันทึกอีกครั้ง" }, { status: 500 })
+  }
+}
+
+async function patchTracking(req: NextRequest, ctx: { params: Promise<{ code: string }> }) {
   const { code } = await ctx.params
-  const depositCode = decodeURIComponent(code).trim()
+  const depositCode = codeOf(code)
   if (!depositCode) return NextResponse.json({ error: "ไม่พบเลขที่ใบรับของ" }, { status: 400 })
 
   const body = await req.json().catch(() => ({}))

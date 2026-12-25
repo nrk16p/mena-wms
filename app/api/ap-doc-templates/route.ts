@@ -22,12 +22,17 @@ function writeDb(client: Awaited<typeof clientPromise>) {
 
 // GET — แม่แบบทั้งหมด (หลักร้อยแถว ไม่มี log) · หน้า suppliers เอาไปจับคู่กับแถวด้วยรหัส/ชื่อ
 export async function GET() {
-  const client = await clientPromise
-  const docs = await client.db(MD).collection(AP_DOC_TEMPLATE_COLL)
-    .find({}, { projection: { _id: 0, log: 0 } })
-    .limit(10000)
-    .toArray()
-  return NextResponse.json({ items: docs.map(toTemplate) })
+  try {
+    const client = await clientPromise
+    const docs = await client.db(MD).collection(AP_DOC_TEMPLATE_COLL)
+      .find({}, { projection: { _id: 0, log: 0 } })
+      .limit(10000)
+      .toArray()
+    return NextResponse.json({ items: docs.map(toTemplate) })
+  } catch (e) {
+    console.error("[ap-doc-templates GET]", e)
+    return NextResponse.json({ error: "โหลดแม่แบบเอกสารไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 })
+  }
 }
 
 // PUT — ตั้ง/แก้แม่แบบของผู้ขายหนึ่งราย · docs [] = ตั้งใจว่าไม่มีแม่แบบ (เก็บไว้ กันนำเข้าทับ)
@@ -40,23 +45,28 @@ export async function PUT(req: NextRequest) {
   if (!Array.isArray(body?.docs)) return NextResponse.json({ error: "docs ต้องเป็นลิสต์ชนิดเอกสาร" }, { status: 400 })
   const docs = cleanTemplateDocs(body.docs)
 
-  const session = await getServerSession(authOptions)
-  const by = session?.user?.name || session?.user?.email || ""
-  const at = new Date().toISOString()
+  try {
+    const session = await getServerSession(authOptions)
+    const by = session?.user?.name || session?.user?.email || ""
+    const at = new Date().toISOString()
 
-  const client = await clientPromise
-  const col = writeDb(client).collection(AP_DOC_TEMPLATE_COLL)
-  const filter = code ? { code } : { code: "", name }
-  const cur = await col.findOne(filter, { projection: { _id: 0, docs: 1 } })
+    const client = await clientPromise
+    const col = writeDb(client).collection(AP_DOC_TEMPLATE_COLL)
+    const filter = code ? { code } : { code: "", name }
+    const cur = await col.findOne(filter, { projection: { _id: 0, docs: 1 } })
 
-  await col.updateOne(
-    filter,
-    {
-      $set: { code, name, docs, source: "manual", updatedBy: by, updatedAt: at },
-      $push: { log: { $each: [{ action: cur ? "แก้แม่แบบ" : "ตั้งแม่แบบ", from: cleanTemplateDocs(cur?.docs), docs, by, at }], $slice: -LOG_KEEP } },
-    } as Record<string, unknown>,
-    { upsert: true },
-  )
-  await invalidateCache([CACHE_TAGS.ap])   // แม่แบบใหม่ต้องเห็นทันทีในทุกหน้า AP
-  return NextResponse.json({ ok: true, template: { code, name, docs, source: "manual", updatedBy: by, updatedAt: at } })
+    await col.updateOne(
+      filter,
+      {
+        $set: { code, name, docs, source: "manual", updatedBy: by, updatedAt: at },
+        $push: { log: { $each: [{ action: cur ? "แก้แม่แบบ" : "ตั้งแม่แบบ", from: cleanTemplateDocs(cur?.docs), docs, by, at }], $slice: -LOG_KEEP } },
+      } as Record<string, unknown>,
+      { upsert: true },
+    )
+    await invalidateCache([CACHE_TAGS.ap])   // แม่แบบใหม่ต้องเห็นทันทีในทุกหน้า AP
+    return NextResponse.json({ ok: true, template: { code, name, docs, source: "manual", updatedBy: by, updatedAt: at } })
+  } catch (e) {
+    console.error("[ap-doc-templates PUT]", e)
+    return NextResponse.json({ error: "บันทึกแม่แบบไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 })
+  }
 }

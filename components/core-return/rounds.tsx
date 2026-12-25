@@ -21,6 +21,8 @@ const ROUND_ST: Record<Round["status"], { label: string; cls: string }> = {
   cancelled: { label: "ยกเลิก", cls: "bg-gray-100 text-gray-600 ring-gray-200" },
 }
 const settle = () => new Promise<void>((r) => setTimeout(r, 150))
+/** ตัดจุลภาคหลักพันที่คนพิมพ์มา (เช่น 1,500) ก่อนส่ง · ฝั่ง API แปลงด้วย Number() */
+const noComma = (v: string) => v.replace(/,/g, "").trim()
 const EMPTY = new Set<string>()
 
 export function RoundsPanel({ warehouses, canRound, canPay = false, onChanged, compact }: { warehouses: string[]; canRound: boolean; canPay?: boolean; onChanged: () => void; compact?: boolean }) {
@@ -38,7 +40,7 @@ export function RoundsPanel({ warehouses, canRound, canPay = false, onChanged, c
         {canRound && <Button variant="store" size="sm" onClick={() => setCreating(true)} data-testid="round-new"><Plus size={14} aria-hidden />สร้างรอบ</Button>}
       </div>
       {error && <p role="alert" className={`rounded-xl ${K["bg-cFBE4E2"]} px-3 py-2.5 text-sm font-semibold ${K["text-c9F1D12"]}`}>{error}</p>}
-      {!items ? <SkeletonCards n={2} /> : shown.length === 0 ? (
+      {!items ? (error ? null : <SkeletonCards n={2} />) : shown.length === 0 ? (
         <p className={`rounded-xl border border-dashed ${K["border-cC9D3CD"]} px-3 py-5 text-center text-[13px] ${K["text-muted"]}`}>ยังไม่มีรอบขาย</p>
       ) : (
         <ul className="m-0 flex list-none flex-col p-0">
@@ -98,7 +100,9 @@ function CreateRoundDialog({ open, warehouses, onClose, onDone }: { open: boolea
           <label className="block max-w-xs space-y-1 text-sm"><span className="font-medium text-gray-700 dark:text-gray-200">เอาซากที่เข้าคลังถึงวันที่</span>
             <DateInput value={cutoff} max={todayYmd()} onChange={setCutoff} />
           </label>
-          {!rows ? <SkeletonCards n={2} /> : rows.length === 0 ? (
+          {!wh.length ? (
+            <p className="rounded-xl bg-gray-50 px-3 py-4 text-center text-sm text-gray-500 dark:bg-white/5">เลือกคลังอย่างน้อย 1 คลัง</p>
+          ) : !rows ? (pvError ? null : <SkeletonCards n={2} />) : rows.length === 0 ? (
             <p className="rounded-xl bg-gray-50 px-3 py-4 text-center text-sm text-gray-500 dark:bg-white/5">ไม่มีซากรอขายที่ยังไม่เข้ารอบ</p>
           ) : (
             <div className={`max-h-[45vh] overflow-y-auto rounded-xl border ${K["border-cE2E8E4"]} dark:border-white/10`}>
@@ -135,7 +139,7 @@ function CreateRoundDialog({ open, warehouses, onClose, onDone }: { open: boolea
 
 function RoundDialog({ roundNo, canRound, canPay, onClose, onChanged }: { roundNo: string | null; canRound: boolean; canPay: boolean; onClose: () => void; onChanged: () => void }) {
   const [tick, setTick] = useState(0)
-  const { data } = useFetch<{ round: Round; items: Row[] }>(roundNo ? `/api/core-return/rounds/${encodeURIComponent(roundNo)}` : null, tick)
+  const { data, error: loadError } = useFetch<{ round: Round; items: Row[] }>(roundNo ? `/api/core-return/rounds/${encodeURIComponent(roundNo)}` : null, tick)
   const [selling, setSelling] = useState(false)
   const [counting, setCounting] = useState(false)
   const [notFound, setNotFound] = useState<Set<string>>(EMPTY)
@@ -155,7 +159,7 @@ function RoundDialog({ roundNo, canRound, canPay, onClose, onChanged }: { roundN
     if (!roundNo) return
     setBusy(true); setError("")
     try {
-      const j = await postJson(`/api/core-return/rounds/${encodeURIComponent(roundNo)}/paid`, { paidDate, amount: paidAmount, receiptNo, note: paidNote })
+      const j = await postJson(`/api/core-return/rounds/${encodeURIComponent(roundNo)}/paid`, { paidDate, amount: noComma(paidAmount), receiptNo, note: paidNote })
       toast("success", `บันทึกรับเงินแล้ว ${baht(j.paidAmount)} บาท`)
       setPaying(false); setTick((t) => t + 1); onChanged()
     } catch (e) { setError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ") } finally { setBusy(false) }
@@ -165,7 +169,7 @@ function RoundDialog({ roundNo, canRound, canPay, onClose, onChanged }: { roundN
     if (!roundNo) return
     setBusy(true); setError("")
     try {
-      const j = await postJson(`/api/core-return/rounds/${encodeURIComponent(roundNo)}/sold`, { soldDate, buyer, totalPrice: total, linePrices: prices })
+      const j = await postJson(`/api/core-return/rounds/${encodeURIComponent(roundNo)}/sold`, { soldDate, buyer, totalPrice: noComma(total), linePrices: Object.fromEntries(Object.entries(prices).map(([k, v]) => [k, noComma(v)])) })
       toast("success", `บันทึกขายแล้ว ${j.sold} รายการ`)
       setSelling(false); setTick((t) => t + 1); onChanged()
     } catch (e) { setError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ") } finally { setBusy(false) }
@@ -199,7 +203,7 @@ function RoundDialog({ roundNo, canRound, canPay, onClose, onChanged }: { roundN
     <Dialog open={!!roundNo} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-3xl" data-testid="round-dialog">
         <DialogHeader><DialogTitle>รอบขาย {roundNo}</DialogTitle></DialogHeader>
-        {!data ? <SkeletonCards n={2} /> : (
+        {loadError ? <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{loadError}</p> : !data ? <SkeletonCards n={2} /> : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${ROUND_ST[rd!.status].cls}`}>{ROUND_ST[rd!.status].label}</span>
@@ -267,7 +271,7 @@ function RoundDialog({ roundNo, canRound, canPay, onClose, onChanged }: { roundN
               {counting && <button type="button" className={btnPrimary} disabled={busy || notFound.size >= data.items.length || (notFound.size > 0 && !countNote.trim())} onClick={checkout}>{busy && <Loader2 size={16} className="animate-spin" />}ยืนยันนับซากออก</button>}
               {canPay && rd!.status === "sold" && !paid && idle && <button type="button" className={btnPrimary} onClick={startPay} data-testid="round-pay">บันทึกรับเงินค่าซาก</button>}
               {paying && <button type="button" className={btnGhost} onClick={() => setPaying(false)}>ยังไม่บันทึก</button>}
-              {paying && <button type="button" className={btnPrimary} disabled={busy || !receiptNo.trim() || !(Number(paidAmount) > 0)} onClick={pay}>{busy && <Loader2 size={16} className="animate-spin" />}ยืนยันรับเงิน</button>}
+              {paying && <button type="button" className={btnPrimary} disabled={busy || !receiptNo.trim() || !(Number(noComma(paidAmount)) > 0)} onClick={pay}>{busy && <Loader2 size={16} className="animate-spin" />}ยืนยันรับเงิน</button>}
               {selling && <button type="button" className={btnGhost} onClick={() => setSelling(false)}>ยังไม่บันทึก</button>}
               {selling && <button type="button" className={btnPrimary} disabled={busy} onClick={sell}>{busy && <Loader2 size={16} className="animate-spin" />}ยืนยันขายทั้งรอบ</button>}
             </div>

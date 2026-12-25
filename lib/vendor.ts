@@ -97,10 +97,14 @@ async function cachedRaw(force: boolean, fromYm: string): Promise<VendorRawRow[]
   })
 }
 
+/** เวลาปัจจุบันเลื่อนเป็นเวลาไทย — ymBack/ymOf อ่านด้วย getUTC* จึงได้เดือนไทย
+ *  (Vercel รัน UTC: ไม่เลื่อน = 00:00–07:00 ของวันที่ 1 ยังนับเป็นเดือนก่อน) */
+const bkkNow = () => new Date(Date.now() + 7 * 3600_000)
+
 /** ข้อมูลทั้งหน้า — cache เฉพาะส่วนที่หนัก (aggregation) ส่วน master ที่คนแก้
  *  อ่านสดทุกครั้ง จะได้เห็นผลทันทีหลังกดอนุมัติ ไม่ต้องรอ cache หมดอายุ */
 export async function getVendors(force = false): Promise<VendorPayload> {
-  const asOf = new Date()
+  const asOf = bkkNow()
   const fromYm = ymBack(asOf, MONTHS_BACK - 1)
   const [raw, codes, approvals] = await Promise.all([
     cachedRaw(force, fromYm),
@@ -182,7 +186,7 @@ export async function approveVendorsByRule(payload: VendorPayload): Promise<stri
  *  seed ค่าเดาให้ครั้งแรก แต่ไม่เคยทับ serviceType ที่คนตั้งไว้
  *  เฉพาะรหัสในกลุ่ม "ค่าแรง" เปล่า ๆ — กลุ่มที่บอกประเภทมาแล้วไม่ต้องให้คนมานั่งตั้ง */
 export async function listLabourCodes(): Promise<LabourCode[]> {
-  const asOf = new Date()
+  const asOf = bkkNow()
   const fromYm = ymBack(asOf, MONTHS_BACK - 1)
   const raw = await cachedRaw(false, fromYm)
 

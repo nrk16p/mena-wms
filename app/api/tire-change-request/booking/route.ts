@@ -127,6 +127,17 @@ export async function POST(req: NextRequest) {
   // แพล้นท์ยึด vehicle_daily_asia วันล่าสุด (snapshot/master อาจเป็นแพล้นท์เดิมก่อนย้าย)
   v.plant = (await loadLatestPlantsSafe(client)).get(v.plate)?.plant ?? v.plant
 
+  // เส้นที่มีคำขอค้างอยู่แล้ว (รออนุมัติ/อนุมัติ/นัด) ห้ามจองซ้ำ — งานเดียวจะโผล่สองใบ
+  // เช็คก่อนอัปโหลดรูป ไม่งั้นจองซ้ำแล้วโดนตีกลับ รูปก็ค้างอยู่ใน Spaces เปล่า ๆ
+  const serials = tires.map((t: { serialNo: string }) => t.serialNo).filter(Boolean)
+  if (serials.length > 0) {
+    const dup = await db.collection(COLL).findOne(
+      { branch: v.branch, plate: v.plate, items: { $elemMatch: { serialNo: { $in: serials }, status: { $nin: ["rejected", "done"] } } } },
+      { projection: { _id: 1 } },
+    )
+    if (dup) return NextResponse.json({ error: "มียางที่เลือกอยู่ในคำขออื่นที่ยังไม่ปิด — รีเฟรชแล้วเลือกใหม่" }, { status: 409 })
+  }
+
   const id = new ObjectId()
   const photoUrls: string[] = []
   for (const p of photos) {
@@ -135,16 +146,6 @@ export async function POST(req: NextRequest) {
     } catch (err) {
       return NextResponse.json({ error: `อัปโหลดรูปไม่สำเร็จ: ${err instanceof Error ? err.message : String(err)}` }, { status: 502 })
     }
-  }
-
-  // เส้นที่มีคำขอค้างอยู่แล้ว (รออนุมัติ/อนุมัติ/นัด) ห้ามจองซ้ำ — งานเดียวจะโผล่สองใบ
-  const serials = tires.map((t: { serialNo: string }) => t.serialNo).filter(Boolean)
-  if (serials.length > 0) {
-    const dup = await db.collection(COLL).findOne(
-      { branch: v.branch, plate: v.plate, items: { $elemMatch: { serialNo: { $in: serials }, status: { $nin: ["rejected", "done"] } } } },
-      { projection: { _id: 1 } },
-    )
-    if (dup) return NextResponse.json({ error: "มียางที่เลือกอยู่ในคำขออื่นที่ยังไม่ปิด — รีเฟรชแล้วเลือกใหม่" }, { status: 409 })
   }
 
   const now = new Date()

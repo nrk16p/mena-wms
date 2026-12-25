@@ -12,7 +12,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
   const { id } = await params
   const client = await clientPromise
   const doc    = await client.db(DB).collection(COLL).findOne({ SKU: id })
-  if (!doc) return NextResponse.json({ error: "Not found" }, { status: 404 })
+  if (!doc) return NextResponse.json({ error: "ไม่พบ SKU นี้" }, { status: 404 })
   return NextResponse.json(doc)
 }
 
@@ -26,12 +26,15 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 })
   }
 
-  const body    = await req.json()
+  const body    = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "ข้อมูลที่ส่งมาอ่านไม่ได้ ลองกดบันทึกใหม่" }, { status: 400 })
+  }
   const client  = await clientPromise
   const col     = client.db(DB).collection(COLL)
 
   const current = await col.findOne({ SKU: id }, { projection: { createdBy: 1, status: 1 } })
-  if (!current) return NextResponse.json({ error: "Not found" }, { status: 404 })
+  if (!current) return NextResponse.json({ error: "ไม่พบ SKU นี้" }, { status: 404 })
 
   if (!isAdmin(email)) {
     if (current.createdBy !== email) {
@@ -63,7 +66,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 
   const result = await col.updateOne({ SKU: id }, { $set: update })
-  if (result.matchedCount === 0) return NextResponse.json({ error: "Not found" }, { status: 404 })
+  if (result.matchedCount === 0) return NextResponse.json({ error: "ไม่พบ SKU นี้" }, { status: 404 })
   return NextResponse.json({ ok: true })
 }
 
@@ -76,6 +79,6 @@ export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id:
   }
   const client  = await clientPromise
   const result  = await client.db(DB).collection(COLL).deleteOne({ SKU: id })
-  if (result.deletedCount === 0) return NextResponse.json({ error: "Not found" }, { status: 404 })
+  if (result.deletedCount === 0) return NextResponse.json({ error: "ไม่พบ SKU นี้ อาจถูกลบไปแล้ว" }, { status: 404 })
   return NextResponse.json({ ok: true })
 }

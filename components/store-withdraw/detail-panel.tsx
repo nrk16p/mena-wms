@@ -9,7 +9,7 @@ import { AttachButton, AttachChip } from "./attach-picker"
 import { HubBadges, canBindHubPr } from "./hub-bits"
 import { StatusChip } from "./status-chip"
 import { SummaryView, mrTypeName } from "./summary-dialog"
-import { ActionBar, AtmsAlerts, cardState, dmhm, hm, kindLabel, waitText, workLabel, type BusyKind, type CardActions, type ColKey } from "./ticket-card"
+import { ActionBar, AtmsAlerts, cardState, dmhm, fmtQty, kindLabel, lineQtyText, whenText, waitText, workLabel, type BusyKind, type CardActions, type ColKey } from "./ticket-card"
 import type { QItem } from "./queue-types"
 
 type Step = { label: string; meta: string; state: "done" | "cur" | "err" | "todo" }
@@ -127,13 +127,13 @@ export function DetailPanel({ item, column, now, busy, actions, onClose }: {
   const { isReturn, ret } = st
   const toRow = (l: QItem["lines"][number], n: number) => ({
     key: `${l.skuId}-${n}`, code: l.skuCode, name: l.skuName, mr: l.mrItemLabel ? mrTypeName(l.mrItemLabel) : "",
-    qty: `${l.issuedQty != null && l.issuedQty !== l.requestedQty ? `${l.issuedQty}/` : ""}${l.requestedQty}${l.short ? " (ขาด)" : ""}`,
+    qty: lineQtyText(l),
     vendor: l.hub?.vendorCode ?? "",
   })
   // อะไหล่ Hub แยกหัวข้อของตัวเอง · ใบที่ไม่มี Hub ได้รายการปกติชุดเดียวเหมือนเดิม
   const allRows = isReturn ? [] : item.lines.map((l, n) => ({ hub: !!l.hub?.vendorCode, row: toRow(l, n) }))
   const rows = isReturn
-    ? ret!.lines.map((l) => ({ key: `r${l.lineIndex}`, code: item.lines[l.lineIndex]?.skuCode ?? "", name: item.lines[l.lineIndex]?.skuName ?? "?", mr: "", qty: `คืน ${l.qty}`, vendor: "" }))
+    ? ret!.lines.map((l) => ({ key: `r${l.lineIndex}`, code: item.lines[l.lineIndex]?.skuCode ?? "", name: item.lines[l.lineIndex]?.skuName ?? "?", mr: "", qty: `คืน ${fmtQty(l.qty)}`, vendor: "" }))
     : allRows.filter((x) => !x.hub).map((x) => x.row)
   const hubRows = allRows.filter((x) => x.hub).map((x) => x.row)
   const showHub = !isReturn && item.hubCount > 0
@@ -236,7 +236,7 @@ export function DetailPanel({ item, column, now, busy, actions, onClose }: {
       <div className="border-t border-[#E1E6E3] px-5 py-3 dark:border-white/10">
         {hasActions
           ? <ActionBar key={item.no} item={item} st={st} busy={busy} actions={actions} size="lg" />
-          : <p className="flex min-h-11 items-center text-[13px] text-[#4A5A50] dark:text-gray-400">{st.waiting ? "รอช่างสรุปการใช้ · ไม่ใช่งานสโตร์" : `ปิดแล้ว ${hm(item.updatedAt)}`}</p>}
+          : <p className="flex min-h-11 items-center text-[13px] text-[#4A5A50] dark:text-gray-400">{st.waiting ? "รอช่างสรุปการใช้ · ไม่ใช่งานสโตร์" : `ปิดแล้ว ${whenText(item.updatedAt, now)}`}</p>}
       </div>
     </aside>
   )

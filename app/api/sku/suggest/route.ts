@@ -65,23 +65,23 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => null) as
     { name?: string; group?: string; type?: string; brand?: string; l1Hint?: string[]; atmsUnit?: string } | null
-  const name = (body?.name ?? "").trim().slice(0, 200)
-  const type = (body?.type ?? "").trim().toUpperCase()
+  const name = String(body?.name ?? "").trim().slice(0, 200)
+  const type = String(body?.type ?? "").trim().toUpperCase()
   if (name.length < 2) return NextResponse.json({ error: "ต้องมีชื่อสินค้าอย่างน้อย 2 ตัวอักษร" }, { status: 400 })
   if (!type) return NextResponse.json({ error: "ต้องระบุประเภทค่าใช้จ่าย" }, { status: 400 })
 
-  const group = (body?.group ?? "").trim().slice(0, 120)
-  const brand = (body?.brand ?? "").trim().slice(0, 80)
+  const group = String(body?.group ?? "").trim().slice(0, 120)
+  const brand = String(body?.brand ?? "").trim().slice(0, 80)
   // กลุ่มสินค้าของ ATMS ชี้ระบบมาอยู่แล้ว (เช่น "ระบบโม่" → MXS) — เติมให้เองถ้าหน้าเว็บไม่ได้ส่งมา
-  const hint = GROUP_HINT[group] ?? {}
+  const hint = (Object.hasOwn(GROUP_HINT, group) ? GROUP_HINT[group] : undefined) ?? {}
   const fromGroup = hint.l1Options ?? (hint.l1 ? [hint.l1] : [])
-  const sent = (body?.l1Hint ?? []).filter((x) => typeof x === "string")
+  const sent = (Array.isArray(body?.l1Hint) ? body.l1Hint : []).filter((x) => typeof x === "string")
   const l1Hint = [...new Set([...sent, ...fromGroup])].slice(0, 4)
 
   const client = await clientPromise
   const db = client.db(DB)
   // คำตอบขึ้นกับยี่ห้อ (Grade) และหน่วยของ ATMS ด้วย — ต้องอยู่ในกุญแจแคช ไม่งั้นได้คำตอบของอีกเคส
-  const atmsUnit = (body?.atmsUnit ?? "").trim().slice(0, 40)
+  const atmsUnit = String(body?.atmsUnit ?? "").trim().slice(0, 40)
   const key = createHash("sha1")
     .update([norm(name), norm(group), type, norm(brand), norm(atmsUnit), l1Hint.join("+")].join("|"))
     .digest("hex")

@@ -74,6 +74,7 @@ export function PriceCompareForm({ id }: { id: string }) {
   const [saved, setSaved] = useState<string>("")           // JSON ล่าสุดที่บันทึกแล้ว เพื่อรู้ว่า dirty
   const [logs, setLogs] = useState<LogRow[] | null>(null)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [pdfBusy, setPdfBusy] = useState(false)
   const [showLog, setShowLog] = useState(false)
   // เพิ่มค่าทุกครั้งที่โหลดใหม่ เพื่อ remount ImageUpload (มันอ่าน initial แค่ตอน mount) — เป็น state ไม่ใช่ ref เพราะถูกอ่านตอน render
@@ -82,10 +83,15 @@ export function PriceCompareForm({ id }: { id: string }) {
   // ใช้ promise chain (ไม่ใช่ async/await ในตัว callback) ตาม lint rule ของ repo: react-hooks/set-state-in-effect
   const load = useCallback(() => {
     fetch(`/api/price-compare/${id}`)
-      .then(async (r) => (r.ok ? normalizeDoc(await r.json()) : null))
-      .catch(() => null)
+      .then(async (r) => {
+        if (r.ok) return normalizeDoc(await r.json())
+        // 404 = ไม่มีใบนี้จริง · อื่น ๆ (ไม่มีสิทธิ์ / server ล่ม) บอกข้อความจาก server แทน ไม่ให้คนเข้าใจว่าใบหาย
+        const e = await r.json().catch(() => ({}))
+        return r.status === 404 ? "ไม่พบใบเทียบราคานี้" : (e?.error || `เปิดใบเทียบราคาไม่สำเร็จ (${r.status})`)
+      })
+      .catch(() => "เปิดใบเทียบราคาไม่สำเร็จ — เช็กอินเทอร์เน็ตแล้วลองใหม่")
       .then((d) => {
-        if (!d) { swalError("ไม่พบใบเทียบราคา"); router.push("/price-compare"); return }
+        if (typeof d === "string") { swalError(d); router.push("/price-compare"); return }
         setUploadKey((k) => k + 1)
         setDoc(d); setSaved(JSON.stringify(d))
         // ลิงก์เก่าเปิดด้วย ObjectId — พาไป URL แบบเลขที่เอกสาร (canonical) เมื่อโหลดสำเร็จ
@@ -145,8 +151,14 @@ export function PriceCompareForm({ id }: { id: string }) {
   // เลือกครบทุกแถว = โหมดผสมเต็มใบ → ผู้ได้รับเลือกทั้งใบไม่มีความหมายอีก ล้างทิ้งในแพตช์เดียวกัน (ไม่ให้ค้างไปโผล่ใน PDF/list)
   // และเมื่อตารางลบคอลัมน์ supplier ทิ้ง เลขลำดับที่อ้างอยู่นอกตาราง (ผู้ได้รับเลือกทั้งใบ + ที่กรรมการเลือก) ต้องเลื่อนตาม
   // ด้วยกฎเดียวกับ lineSupplier — ตารางเลื่อนของตัวเองมาแล้ว ที่เหลือเลื่อนตรงนี้
-  const onMatrixChange = (p: Partial<Pick<PriceCompare, "items" | "suppliers" | "lineSupplier">>) => setDoc((d) => {
+  // meta.removedSupplier = ตารางบอกตรง ๆ ว่าลบคอลัมน์ไหน (0-based) — ลบผ่าน swal ยืนยัน patch จึงอาจสร้างจาก state เก่า
+  // ใช้ state ล่าสุดตัดคอลัมน์นั้นออกเอง (ไฟล์แนบที่อัปโหลดเสร็จระหว่างรอยืนยันไม่หาย และเลขลำดับไม่เลื่อนผิด)
+  const onMatrixChange = (p: Partial<Pick<PriceCompare, "items" | "suppliers" | "lineSupplier">>, meta?: { removedSupplier?: number }) => setDoc((d) => {
     if (!d) return d
+    if (meta?.removedSupplier != null) {
+      const rm = meta.removedSupplier
+      p = { suppliers: d.suppliers.filter((_, i) => i !== rm), lineSupplier: d.lineSupplier.map((v) => renumberAfterRemoval(v, rm)) }
+    }
     const next = { ...d, ...p }
     // ตารางไม่เคยแก้ไฟล์แนบ — patch ที่สร้างก่อน swal ยืนยัน (เช่น ลบรายการหลายเกรด) ถือ suppliers ชุดเก่า ซึ่งอาจยังไม่มีไฟล์ที่อัปโหลดเสร็จ
     // ระหว่างรอยืนยัน → จำนวน supplier เท่าเดิม = คง quotationFiles ปัจจุบันจาก state เสมอ (ลบคอลัมน์ = สั้นกว่า ใช้ทางด้านล่าง)
@@ -156,7 +168,7 @@ export function PriceCompareForm({ id }: { id: string }) {
     if (p.suppliers && p.suppliers.length < d.suppliers.length) {
       // ตารางลบด้วย filter จึงคง object identity ของเจ้าที่เหลือไว้ — ช่องแรกที่ไม่ตรงกันคือช่องที่ถูกลบ (ลบท้ายสุด = ไม่มีช่องไหนต่าง)
       const at = d.suppliers.findIndex((sp, i) => p.suppliers![i] !== sp)
-      const removedIdx0 = at === -1 ? d.suppliers.length - 1 : at
+      const removedIdx0 = meta?.removedSupplier ?? (at === -1 ? d.suppliers.length - 1 : at)
       next.selectedSupplier = renumberAfterRemoval(next.selectedSupplier, removedIdx0)
       next.committee = next.committee.map((m) => ({ ...m, pickedSupplier: renumberAfterRemoval(m.pickedSupplier, removedIdx0) }))
     }
@@ -190,16 +202,22 @@ export function PriceCompareForm({ id }: { id: string }) {
       const tr = canTransition(doc.status, nextStatus, normalizeDoc(body))
       if (!tr.ok) { swalError(tr.reason ?? "เปลี่ยนสถานะไม่ได้"); return false }
     }
+    if (savingRef.current) return false               // กันกดซ้ำเร็ว ๆ ก่อนปุ่มจะ disabled ทัน
+    savingRef.current = true
     setSaving(true)
+    const sent = JSON.stringify(doc)
     try {
       const r = await fetch(`/api/price-compare/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       const d = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(d.error || "บันทึกไม่สำเร็จ")
-      const n = normalizeDoc(d); setDoc(n); setSaved(JSON.stringify(n)); setLogs(null)
+      if (!r.ok) throw new Error(d.error || `บันทึกไม่สำเร็จ (${r.status})`)
+      const n = normalizeDoc(d)
+      // ผู้ใช้พิมพ์ต่อระหว่างรอ server → อย่าเขียนทับสิ่งที่เพิ่งพิมพ์ เก็บไว้เป็น "ยังไม่บันทึก" แต่รับสถานะ/ครั้งที่แก้ไขจาก server
+      setDoc((cur) => (!cur || JSON.stringify(cur) === sent ? n : { ...cur, status: n.status, revision: n.revision, updatedAt: n.updatedAt, editedBy: n.editedBy }))
+      setSaved(JSON.stringify(n)); setLogs(null)
       swalToast("success", nextStatus ? `เปลี่ยนสถานะเป็น ${nextStatus}` : "บันทึกแล้ว")
       return true
-    } catch (e) { swalError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); return false }
-    finally { setSaving(false) }
+    } catch (e) { swalError(e instanceof TypeError ? "บันทึกไม่สำเร็จ — เช็กอินเทอร์เน็ตแล้วกดบันทึกอีกครั้ง" : e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); return false }
+    finally { savingRef.current = false; setSaving(false) }
   }
 
   async function changeStatus(to: PcStatus, label: string) {
@@ -209,9 +227,21 @@ export function PriceCompareForm({ id }: { id: string }) {
   async function remove() {
     const ok = await swalDeleteConfirm(`ลบใบ ${doc?.docNo} (ร่าง) — ลบแล้วเลขที่นี้จะไม่ถูกนำกลับมาใช้`)
     if (!ok.isConfirmed) return
-    const r = await fetch(`/api/price-compare/${id}`, { method: "DELETE" })
-    if (!r.ok) { swalError((await r.json().catch(() => ({}))).error || "ลบไม่สำเร็จ"); return }
-    setSaved(JSON.stringify(doc)); router.push("/price-compare")
+    try {
+      const r = await fetch(`/api/price-compare/${id}`, { method: "DELETE" })
+      if (!r.ok) { swalError((await r.json().catch(() => ({}))).error || "ลบไม่สำเร็จ"); return }
+    } catch { swalError("ลบไม่สำเร็จ — เช็กอินเทอร์เน็ตแล้วลองใหม่"); return }
+    setSaved(JSON.stringify(doc))
+    swalToast("success", `ลบใบ ${doc?.docNo ?? ""} แล้ว`)
+    router.push("/price-compare")
+  }
+  // ปุ่มกลับ: เปลี่ยนหน้าภายในเว็บไม่ผ่าน beforeunload → ถามเองก่อนทิ้งงานที่ยังไม่บันทึก
+  async function goBack() {
+    if (dirty) {
+      const ok = await swalConfirm("ยังไม่ได้บันทึก", "ออกจากหน้านี้แล้วสิ่งที่แก้ไว้จะหาย")
+      if (!ok.isConfirmed) return
+    }
+    router.push("/price-compare")
   }
   async function downloadPdf() {
     // เอกสารล็อกแล้วแก้อะไรไม่ได้ → ไม่ต้องถามบันทึก (save() จะทำให้ revision เดินฟรี)
@@ -229,7 +259,7 @@ export function PriceCompareForm({ id }: { id: string }) {
       document.body.appendChild(a); a.click(); a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 60_000)
       if (failed > 0) swalToast("warning", `แนบไฟล์ไม่ได้ ${failed} ไฟล์ (ดูหน้าสุดท้ายของ PDF)`)
-    } catch (e) { swalError(e instanceof Error ? e.message : "สร้าง PDF ไม่สำเร็จ") }
+    } catch (e) { swalError(e instanceof TypeError ? "สร้าง PDF ไม่สำเร็จ — เช็กอินเทอร์เน็ตแล้วลองใหม่" : e instanceof Error ? e.message : "สร้าง PDF ไม่สำเร็จ") }
     finally { setPdfBusy(false) }
   }
 
@@ -239,9 +269,9 @@ export function PriceCompareForm({ id }: { id: string }) {
     <div className="w-full px-4 py-4" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>
       {/* หัว sticky */}
       <div className="sticky top-0 z-20 -mx-4 mb-4 flex flex-wrap items-center gap-2 border-b border-[#EEF2F0] dark:border-white/8 bg-white/90 dark:bg-[#0f1117]/90 px-4 py-2 backdrop-blur">
-        <button onClick={() => router.push("/price-compare")} title="กลับหน้ารายการ" className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 dark:hover:bg-white/10"><ArrowLeft size={18} /></button>
+        <button onClick={() => void goBack()} title="กลับหน้ารายการ" aria-label="กลับหน้ารายการ" className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 dark:hover:bg-white/10"><ArrowLeft size={18} /></button>
         <span className="font-mono text-sm font-semibold">{doc.docNo}</span>
-        <span className="truncate text-sm text-gray-600 dark:text-gray-300">{doc.title || "(ยังไม่ระบุชื่องาน)"}</span>
+        <span className="min-w-0 max-w-[40ch] truncate text-sm text-gray-600 dark:text-gray-300">{doc.title || "(ยังไม่ระบุชื่องาน)"}</span>
         <StatusChip status={doc.status} />
         {dirty && <span className="text-xs text-amber-600">● ยังไม่บันทึก</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">

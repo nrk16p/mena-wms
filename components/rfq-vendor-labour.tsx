@@ -4,7 +4,7 @@
 // (เหมาถูกตัด 2026-09-18 · เอากลับมาเป็นช่องเสริม 2026-11-05 ผู้ใช้ขอ)
 import { useEffect, useMemo, useRef, useState } from "react"
 import { SHEET_ORDER, LUMP_TIERS, isCustomJob, isAnswered, jobCost, type RfqAnswer, type RfqJob, type RfqRate, type JobHours, type LumpTier } from "@/lib/rfq-core"
-import { useInvite, useAutosave, V, VendorHeader, StatusNotice, SaveBadge, NeedContact, toNum, scrollToTop } from "@/components/rfq-vendor-shared"
+import { useInvite, useAutosave, V, VendorHeader, StatusNotice, SaveBadge, NeedContact, LoadError, toNum, scrollToTop } from "@/components/rfq-vendor-shared"
 
 const EMPTY: RfqAnswer = { mode: "hours", L: {}, S: {}, sameAsL: true, note: "", at: "" }
 /** คำตอบรูปแบบเก่า (เหมา / รายชั่วโมงที่มีอัตราต่องาน) ไม่ใช้แล้ว — ถือว่ายังไม่กรอก ให้อู่กรอกใหม่เป็นชั่วโมง */
@@ -12,7 +12,7 @@ const current = (a: RfqAnswer | undefined): RfqAnswer | undefined => (a && (a.mo
 const baht = (n: number | null) => (n === null ? "—" : `฿${n.toLocaleString("th-TH")}`)
 
 export function RfqVendorLabour({ token }: { token: string }) {
-  const { data, loading, error, setLocal } = useInvite(token)
+  const { data, loading, error, reload, setLocal } = useInvite(token)
   const { save, flush, state, savedAt, errorMsg } = useAutosave(token)
   const [step, setStep] = useState(0)
   const [openScope, setOpenScope] = useState<Record<string, boolean>>({})
@@ -21,7 +21,7 @@ export function RfqVendorLabour({ token }: { token: string }) {
   const ratesRef = useRef<Record<string, RfqRate>>({})
   useEffect(() => { if (data) { itemsRef.current = data.invite.items; ratesRef.current = data.invite.rates ?? {} } }, [data])
   if (loading) return <div style={V.page}><div style={V.muted}>กำลังโหลด…</div></div>
-  if (error || !data) return <div style={V.page}><div style={{ ...V.card, color: "#B91C1C" }}>{error || "โหลดไม่สำเร็จ"}</div></div>
+  if (error || !data) return <LoadError error={error} onRetry={() => void reload()} />
   // เปิดลิงก์ตรงมาหน้านี้โดยยังไม่กรอกผู้ติดต่อ → API จะปฏิเสธการบันทึกทุกช่อง ส่งกลับไปหน้าหลักก่อน
   if (!data.invite.contact && data.invite.canWrite) return <NeedContact token={token} />
   const { invite, jobs } = data
@@ -62,9 +62,10 @@ export function RfqVendorLabour({ token }: { token: string }) {
         {sheets.map((s, i) => {
           const t = jobs.find((j) => j.sheet === s)?.sheetTitle ?? s
           const on = i === step
-          return <button key={s} onClick={() => setStep(i)} style={{ ...V.btn, flexShrink: 0, minHeight: 36, padding: "6px 10px", fontSize: 12.5, background: on ? "#046132" : "#fff", color: on ? "#fff" : "#212529", borderColor: on ? "#046132" : "#CED4DA" }}>{!hasRate(s) && <span title="ยังไม่ใส่อัตราค่าแรง" style={{ color: on ? "#FDE68A" : "#D97706" }}>● </span>}{s} {t} <span style={{ opacity: .8 }}>· {doneIn(s)}/{totalIn(s)}</span></button>
+          return <button key={s} aria-pressed={on} onClick={() => { void flush(); setStep(i) }} style={{ ...V.btn, flexShrink: 0, minHeight: 36, padding: "6px 10px", fontSize: 12.5, background: on ? "#046132" : "#fff", color: on ? "#fff" : "#212529", borderColor: on ? "#046132" : "#CED4DA" }}>{!hasRate(s) && <span title="ยังไม่ใส่อัตราค่าแรง" style={{ color: on ? "#FDE68A" : "#D97706" }}>● </span>}{s} {t} <span style={{ opacity: .8 }}>· {doneIn(s)}/{totalIn(s)}</span></button>
         })}
       </div>
+      {!sheets.length && <div style={{ ...V.card, ...V.muted, textAlign: "center" }}>ใบนี้ไม่มีงานค่าแรงให้กรอก</div>}
       {sheet && <div style={{ fontSize: 15, fontWeight: 500, margin: "4px 0 10px" }}>{sheet} · {list[0]?.sheetTitle} <span style={V.muted}>กรอกแล้ว {doneIn(sheet)}/{list.length}</span></div>}
       {sheet && <RateCard key={sheet} rate={rate} ro={ro} onChange={(p) => updateRate(sheet, p)} />}
       {list.map((job) => {
@@ -119,7 +120,7 @@ export function RfqVendorLabour({ token }: { token: string }) {
         <button style={{ ...V.btn, flex: 1 }} disabled={step === 0} onClick={() => { void flush(); setStep(step - 1); scrollToTop() }}>‹ ชีตก่อนหน้า</button>
         {step < sheets.length - 1
           ? <button style={{ ...V.btnPrimary, flex: 1, width: "auto" }} onClick={() => { void flush(); setStep(step + 1); scrollToTop() }}>ชีตถัดไป ›</button>
-          : <a href={`/q/${token}`} style={{ ...V.btnPrimary, flex: 1, width: "auto", textAlign: "center", textDecoration: "none", lineHeight: "24px" }}>กลับหน้าหลัก</a>}
+          : <a href={`/q/${token}`} onClick={(e) => { e.preventDefault(); void flush().then((ok) => { if (ok) window.location.href = `/q/${token}` }) }} style={{ ...V.btnPrimary, flex: 1, width: "auto", textAlign: "center", textDecoration: "none", lineHeight: "24px" }}>กลับหน้าหลัก</a>}
       </div>
       <SaveBadge state={state} savedAt={savedAt} errorMsg={errorMsg} onRetry={() => void flush()} />
     </div>

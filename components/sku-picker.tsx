@@ -23,6 +23,7 @@ export function SkuPicker({
   const [open, setOpen] = useState(false)
   const [hits, setHits] = useState<SkuHit[]>([])
   const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)   // ค้นไม่สำเร็จ (หลุดระบบ/เซิร์ฟเวอร์ล่ม) — แยกจาก "ไม่พบสินค้า"
   const [highlight, setHighlight] = useState(0)
   const boxRef = useRef<HTMLDivElement>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -44,7 +45,7 @@ export function SkuPicker({
     if (q.length < 2) {
       abortRef.current?.abort()
       reqIdRef.current++   // ยกเลิกผลลัพธ์ที่ยังค้างอยู่จากคำค้นก่อนหน้าด้วย
-      setHits([]); setLoading(false)
+      setHits([]); setLoading(false); setFailed(false)
       return
     }
     debounceRef.current = setTimeout(async () => {
@@ -57,11 +58,12 @@ export function SkuPicker({
         const res = await fetch(`/api/price-compare/sku-search?q=${encodeURIComponent(q)}`, { signal: ctrl.signal })
         const d = await res.json().catch(() => [])
         if (myId !== reqIdRef.current) return   // ผลลัพธ์เก่าที่มาช้า — ทิ้ง
-        setHits(Array.isArray(d) ? d : [])
+        setFailed(!res.ok)
+        setHits(res.ok && Array.isArray(d) ? d : [])
         setHighlight(0)
       } catch (e) {
         if ((e as Error).name === "AbortError") return
-        if (myId === reqIdRef.current) setHits([])
+        if (myId === reqIdRef.current) { setHits([]); setFailed(true) }
       } finally {
         if (myId === reqIdRef.current) setLoading(false)
       }
@@ -81,7 +83,8 @@ export function SkuPicker({
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (!open || hits.length === 0) { if (e.key === "Escape") setOpen(false); return }
+    // ระหว่างกำลังค้น hits ยังเป็นผลของคำค้นก่อน — กด Enter ตอนนี้จะได้สินค้าผิดตัว
+    if (!open || loading || hits.length === 0) { if (e.key === "Escape") setOpen(false); return }
     if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((i) => Math.min(i + 1, hits.length - 1)) }
     else if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((i) => Math.max(i - 1, 0)) }
     else if (e.key === "Enter") { e.preventDefault(); pick(hits[highlight]) }
@@ -105,7 +108,8 @@ export function SkuPicker({
         <div className="absolute z-[60] mt-1 w-full min-w-[280px] rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0f1117] shadow-lg">
           <div className="max-h-56 overflow-y-auto py-1">
             {loading && <div className="px-3 py-2 text-xs text-gray-400">กำลังค้นหา…</div>}
-            {!loading && hits.length === 0 && <div className="px-3 py-2 text-xs text-gray-400">ไม่พบสินค้า</div>}
+            {!loading && failed && <div className="px-3 py-2 text-xs text-red-500">ค้นรหัสสินค้าไม่สำเร็จ ลองพิมพ์ใหม่อีกครั้ง (พิมพ์ชื่อเองต่อได้)</div>}
+            {!loading && !failed && hits.length === 0 && <div className="px-3 py-2 text-xs text-gray-400">ไม่พบสินค้า พิมพ์ชื่อเองได้เลย</div>}
             {!loading && hits.map((h, i) => (
               <button
                 key={h.code}

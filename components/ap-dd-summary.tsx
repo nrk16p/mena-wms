@@ -46,7 +46,9 @@ export function ApDdSummaryPanel() {
       setResult({ codes, rows: (data.rows ?? []) as ApRow[] })
     } catch (e) {
       setResult(null)
-      setError(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ")
+      // fetch ล้มระดับเครือข่ายโยน TypeError ("Failed to fetch") — แปลเป็นภาษาคนก่อนโชว์
+      setError(e instanceof TypeError ? "ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่"
+        : e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ")
     } finally {
       setLoading(false)
     }

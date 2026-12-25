@@ -12,6 +12,7 @@ export default async function Unauthorized({ searchParams }: { searchParams: Pro
         <ShieldAlert className="mx-auto h-10 w-10 text-amber-500" aria-hidden />
         <h1 className="mt-3 text-lg font-semibold text-gray-900 dark:text-white">บัญชีนี้ไม่มีสิทธิ์เข้าใช้งาน</h1>
         <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">WMS เปิดให้บัญชี @menatransport.co.th เท่านั้น หากต้องใช้งาน ติดต่อผู้ดูแลระบบ</p>
+        <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">ถ้าจะเข้าด้วยบัญชีอื่น กดรูปโปรไฟล์มุมขวาบน แล้วกด &ldquo;ออกจากระบบ&rdquo;</p>
       </div>
     )
   }

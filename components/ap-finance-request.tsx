@@ -4,7 +4,7 @@
 // คัดลอกหรือเด้งเปิดโปรแกรมอีเมล (mailto:) — ไม่มีการส่งจากเซิร์ฟเวอร์ จึงไม่มี infra ให้ดูแล
 import { useMemo, useState } from "react"
 import { Copy, Mail } from "lucide-react"
-import { swalToast } from "@/lib/swal"
+import { swalError, swalToast } from "@/lib/swal"
 import { apFinanceRequestText, payThursday, thaiDate, todayICT, upcomingPayThursdays, type ApFinanceItem } from "@/lib/ap-tracking"
 import { NUM, baht, mitr } from "@/components/ap-style"
 
@@ -37,8 +37,13 @@ export function ApFinanceRequestDialog({ items, onClose }: { items: ApFinanceIte
     try { localStorage.setItem(EMAIL_CC_KEY, v) } catch { /* เช่นกัน */ }
   }
   const copy = async () => {
-    await navigator.clipboard.writeText(body)
-    swalToast("success", "คัดลอกข้อความแล้ว")
+    // เบราว์เซอร์บางเครื่องไม่ให้สิทธิ์คลิปบอร์ด — เดิมกดแล้วเงียบ ไม่รู้ว่าคัดลอกได้หรือไม่
+    try {
+      await navigator.clipboard.writeText(body)
+      swalToast("success", "คัดลอกข้อความแล้ว")
+    } catch {
+      swalError("คัดลอกไม่ได้ — ลากเลือกข้อความในกล่องตัวอย่างแล้วกด Ctrl+C แทน")
+    }
   }
   // เปิด Gmail compose ในเบราว์เซอร์ (บริษัทใช้ Google Workspace — login เว็บนี้ก็ Google)
   // ดีกว่า mailto ที่ต้องพึ่งแอปเมลในเครื่องซึ่งหลายคนไม่ได้ตั้งค่าไว้
@@ -54,10 +59,13 @@ export function ApFinanceRequestDialog({ items, onClose }: { items: ApFinanceIte
   }
   // Gmail รับ URL ยาวได้ราว ~8,000 ตัวอักษร — ใบเยอะมากให้ใช้คัดลอกแทน
   const mailtoTooLong = body.length > 6000
+  // ลบอีเมลผู้รับจนว่างแล้วกดเปิดเมล = ได้ร่างที่ไม่มีผู้รับ ส่งไม่ออกและไม่รู้ตัว
+  const noRecipient = !to.trim()
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="flex max-h-[90vh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-2xl border border-gray-200/80 bg-white p-4 dark:border-white/10 dark:bg-[#161a23]"
+      <div role="dialog" aria-modal="true" aria-label="แจ้งการเงิน ขอจ่ายนอกรอบ"
+        className="flex max-h-[90vh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-2xl border border-gray-200/80 bg-white p-4 dark:border-white/10 dark:bg-[#161a23]"
         onClick={(e) => e.stopPropagation()}>
         <div>
           <div className="font-bold" style={mitr}>✉️ แจ้งการเงิน · ขอจ่ายนอกรอบ</div>
@@ -81,7 +89,7 @@ export function ApFinanceRequestDialog({ items, onClose }: { items: ApFinanceIte
                   className="text-emerald-700 underline underline-offset-2 dark:text-emerald-400">ใช้อีเมลกลาง</button>
               )}
             </span>
-            <input value={to} onChange={(e) => rememberTo(e.target.value)}
+            <input value={to} onChange={(e) => rememberTo(e.target.value)} placeholder="อีเมลคั่นด้วยจุลภาค"
               className="w-full rounded-lg border border-gray-200/80 px-2 py-1.5 text-sm dark:border-white/10 dark:bg-white/5" />
           </label>
           <label className="block space-y-1 text-xs sm:col-span-2">
@@ -109,19 +117,20 @@ export function ApFinanceRequestDialog({ items, onClose }: { items: ApFinanceIte
         <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg bg-gray-50 p-3 text-xs leading-relaxed dark:bg-white/5">{body}</pre>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {mailtoTooLong && <span className="mr-auto text-[11px] text-amber-600">ข้อความยาวมาก — เบราว์เซอร์อาจตัด แนะนำใช้คัดลอกแล้ววางเอง</span>}
+          {noRecipient ? <span className="mr-auto text-[11px] text-rose-600">ใส่อีเมลผู้รับก่อน</span>
+            : mailtoTooLong && <span className="mr-auto text-[11px] text-amber-600">ข้อความยาวมาก — เบราว์เซอร์อาจตัด แนะนำใช้คัดลอกแล้ววางเอง</span>}
           <button onClick={onClose}
             className="rounded-lg border border-gray-200/80 px-3 py-1.5 text-sm hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">ปิด</button>
-          <button onClick={openMailApp} title="เปิดโปรแกรมเมลในเครื่อง (Outlook ฯลฯ)"
-            className="rounded-lg border border-gray-200/80 px-3 py-1.5 text-sm hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">
+          <button onClick={openMailApp} disabled={noRecipient} title="เปิดโปรแกรมเมลในเครื่อง (Outlook ฯลฯ)"
+            className="rounded-lg border border-gray-200/80 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5">
             แอปเมล
           </button>
           <button onClick={copy}
             className="flex items-center gap-1.5 rounded-lg border border-gray-200/80 px-3 py-1.5 text-sm hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">
             <Copy className="h-4 w-4" />คัดลอก
           </button>
-          <button onClick={openGmail}
-            className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700">
+          <button onClick={openGmail} disabled={noRecipient}
+            className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
             <Mail className="h-4 w-4" />เปิด Gmail
           </button>
         </div>

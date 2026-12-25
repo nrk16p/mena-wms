@@ -8,7 +8,7 @@
 // ข้อมูลมาจาก /api/tire-dashboard ก้อนเดียว (ยางทุกเส้น ไม่รวมยางอะไหล่) แล้วกรอง/สรุปบนเครื่อง
 // ตัวเลขชุดเดียวกับแท็บ "ยางถึงกำหนดเปลี่ยน" และแอปคนขับ (tire_distance)
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { useSession } from "next-auth/react"
 import { ArrowDown, ArrowUp, FileSpreadsheet, FilterX, RefreshCw, Search, X } from "lucide-react"
@@ -21,7 +21,7 @@ import { AtmsSyncButton, AtmsSyncProgress, useAtmsSync } from "@/components/tire
 import { useBranchScope } from "@/components/use-branch-scope"
 import { bkkToday } from "@/lib/bkk-time"
 import { XLS_DATE_FMT, downloadExcelBook, xlsDate, type ExcelCol, type ExcelRow } from "@/lib/excel-table"
-import { swalError, swalToast } from "@/lib/swal"
+import { swalConfirm, swalError, swalToast } from "@/lib/swal"
 import { DUE_LABEL, SOURCE_LABEL, type DueLevel } from "@/lib/tire-due"
 import {
   FreshnessBar, StatCard, branchLabel, branchesFor, card, useMinuteClock, fmtNum, fontHead, fontThai, freshBtn, oldestTime,
@@ -60,6 +60,7 @@ function Slicer({ def, items, picked, onToggle, onClear, compact }: {
           onClick={onClear}
           disabled={!active}
           title="ล้างตัวกรองนี้"
+          aria-label={`ล้างตัวกรอง${def.label}`}
           className="rounded p-0.5 text-[#9AA8A0] transition-colors hover:bg-[#F0FDF4] hover:text-[#1B8C4B] disabled:opacity-30 disabled:hover:bg-transparent"
         >
           <FilterX size={13} />
@@ -72,6 +73,7 @@ function Slicer({ def, items, picked, onToggle, onClear, compact }: {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="ค้นหา..."
+            aria-label={`ค้นหาใน${def.label}`}
             className="w-full bg-transparent py-1 pl-6 pr-2 text-[11px] text-[#14271C] placeholder-[#9AA8A0] focus:outline-none dark:text-white"
             style={fontThai}
           />
@@ -209,6 +211,11 @@ export function TireDashboard({ branchFilter, onOpenVehicle }: {
   const [pSort, setPSort]     = useState<{ key: PivotSortKey; dir: 1 | -1 }>({ key: "over", dir: -1 })
   const [overrides, setOverrides] = useState<AcceptOverride>(new Map())
   const [acting, setActing]   = useState(false)
+  // กันกดซ้ำก่อนหน้าจอทันวาดปุ่มเป็น disabled (เมนูในแถวไม่ได้ปิดปุ่มตาม acting)
+  const busy = useRef(false)
+  // สาขาของชุดข้อมูลล่าสุดที่โหลดสำเร็จ — รีเฟรชพลาดจะเก็บชุดเดิมไว้เฉพาะตอนเป็นสาขาเดียวกัน
+  const lastBranch = useRef<string | null>(null)
+  const [exporting, setExporting] = useState(false)
   // ชื่อคนรับเรื่อง — กติกาเดียวกับแท็บ "ยางถึงกำหนดเปลี่ยน"
   const { data: session } = useSession()
   const me = [session?.user?.employee?.firstname, session?.user?.employee?.lastname]
@@ -219,7 +226,12 @@ export function TireDashboard({ branchFilter, onOpenVehicle }: {
     const qs = branchFilter ? `?branch=${encodeURIComponent(branchFilter)}` : ""
     const done = (d: Payload | null) => {
       if (cancelled) return
-      setResult((prev) => ({ key: reqKey, data: d, last: d ?? prev.last }))
+      // รีเฟรชพลาดแต่มีชุดเดิมอยู่ = ยังโชว์ชุดเดิม แจ้งเตือนสั้น ๆ ไม่ล้างหน้าทิ้ง
+      // (เปลี่ยนสาขาแล้วโหลดพลาด ห้ามโชว์ตัวเลขของสาขาเดิมแทน)
+      const keep = !d && lastBranch.current === String(branchFilter ?? "")
+      if (keep) swalToast("error", "รีเฟรชไม่สำเร็จ — ยังแสดงข้อมูลชุดเดิม")
+      if (d) lastBranch.current = String(branchFilter ?? "")
+      setResult((prev) => ({ key: reqKey, data: d ?? (keep ? prev.last : null), last: d ?? prev.last }))
       // ได้ข้อมูลชุดใหม่ (มีผลรับเรื่องจากเซิร์ฟเวอร์แล้ว) — ทิ้งค่าที่ทับไว้บนหน้า
       if (d) setOverrides(new Map())
     }
@@ -336,30 +348,43 @@ export function TireDashboard({ branchFilter, onOpenVehicle }: {
   async function acceptTires(targets: Row[], on: boolean): Promise<boolean> {
     if (targets.length === 0) return false
     if (on && !me) { swalError("ไม่ทราบชื่อผู้ใช้ — ลองเข้าสู่ระบบใหม่"); return false }
+    if (busy.current) return false
+    busy.current = true
     setActing(true)
     const res = await fetch("/api/tire-due", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: targets.map((r) => r.id), accept: on, by: me }),
     }).catch(() => null)
-    setActing(false)
     const d = res ? await res.json().catch(() => ({})) : {}
-    if (!res?.ok) { swalError(d.error ?? "บันทึกไม่สำเร็จ"); return false }
+    busy.current = false
+    setActing(false)
+    if (!res) { swalError("ต่อเซิร์ฟเวอร์ไม่ได้ — เช็กอินเทอร์เน็ตแล้วลองใหม่"); return false }
+    if (!res.ok) { swalError(d.error ?? "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง"); return false }
     markAccepted(targets, on)
     swalToast("success", on ? `รับเรื่องแล้ว ${fmtNum(targets.length)} เส้น` : `ยกเลิกรับเรื่อง ${fmtNum(targets.length)} เส้น`)
     return true
   }
   async function acceptVehicle(r: Row, on: boolean) {
     if (on && !me) { swalError("ไม่ทราบชื่อผู้ใช้ — ลองเข้าสู่ระบบใหม่"); return }
+    if (busy.current) return
+    // ยกเลิกทั้งคันล้างชื่อคนรับเรื่องทุกเส้นของคันนั้น (รวมที่คนอื่นรับไว้) — ถามก่อน
+    if (!on) {
+      const ok = await swalConfirm(`ยกเลิกรับเรื่องทั้งคัน ${r.plate}?`, "ทุกเส้นของคันนี้จะกลับเป็น \"ยังไม่รับเรื่อง\" รวมเส้นที่คนอื่นรับไว้")
+      if (!ok.isConfirmed) return
+    }
+    busy.current = true
     setActing(true)
     const res = await fetch("/api/tire-due", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ plate: r.plate, branch: r.branch, accept: on, by: me }),
     }).catch(() => null)
-    setActing(false)
     const d = res ? await res.json().catch(() => ({})) : {}
-    if (!res?.ok) { swalError(d.error ?? "บันทึกไม่สำเร็จ"); return }
+    busy.current = false
+    setActing(false)
+    if (!res) { swalError("ต่อเซิร์ฟเวอร์ไม่ได้ — เช็กอินเทอร์เน็ตแล้วลองใหม่"); return }
+    if (!res.ok) { swalError(d.error ?? "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง"); return }
     const k = keyOfVehicle(r)
     markAccepted(rows.filter((x) => keyOfVehicle(x) === k), on)
     swalToast("success", on ? `รับเรื่อง ${r.plate} แล้ว (${fmtNum(d.tires)} เส้น)` : `ยกเลิกรับเรื่อง ${r.plate}`)
@@ -368,6 +393,7 @@ export function TireDashboard({ branchFilter, onOpenVehicle }: {
   // ── ส่งออก Excel: ชีตสรุป (Pivot ที่เห็นอยู่) + ชีตรายเส้น (ตามตัวกรอง) ──
   async function exportExcel() {
     if (filtered.length === 0) { swalError("ไม่มีรายการให้ส่งออก"); return }
+    if (exporting) return
     const dimLabel = PIVOT_DIMS.find((d) => d.key === dim)?.label ?? ""
     const filterText = [
       branchFilter ? branchLabel(branchFilter) : "ทุกสาขา",
@@ -429,6 +455,7 @@ export function TireDashboard({ branchFilter, onOpenVehicle }: {
       tone: r.level === "over" ? "danger" : r.level === "due" ? "warn" : undefined,
     }))
 
+    setExporting(true)
     try {
       const n = await downloadExcelBook(`Dashboard ยาง ${bkkToday()}.xlsx`, [
         { sheetName: `สรุปตาม${dimLabel}`, title: `สรุปสภาพยางตาม${dimLabel}`, subtitle, columns: pCols, rows: pRows, freezeCols: 1 },
@@ -436,7 +463,9 @@ export function TireDashboard({ branchFilter, onOpenVehicle }: {
       ])
       swalToast("success", `ส่งออก ${fmtNum(n)} แถวแล้ว`)
     } catch {
-      swalError("ส่งออก Excel ไม่สำเร็จ")
+      swalError("ส่งออก Excel ไม่สำเร็จ ลองใหม่อีกครั้ง")
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -460,9 +489,11 @@ export function TireDashboard({ branchFilter, onOpenVehicle }: {
               <RefreshCw size={13} className={"text-[#1B8C4B] " + (loading ? "animate-spin" : "")} />
               รีเฟรช
             </button>
-            <button type="button" onClick={exportExcel} disabled={loading || filtered.length === 0} className={freshBtn} style={fontThai}>
-              <FileSpreadsheet size={13} className="text-[#1B8C4B]" />
-              ส่งออก Excel
+            <button type="button" onClick={exportExcel} disabled={loading || exporting || filtered.length === 0} className={freshBtn} style={fontThai}>
+              {exporting
+                ? <RefreshCw size={13} className="animate-spin text-[#1B8C4B]" />
+                : <FileSpreadsheet size={13} className="text-[#1B8C4B]" />}
+              {exporting ? "กำลังส่งออก..." : "ส่งออก Excel"}
             </button>
             <span className="mx-1 hidden h-5 w-px bg-[#E3E9E5] sm:block dark:bg-white/10" aria-hidden />
             <AtmsSyncButton onClick={atmsSync.sync} step={atmsSync.step} stale={atmsStale} disabled={loading && !data} />
@@ -647,7 +678,7 @@ export function TireDashboard({ branchFilter, onOpenVehicle }: {
           </section>
 
           {/* ── รายเส้น (DataTable แบบหน้า คำขอ/อนุมัติ) ── */}
-          <TireDashTable rows={detail} acting={acting} onOpenVehicle={onOpenVehicle} onAccept={acceptTires} onAcceptVehicle={acceptVehicle} />
+          <TireDashTable rows={detail} resetKey={JSON.stringify(sel)} acting={acting} onOpenVehicle={onOpenVehicle} onAccept={acceptTires} onAcceptVehicle={acceptVehicle} />
         </>
       )}
     </div>

@@ -13,6 +13,6 @@ export function GET(req: NextRequest) {
     const sp = req.nextUrl.searchParams
     const by = sp.get("by") ?? "vehicle"
     if (!isGroupBy(by)) return err("จัดกลุ่มได้ตาม vehicle / mr / warehouse / garage", 400)
-    return NextResponse.json(await groups(parseFilters(sp), by, Number(sp.get("page") ?? 1), new Date(), Number(sp.get("size") ?? 30) || 30))
+    return NextResponse.json(await groups(parseFilters(sp), by, Number(sp.get("page") ?? 1), new Date(), Math.floor(Number(sp.get("size") ?? 30)) || 30))
   })
 }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { AlertTriangle, PackageX, RefreshCw } from "lucide-react"
-import { AGE_BUCKETS, KPI_AGE_DAYS, type BucketKey, type DeadstockPayload } from "@/lib/deadstock-core"
+import { AGE_BUCKETS, KPI_AGE_DAYS, START_YM, type BucketKey, type DeadstockPayload } from "@/lib/deadstock-core"
 
 export const mitr = { fontFamily: "var(--font-mitr), sans-serif" }
 
@@ -99,10 +99,28 @@ export function RepurchaseBadge({ n }: { n: number }) {
   )
 }
 
+/** ข้อความ error ที่คนอ่านเข้าใจ — ไม่โชว์ "HTTP 500" / "Failed to fetch" ดิบ ๆ */
+function loadErrorText(status: number | null, serverMsg?: string): string {
+  if (status === null) return "ต่อเซิร์ฟเวอร์ไม่ได้ เช็กเน็ตแล้วกดรีเฟรชอีกครั้ง"
+  if (status === 401) return "หมดเวลาเข้าระบบ ลอง login ใหม่"
+  if (status === 403) return serverMsg || "บัญชีนี้ยังไม่มีสิทธิ์ดูหน้านี้"
+  return `${serverMsg || "ดึงข้อมูลไม่สำเร็จ"} ลองกดรีเฟรชอีกครั้ง (รหัส ${status})`
+}
+
 async function fetchDeadstock(refresh: boolean): Promise<DeadstockPayload> {
-  const res = await fetch(`/api/deadstock${refresh ? "?refresh=1" : ""}`)
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return res.json()
+  let res: Response
+  try {
+    res = await fetch(`/api/deadstock${refresh ? "?refresh=1" : ""}`)
+  } catch {
+    throw new Error(loadErrorText(null))
+  }
+  const json = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(loadErrorText(res.status, json?.error))
+  // กันหน้าแตกถ้าได้ของหน้าตาไม่ตรง (เช่น หน้า login ที่ไม่ใช่ JSON)
+  if (!json?.summary || !Array.isArray(json.pending) || !Array.isArray(json.monthly)) {
+    throw new Error("ข้อมูลที่ได้กลับมาไม่ครบ ลองกดรีเฟรชอีกครั้ง")
+  }
+  return json as DeadstockPayload
 }
 
 export function useDeadstock() {
@@ -116,7 +134,7 @@ export function useDeadstock() {
     try {
       setData(await fetchDeadstock(refresh))
     } catch (e) {
-      setError(String(e))
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setLoading(false)
     }
@@ -128,7 +146,7 @@ export function useDeadstock() {
     let cancelled = false
     fetchDeadstock(false)
       .then((d) => { if (!cancelled) setData(d) })
-      .catch((e) => { if (!cancelled) setError(String(e)) })
+      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [])
@@ -165,6 +183,7 @@ export function DeadstockShell({
         <button
           onClick={() => reload(true)}
           disabled={loading}
+          title="ดึงข้อมูลล่าสุดจาก ATMS ใหม่ (ปกติจำไว้ 1 ชั่วโมง)"
           style={{
             marginLeft: "auto",
             display: "inline-flex",
@@ -177,13 +196,14 @@ export function DeadstockShell({
             fontSize: 13,
             fontWeight: 600,
             cursor: loading ? "wait" : "pointer",
+            opacity: loading ? 0.6 : 1,
           }}
         >
-          <RefreshCw size={14} className={loading ? "animate-spin" : ""} /> รีเฟรช
+          <RefreshCw size={14} className={loading ? "animate-spin" : ""} /> {loading ? "กำลังโหลด…" : "รีเฟรช"}
         </button>
       </div>
       <p style={{ fontSize: 13, color: "#6B7280", margin: "0 0 14px" }}>
-        {data?.warehouse ?? "คลังลาดกระบัง"} · ตั้งแต่ {data?.startYm ?? "2026-01"} · ตัดของแบบ FIFO · เน้นรายการที่ค้างเกิน{" "}
+        {data?.warehouse ?? "คลังลาดกระบัง"} · ตั้งแต่ {data?.startYm ?? START_YM} · ตัดของแบบ FIFO · เน้นรายการที่ค้างเกิน{" "}
         {data?.staleDays ?? 7} วัน
       </p>
 
@@ -194,6 +214,7 @@ export function DeadstockShell({
             <Link
               key={t.href}
               href={t.href}
+              aria-current={active ? "page" : undefined}
               style={{
                 padding: "7px 16px",
                 borderRadius: 999,
@@ -211,11 +232,16 @@ export function DeadstockShell({
       </nav>
 
       {error && (
-        <div style={{ padding: 16, borderRadius: 10, background: "#FEF2F2", color: "#B91C1C", marginBottom: 16 }}>
+        <div role="alert" style={{ padding: 16, borderRadius: 10, background: "#FEF2F2", color: "#B91C1C", marginBottom: 16 }}>
           โหลดข้อมูลไม่สำเร็จ: {error}
+          {data && <div style={{ fontSize: 12.5, marginTop: 4 }}>ตอนนี้ยังแสดงข้อมูลชุดเดิมอยู่</div>}
         </div>
       )}
-      {loading && !data && <p style={{ color: "#6B7280" }}>กำลังคำนวณ FIFO…</p>}
+      {loading && !data && (
+        <p style={{ color: "#6B7280", display: "flex", alignItems: "center", gap: 8 }}>
+          <RefreshCw size={14} className="animate-spin" /> กำลังคำนวณ FIFO… ครั้งแรกอาจใช้เวลาสักครู่
+        </p>
+      )}
       {data && children}
       {data && <DataQualityNote data={data} />}
     </div>
@@ -266,7 +292,7 @@ function DataQualityNote({ data }: { data: DeadstockPayload }) {
       <b>{data.dataQuality.unmatchedIssueQty.toLocaleString()}</b> หน่วยที่หาใบ DD ต้นทางมาตัดไม่เจอ
       <br />• แสดงเฉพาะของที่ระบุทะเบียนรถในหมายเหตุ — ของที่รับเข้าสต็อกกลางอีก{" "}
       <b>{data.dataQuality.stockLayersRemaining.toLocaleString()}</b> ชั้นถูกนำไปร่วมตัด FIFO แล้วแต่ไม่แสดงในตาราง
-      <br />• ไม่รวมรายการค่าแรง · ข้อมูล ณ {new Date(data.asOf).toLocaleString("th-TH")}
+      <br />• ไม่รวมรายการค่าแรง · ข้อมูล ณ {new Date(data.asOf).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" })}
     </div>
   )
 }

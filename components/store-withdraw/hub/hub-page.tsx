@@ -58,7 +58,7 @@ export function HubPage() {
 
       <div role="tablist" className="flex flex-wrap gap-1 border-b border-[#E2E8E4] dark:border-white/10">
         {TABS.filter(([k]) => canEdit || k !== "receive").map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`-mb-px border-b-2 px-4 py-2 text-sm ${tab === k ? "border-[#1B8C4B] font-semibold text-[#1B8C4B]" : "border-transparent text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"}`}>{label}</button>
         ))}
       </div>

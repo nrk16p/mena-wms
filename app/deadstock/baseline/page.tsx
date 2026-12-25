@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { ArrowLeft, Database, CalendarRange, Link2, Calculator, BookOpen, ShieldCheck, Lightbulb, Download, SearchCheck, Layers } from "lucide-react"
-import { AGE_BUCKETS, DEADSTOCK_ACTIONS, KPI_AGE_DAYS, KPI_MAX_VALUE, STALE_DAYS, type DeadstockPayload } from "@/lib/deadstock-core"
+import { AGE_BUCKETS, DEADSTOCK_ACTIONS, KPI_AGE_DAYS, KPI_MAX_VALUE, STALE_DAYS, START_YM, type DeadstockPayload } from "@/lib/deadstock-core"
+import { bkkToday } from "@/lib/bkk-time"
+import { swalError } from "@/lib/swal"
 
 /** รายชื่อตัวเลือกการจัดการ — ดึงจากค่าจริงเพื่อไม่ให้เอกสารหลุดจากหน้าใช้งานเวลาเพิ่มตัวเลือกใหม่ */
 const ACTION_LIST = DEADSTOCK_ACTIONS.map((a) => a.label).join(" / ")
@@ -90,7 +92,7 @@ function ParetoChart({ groups, total }: { groups: { name: string; value: number;
         {groups.map((g) => (
           <div key={g.name} className="flex-1 min-w-0 text-center">
             <p className="text-[10px] text-gray-500 truncate" title={g.name}>{g.name}</p>
-            <p className="text-[10px] font-bold text-gray-700 dark:text-gray-300">{Math.round((g.value / total) * 100)}%</p>
+            <p className="text-[10px] font-bold text-gray-700 dark:text-gray-300">{total > 0 ? Math.round((g.value / total) * 100) : 0}%</p>
           </div>
         ))}
       </div>
@@ -101,6 +103,7 @@ function ParetoChart({ groups, total }: { groups: { name: string; value: number;
 export default function DeadstockBaselinePage() {
   const [data, setData] = useState<DeadstockPayload | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [savingPng, setSavingPng] = useState(false)
   const slideRef = useRef<HTMLDivElement>(null)
   // พรีวิวสเกลตามความกว้างจอ แต่ตัวที่ export ยังเป็น 1280×720 เป๊ะเสมอ
@@ -117,10 +120,19 @@ export default function DeadstockBaselinePage() {
 
   useEffect(() => {
     let cancelled = false
+    // เช็กผลก่อน set — เดิมถ้า API ตอบ error ({ error }) หน้าจะเอาไปใช้เป็นข้อมูลแล้วพังทั้งหน้า
     fetch("/api/deadstock")
-      .then((r) => r.json())
+      .then(async (r) => {
+        const d = await r.json().catch(() => null)
+        if (!r.ok) throw new Error(d?.error || `รหัส ${r.status}`)
+        if (!d?.summary || !Array.isArray(d.monthly) || !Array.isArray(d.pending)) throw new Error("ข้อมูลที่ได้กลับมาไม่ครบ")
+        return d as DeadstockPayload
+      })
       .then((d) => { if (!cancelled) setData(d) })
-      .catch(() => {})
+      .catch((e) => {
+        console.error("[deadstock/baseline] load", e)
+        if (!cancelled) setLoadError(e instanceof Error ? e.message : String(e))
+      })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [])
@@ -198,7 +210,7 @@ export default function DeadstockBaselinePage() {
       .sort((a, b) => b.value - a.value)
       .map((g) => {
         run += g.value
-        return { ...g, cumPct: (run / total) * 100 }
+        return { ...g, cumPct: total > 0 ? (run / total) * 100 : 0 }
       })
 
     const plates = new Set(aged.map((r) => r.plate))
@@ -243,7 +255,7 @@ export default function DeadstockBaselinePage() {
       if (!blob) throw new Error("capture returned empty image")
       const url = URL.createObjectURL(blob)
       const a = document.createElement("a")
-      a.download = `deadstock-baseline-${new Date().toISOString().slice(0, 10)}.png`
+      a.download = `deadstock-baseline-${bkkToday()}.png`
       a.href = url
       document.body.appendChild(a)
       a.click()
@@ -251,7 +263,7 @@ export default function DeadstockBaselinePage() {
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
     } catch (e) {
       console.error("save png failed", e)
-      alert(`บันทึก PNG ไม่สำเร็จ: ${e instanceof Error ? e.message : e}`)
+      swalError("บันทึกภาพไม่สำเร็จ ลองกดใหม่อีกครั้ง ถ้ายังไม่ได้ลองเปิดด้วย Chrome")
     } finally {
       setSavingPng(false)
     }
@@ -275,6 +287,11 @@ export default function DeadstockBaselinePage() {
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
         เอกสารกำกับตัวชี้วัดของค้างคลังลาดกระบัง — ใบรับสินค้า (DD) ที่ยังไม่ถูกเบิก (WD) สำหรับการจัดทำ Baseline และการควบคุมทุนจม
       </p>
+      {loadError && (
+        <div role="alert" className="mb-5 rounded-lg bg-red-50 dark:bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-400">
+          โหลดตัวเลขจริงไม่สำเร็จ ({loadError}) — นิยามด้านล่างยังอ่านได้ แต่ตัวเลขจะว่าง ลองรีเฟรชหน้าอีกครั้ง
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 mb-5">
         {/* 1. แหล่งที่มา */}
@@ -293,7 +310,7 @@ export default function DeadstockBaselinePage() {
         {/* 2. As-Is */}
         <Card icon={CalendarRange} no="2." title="การเก็บข้อมูลก่อนการปรับปรุง (As-Is Data Collection)">
           <p>
-            เก็บข้อมูลย้อนหลัง<span className="font-semibold text-gray-800 dark:text-gray-200">ตั้งแต่ {data ? monthLabel(data.startYm) : "ม.ค. 69"} จนถึงปัจจุบัน</span>
+            เก็บข้อมูลย้อนหลัง<span className="font-semibold text-gray-800 dark:text-gray-200">ตั้งแต่ {monthLabel(data?.startYm ?? START_YM)} จนถึงปัจจุบัน</span>
             {data && stat && <> รวม {data.monthly.length} เดือน (ใช้คำนวณ Baseline {stat.monthCount} เดือน)</>}
             {data && <> ปัจจุบันมีใบ DD ค้าง {data.summary.pendingCount.toLocaleString()} รายการ มูลค่า {baht(data.summary.pendingValue)}</>}
           </p>
@@ -318,7 +335,7 @@ export default function DeadstockBaselinePage() {
         {/* 4. สูตร Baseline */}
         <Card icon={Calculator} no="4." title="สูตรการคำนวณ Baseline">
           {loading || !stat ? (
-            <p className="text-gray-400">กำลังคำนวณจากข้อมูลจริง...</p>
+            <p className="text-gray-400">{loading ? "กำลังคำนวณจากข้อมูลจริง..." : "ยังคำนวณไม่ได้ — ยังไม่มีข้อมูลเดือนที่ปิดแล้วพอให้คิด"}</p>
           ) : (
             <>
               <div className="rounded-lg bg-gray-50 dark:bg-white/[0.03] p-3 font-mono text-[12.5px] space-y-1">
@@ -342,12 +359,21 @@ export default function DeadstockBaselinePage() {
                   <span className="font-semibold">เชิงโครงสร้าง ไม่ใช่เพราะทำได้ตามเป้า</span> — ถ้านับรวมจะทำให้ค่าเฉลี่ยต่ำกว่าความจริง
                 </p>
               )}
-              <p className="rounded-lg bg-red-50 dark:bg-red-500/10 p-3 text-[12.5px]">
-                <span className="font-bold text-red-700 dark:text-red-400">สถานะปัจจุบัน</span> — ค่าจริงอยู่ที่{" "}
-                <span className="font-bold">{baht(stat.current)}</span> สูงกว่าเป้าหมาย{" "}
-                <span className="font-bold">{stat.ratio.toFixed(1)} เท่า</span> (ส่วนเกิน {baht(stat.gap)})
-                ต้องลดลงให้ได้ก่อนจึงจะผ่านเกณฑ์
-              </p>
+              {/* เดิมขึ้น "สูงกว่าเป้า … เท่า" เสมอ แม้ค่าจริงต่ำกว่าเป้าแล้ว (ส่วนเกินติดลบ) */}
+              {stat.gap > 0 ? (
+                <p className="rounded-lg bg-red-50 dark:bg-red-500/10 p-3 text-[12.5px]">
+                  <span className="font-bold text-red-700 dark:text-red-400">สถานะปัจจุบัน</span> — ค่าจริงอยู่ที่{" "}
+                  <span className="font-bold">{baht(stat.current)}</span> สูงกว่าเป้าหมาย{" "}
+                  <span className="font-bold">{stat.ratio.toFixed(1)} เท่า</span> (ส่วนเกิน {baht(stat.gap)})
+                  ต้องลดลงให้ได้ก่อนจึงจะผ่านเกณฑ์
+                </p>
+              ) : (
+                <p className="rounded-lg bg-emerald-50 dark:bg-emerald-500/10 p-3 text-[12.5px]">
+                  <span className="font-bold text-emerald-700 dark:text-emerald-400">สถานะปัจจุบัน</span> — ค่าจริงอยู่ที่{" "}
+                  <span className="font-bold">{baht(stat.current)}</span> ไม่เกินเป้าหมาย ผ่านเกณฑ์แล้ว
+                  (ต่ำกว่าเป้า {baht(-stat.gap)})
+                </p>
+              )}
             </>
           )}
         </Card>
@@ -538,7 +564,7 @@ export default function DeadstockBaselinePage() {
               <p className="text-[11.5px] text-gray-500 mb-3">ล้วนเป็นอะไหล่ชิ้นใหญ่เฉพาะรุ่นที่ค้างนานหลายเดือน</p>
               <div className="space-y-1.5">
                 {analysis.top.map((r) => (
-                  <div key={`${r.dd}|${r.itemCode}`} className="flex items-center gap-2.5 rounded-lg bg-gray-50 dark:bg-white/[0.03] px-3 py-2">
+                  <div key={`${r.dd}|${r.itemCode}|${r.date}`} className="flex items-center gap-2.5 rounded-lg bg-gray-50 dark:bg-white/[0.03] px-3 py-2">
                     <span className="text-[13px] font-bold text-gray-900 dark:text-white tabular-nums w-[68px] shrink-0 text-right">{baht(r.value)}</span>
                     <span className="text-[11px] font-semibold text-red-600 tabular-nums w-[52px] shrink-0">{r.ageDays} วัน</span>
                     <span className="text-[12.5px] text-gray-600 dark:text-gray-400 truncate flex-1">{r.itemName}</span>
@@ -685,7 +711,7 @@ export default function DeadstockBaselinePage() {
           />
           <QA
             q="ข้อมูลเชื่อถือได้มากน้อยแค่ไหน ? มาจากหลักฐานอะไร ?"
-            a={<>เชื่อถือได้สูง — ทุกแถวมาจากเอกสารจริงในระบบ (เลขใบ DD / WD / PR / PO) ไม่มีการกรอกมือ ตรวจสอบย้อนกลับได้ถึงใบต้นทาง <span className="font-semibold">ข้อจำกัดที่รู้ตัว:</span> เริ่มนับที่ {data?.startYm ?? "2026-01"} ของที่รับก่อนหน้านั้นไม่ปรากฏ ทำให้มียอดเบิกบางส่วนหาใบ DD ต้นทางไม่พบ{data && <> ({data.dataQuality.unmatchedIssueQty.toLocaleString()} หน่วย)</>}</>}
+            a={<>เชื่อถือได้สูง — ทุกแถวมาจากเอกสารจริงในระบบ (เลขใบ DD / WD / PR / PO) ไม่มีการกรอกมือ ตรวจสอบย้อนกลับได้ถึงใบต้นทาง <span className="font-semibold">ข้อจำกัดที่รู้ตัว:</span> เริ่มนับที่ {data?.startYm ?? START_YM} ของที่รับก่อนหน้านั้นไม่ปรากฏ ทำให้มียอดเบิกบางส่วนหาใบ DD ต้นทางไม่พบ{data && <> ({data.dataQuality.unmatchedIssueQty.toLocaleString()} หน่วย)</>}</>}
           />
           <QA
             q="ใครเป็นเจ้าของข้อมูล ?"
@@ -748,7 +774,8 @@ export default function DeadstockBaselinePage() {
           <p className="text-sm font-semibold text-gray-900 dark:text-white">สไลด์สำหรับรายงาน (16:9)</p>
           <button
             onClick={savePng}
-            disabled={savingPng || loading}
+            disabled={savingPng || loading || !data}
+            aria-busy={savingPng}
             className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
           >
             <Download size={14} />
@@ -789,7 +816,7 @@ export default function DeadstockBaselinePage() {
                       <div className="rounded-xl border border-amber-200 bg-amber-50 px-6 py-3 text-center">
                         <p className="text-sm font-semibold text-amber-600">ห่างจากเป้า</p>
                         <p className="text-3xl font-bold text-amber-600 tabular-nums">{stat.ratio.toFixed(1)}×</p>
-                        <p className="text-sm text-gray-400">ส่วนเกิน {baht(stat.gap)}</p>
+                        <p className="text-sm text-gray-400">{stat.gap > 0 ? `ส่วนเกิน ${baht(stat.gap)}` : `ผ่านเป้า · ต่ำกว่า ${baht(-stat.gap)}`}</p>
                       </div>
                     </div>
                   )}
@@ -807,7 +834,7 @@ export default function DeadstockBaselinePage() {
                   <div className="rounded-xl border border-gray-200 p-4">
                     <p className="text-base font-bold text-gray-900 mb-1.5"><span className="text-red-600">2.</span> การเก็บข้อมูล (As-Is)</p>
                     <p className="text-[15px] text-gray-600 leading-relaxed">
-                      ตั้งแต่ <span className="font-semibold text-gray-800">{data ? monthLabel(data.startYm) : "ม.ค. 69"} – ปัจจุบัน</span>
+                      ตั้งแต่ <span className="font-semibold text-gray-800">{monthLabel(data?.startYm ?? START_YM)} – ปัจจุบัน</span>
                       {stat && <> รวม {data!.monthly.length} เดือน</>}
                       {data && <> · ค้าง {data.summary.pendingCount} รายการ {baht(data.summary.pendingValue)}</>}
                     </p>
@@ -847,7 +874,7 @@ export default function DeadstockBaselinePage() {
                     <ul className="text-[15px] text-gray-600 leading-relaxed space-y-1.5">
                       <li><span className="font-semibold text-gray-800">ที่มา:</span> ATMS → MongoDB ซิงค์อัตโนมัติรายวัน · Mena-WMS คำนวณ FIFO สด</li>
                       <li><span className="font-semibold text-gray-800">ความน่าเชื่อถือ:</span> สูง — ทุกแถวมาจากเอกสารจริง (DD / WD / PR / PO) ไม่มีการกรอกมือ ตรวจย้อนกลับได้ถึงใบต้นทาง</li>
-                      <li><span className="font-semibold text-gray-800">ข้อจำกัด:</span> เริ่มนับที่ {data?.startYm ?? "2026-01"} ของที่รับก่อนหน้านั้นไม่ปรากฏ{data && <> — ยอดเบิก {data.dataQuality.unmatchedIssueQty.toLocaleString()} หน่วยหาใบต้นทางไม่พบ</>}</li>
+                      <li><span className="font-semibold text-gray-800">ข้อจำกัด:</span> เริ่มนับที่ {data?.startYm ?? START_YM} ของที่รับก่อนหน้านั้นไม่ปรากฏ{data && <> — ยอดเบิก {data.dataQuality.unmatchedIssueQty.toLocaleString()} หน่วยหาใบต้นทางไม่พบ</>}</li>
                       <li><span className="font-semibold text-gray-800">เจ้าของข้อมูล:</span> ทีมจัดซื้อและยานยนต์ (Procurement &amp; Automotive)</li>
                     </ul>
                   </div>

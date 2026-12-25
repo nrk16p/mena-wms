@@ -31,6 +31,7 @@ export function SkuPicker({ inventoryId, onPick, onPickHub }: { inventoryId?: nu
       <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
       <input
         data-testid="parts-input"
+        aria-label="ค้นหาอะไหล่"
         className={inputCls}
         placeholder={onPickHub ? "ค้นหารหัสหรือชื่ออะไหล่ (สต๊อกคลัง + Hub)" : "ค้นหารหัสหรือชื่ออะไหล่"}
         value={q}

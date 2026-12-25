@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ObjectId } from "mongodb"
 import clientPromise from "@/lib/mongo"
-import { DONE_STATUSES, isDoneStatus, JOB_TYPE_GARAGE, JOB_TYPE_PARTS, openJobConflictFilter, badDateError } from "@/lib/repair-external"
+import { DONE_STATUSES, isDoneStatus, JOB_TYPE_GARAGE, JOB_TYPE_PARTS, openJobConflictFilter, badDateError, normalizeStatus } from "@/lib/repair-external"
 import { REPAIR_LOG_COLL, diffRepair, writeRepairLog } from "@/lib/repair-log"
 import { buildDoc, validateStatus } from "../route"
 import { bkkToday, bkkTimestamps } from "@/lib/bkk-time"
@@ -291,7 +291,9 @@ async function updateRecord(req: NextRequest, partial: boolean) {
 
   const changes = diffRepair(existing, doc)
   const now = new Date()
-  const statusChanged = existingStatus !== doc.status
+  // เทียบหลังแปลงชื่อเก่า — ใบที่ยังเก็บชื่อสถานะเดิม (เช่น "รอรถเข้า") ไม่นับว่าเปลี่ยน
+  // ไม่งั้น PATCH ช่องอื่นจะรีเซ็ตวันค้างในสถานะ และเขียนข้อความอัพเดทอัตโนมัติที่ไม่ได้เกิดขึ้นจริง
+  const statusChanged = normalizeStatus(existingStatus) !== doc.status
   const statusSince = statusChanged ? todayStr() : (existing.statusSince ?? "")
   const statusSinceAt = statusChanged ? now.toISOString() : (existing.statusSinceAt ?? "")
   await col.updateOne({ _id }, { $set: { ...doc, ...(nj.value !== undefined ? { nextJobId: nj.value } : {}), statusSince, statusSinceAt, editedBy: by, updatedAt: now } })

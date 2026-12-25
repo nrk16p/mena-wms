@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
-import { createInvites, listInvites, catalogSummary, httpError } from "@/lib/rfq"
+import { createInvites, listInvites, catalogSummary, httpError, isYmd } from "@/lib/rfq"
 import { SHEET_ORDER, validateCustomJobs, type RfqSection } from "@/lib/rfq-core"
 import clientPromise from "@/lib/mongo"
 
@@ -17,8 +17,10 @@ async function me() {
 export async function GET(req: NextRequest) {
   if (!(await me())) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const sp = req.nextUrl.searchParams
-  const rows = await listInvites({ status: sp.get("status") ?? "", title: sp.get("title") ?? "", q: sp.get("q") ?? "" })
-  return NextResponse.json({ invites: rows })
+  try {
+    const rows = await listInvites({ status: sp.get("status") ?? "", title: sp.get("title") ?? "", q: sp.get("q") ?? "" })
+    return NextResponse.json({ invites: rows })
+  } catch (e) { console.error("[rfq] GET", e); return NextResponse.json({ error: "โหลดรายการไม่สำเร็จ ลองกดโหลดใหม่อีกครั้ง" }, { status: 500 }) }
 }
 
 export async function POST(req: NextRequest) {
@@ -29,7 +31,7 @@ export async function POST(req: NextRequest) {
     const title = String(body.title ?? "").trim().slice(0, 120)
     const deadline = String(body.deadline ?? "")
     if (!title) return NextResponse.json({ error: "กรุณาตั้งชื่อรอบ" }, { status: 400 })
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(deadline)) return NextResponse.json({ error: "วันปิดรับไม่ถูกต้อง" }, { status: 400 })
+    if (!isYmd(deadline)) return NextResponse.json({ error: "วันปิดรับไม่ถูกต้อง" }, { status: 400 })
     const raw = Array.isArray(body.invites) ? body.invites : []
     if (!raw.length || raw.length > 200) return NextResponse.json({ error: "เลือกอู่ 1–200 ราย" }, { status: 400 })
     const { sheets: known, jobs: knownJobs, version } = await catalogSummary()

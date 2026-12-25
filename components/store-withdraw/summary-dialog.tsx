@@ -117,17 +117,18 @@ export function ExtendDueDialog({ req, onClose, onDone }: { req: { no: string } 
   const [due, setDue] = useState(() => (req.summaryDueAt ? toLocalInput(new Date(req.summaryDueAt)) : ""))
   const [busy, setBusy] = useState(false)
   const submit = async () => {
+    if (busy) return
     const d = new Date(due)
     if (!due || isNaN(d.getTime())) return swalError("เลือกวันและเวลาใหม่ก่อน")
     const err = dueError(due)
     if (err) return swalError(err)
     setBusy(true)
     try {
-      await post(`/api/store-withdraw/${req.no}/extend`, { summaryDueAt: d.toISOString() })
+      await post(`/api/store-withdraw/${encodeURIComponent(req.no)}/extend`, { summaryDueAt: d.toISOString() })
       await swalToast("success", "เลื่อนกำหนดสรุปแล้ว")
       onDone()
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "เลื่อนกำหนดไม่สำเร็จ")
+      swalError(e instanceof TypeError ? "เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่" : e instanceof Error ? e.message : "เลื่อนกำหนดไม่สำเร็จ")
       setBusy(false)
     }
   }
@@ -141,7 +142,7 @@ export function ExtendDueDialog({ req, onClose, onDone }: { req: { no: string } 
         </div>
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} disabled={busy} className="rounded-xl border border-[#E2E8E4] px-4 py-2.5 text-sm dark:border-white/10">ปิด</button>
-          <button type="button" onClick={submit} disabled={busy || !due} className="rounded-xl bg-[#1B8C4B] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">บันทึก</button>
+          <button type="button" onClick={submit} disabled={busy || !due} className="rounded-xl bg-[#1B8C4B] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{busy ? "กำลังบันทึก…" : "บันทึก"}</button>
         </div>
       </DialogContent>
     </Dialog>

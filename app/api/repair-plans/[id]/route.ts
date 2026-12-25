@@ -4,7 +4,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import clientPromise from "@/lib/mongo"
 import { buildPlanDoc, validatePlan } from "../route"
-import { PLAN_STATUS_VALUES } from "@/lib/repair-plan"
+import { PLAN_STATUS_VALUES, readPlanBody } from "@/lib/repair-plan"
 import { attachGarageId } from "@/lib/atms-garage"
 
 const DB   = process.env.MONGO_DB ?? "master_data"
@@ -15,7 +15,8 @@ type Params = { params: Promise<{ id: string }> }
 export async function PUT(req: NextRequest, { params }: Params) {
   const { id } = await params
   if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 })
-  const body = await req.json()
+  const body = await readPlanBody(req)
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
   const doc  = await attachGarageId(buildPlanDoc(body))
   const err  = validatePlan(doc)
   if (err) return NextResponse.json({ error: err }, { status: 400 })
@@ -43,7 +44,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
 export async function PATCH(req: NextRequest, { params }: Params) {
   const { id } = await params
   if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 })
-  const body = await req.json()
+  const body = await readPlanBody(req)
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
   const set: Record<string, string | Date> = { updatedAt: new Date() }
   const planStatus = String(body.planStatus ?? "").trim()
   if (planStatus) {

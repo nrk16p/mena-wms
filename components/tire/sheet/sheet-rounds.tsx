@@ -2,7 +2,7 @@
 
 /** แท็บรอบอนุมัติ — แทน [template]อนุมัติจองยาง: ช่องเดิม (จากวันที่ ถึงวันที่ PR ผู้จัดทำ ผู้อนุมัติ 1/2) → เปิด PDF */
 import { useCallback, useEffect, useState } from "react"
-import { FileText, Pencil, Trash2, Plus, X, MessageSquareText } from "lucide-react"
+import { FileText, Pencil, Trash2, Plus, X, MessageSquareText, Loader2 } from "lucide-react"
 import { swalToast, swalDeleteConfirm } from "@/lib/swal"
 import { fmtDate } from "@/lib/tyre-sheet"
 
@@ -21,10 +21,23 @@ export function SheetRounds() {
   const [noteId, setNoteId] = useState<string | null>(null)
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [savingNotes, setSavingNotes] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState("")
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/tyre-sheet/rounds")
-    if (res.ok) setRounds(await res.json())
+    setLoading(true)
+    setLoadError("")
+    try {
+      const res = await fetch("/api/tyre-sheet/rounds")
+      const d = await res.json().catch(() => null)
+      if (!res.ok || !Array.isArray(d)) throw new Error(d?.error ?? "โหลดรอบอนุมัติไม่สำเร็จ")
+      setRounds(d)
+    } catch (e) {
+      setLoadError((e as Error).message || "โหลดรอบอนุมัติไม่สำเร็จ")
+    } finally {
+      setLoading(false)
+    }
   }, [])
   // เรียกผ่าน setTimeout(0) ตาม lint rule ของ repo: react-hooks/set-state-in-effect
   useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t) }, [load])
@@ -60,9 +73,14 @@ export function SheetRounds() {
     setEditId(r._id); setOpen(true)
   }
   const save = async () => {
+    // กดบันทึกซ้ำระหว่างรอ = ได้รอบซ้ำสองรอบ
+    if (saving) return
+    setSaving(true)
     const res = await fetch(editId ? `/api/tyre-sheet/rounds/${editId}` : "/api/tyre-sheet/rounds", {
       method: editId ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form),
-    })
+    }).catch(() => null)
+    setSaving(false)
+    if (!res) { swalToast("error", "บันทึกไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่"); return }
     const d = await res.json().catch(() => ({}))
     if (!res.ok) { swalToast("error", d.error ?? "บันทึกไม่สำเร็จ"); return }
     swalToast("success", "บันทึกรอบแล้ว")
@@ -88,7 +106,10 @@ export function SheetRounds() {
   const del = async (r: Round) => {
     const ok = await swalDeleteConfirm(`ลบรอบ ${r.pr} ? (ข้อมูลยางไม่ถูกลบ)`)
     if (!ok.isConfirmed) return
-    await fetch(`/api/tyre-sheet/rounds/${r._id}`, { method: "DELETE" })
+    const res = await fetch(`/api/tyre-sheet/rounds/${r._id}`, { method: "DELETE" }).catch(() => null)
+    if (!res?.ok) { swalToast("error", "ลบรอบไม่สำเร็จ ลองใหม่อีกครั้ง"); return }
+    swalToast("success", "ลบรอบแล้ว")
+    if (noteId === r._id) setNoteId(null)
     load()
   }
 
@@ -115,7 +136,7 @@ export function SheetRounds() {
         <div className="rounded-lg border border-gray-200 dark:border-white/10 p-4 bg-white dark:bg-white/[0.03] space-y-3 max-w-4xl">
           <div className="flex items-center justify-between">
             <div className="font-semibold">{editId ? "แก้รอบอนุมัติ" : "ตั้งรอบอนุมัติใหม่"}</div>
-            <button onClick={() => setOpen(false)} aria-label="ปิด" className="p-1 rounded hover:bg-gray-100 dark:hover:bg-white/10"><X className="w-4 h-4" /></button>
+            <button type="button" onClick={() => setOpen(false)} aria-label="ปิด" title="ปิด" className="p-1 rounded hover:bg-gray-100 dark:hover:bg-white/10"><X className="w-4 h-4" /></button>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
             {field("fromDate", "จากวันที่", "date")}
@@ -141,7 +162,10 @@ export function SheetRounds() {
               {!prHints.length && <span className="text-xs text-gray-400">ไม่มี PR ในข้อมูลช่วงนี้</span>}
             </div>
           </div>
-          <button onClick={save} className="px-4 py-1.5 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700">บันทึก</button>
+          <button type="button" onClick={save} disabled={saving}
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
+            {saving && <Loader2 className="w-4 h-4 animate-spin" />}{saving ? "กำลังบันทึก…" : "บันทึก"}
+          </button>
         </div>
       )}
       <div className="overflow-auto rounded-lg border border-gray-200 dark:border-white/10">
@@ -173,8 +197,8 @@ export function SheetRounds() {
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-green-600 text-white hover:bg-green-700 text-xs">
                     <FileText className="w-3.5 h-3.5" /> PDF
                   </a>
-                  <button onClick={() => startEdit(r)} className="ml-1 p-1 rounded hover:bg-gray-100 dark:hover:bg-white/10" aria-label="แก้"><Pencil className="w-3.5 h-3.5" /></button>
-                  <button onClick={() => del(r)} className="ml-1 p-1 rounded text-gray-400 hover:text-red-600" aria-label="ลบ"><Trash2 className="w-3.5 h-3.5" /></button>
+                  <button type="button" onClick={() => startEdit(r)} className="ml-1 p-1 rounded hover:bg-gray-100 dark:hover:bg-white/10" aria-label={`แก้รอบ ${r.pr}`} title="แก้รอบ"><Pencil className="w-3.5 h-3.5" /></button>
+                  <button type="button" onClick={() => del(r)} className="ml-1 p-1 rounded text-gray-400 hover:text-red-600" aria-label={`ลบรอบ ${r.pr}`} title="ลบรอบ"><Trash2 className="w-3.5 h-3.5" /></button>
                 </td>
               </tr>,
               noteId === r._id ? (
@@ -201,7 +225,13 @@ export function SheetRounds() {
                 </tr>
               ) : null,
             ])}
-            {!rounds.length && <tr><td colSpan={8} className="text-center text-gray-400 py-8">ยังไม่มีรอบ กดตั้งรอบใหม่</td></tr>}
+            {loading && !rounds.length && <tr><td colSpan={8} className="text-center text-gray-400 py-8">กำลังโหลด…</td></tr>}
+            {!loading && loadError && (
+              <tr><td colSpan={8} className="text-center text-red-500 py-8">
+                {loadError} · <button type="button" onClick={load} className="underline hover:no-underline">ลองใหม่</button>
+              </td></tr>
+            )}
+            {!loading && !loadError && !rounds.length && <tr><td colSpan={8} className="text-center text-gray-400 py-8">ยังไม่มีรอบ กดตั้งรอบใหม่</td></tr>}
           </tbody>
         </table>
       </div>

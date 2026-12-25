@@ -4,7 +4,7 @@
 // แถว = ใบงานเดิม (ไม่ต้องกรอกใหม่ — คลิกแถวเพื่อนัดวัน/อู่) · แท่ง = แผนเข้าซ่อม (คันเดียวมีได้หลายแผน)
 // + overlay ช่วงซ่อมจริง · แผนเก็บใน repair_plans ผูกใบงานผ่าน linkedRepairId
 import { useState, useEffect, useCallback, useRef } from "react"
-import { Plus, X, ChevronLeft, ChevronRight, Trash2, ArrowRight, History, Search } from "lucide-react"
+import { Plus, X, ChevronLeft, ChevronRight, Trash2, ArrowRight, History, Search, Loader2 } from "lucide-react"
 import { swalDeleteConfirm, swalToast, swalError } from "@/lib/swal"
 import { GarageCombobox, inputCls, type Garage } from "@/components/garage-combobox"
 import { PLAN_STATUSES, PLAN_CONVERTED, planStatusMeta, type RepairPlan } from "@/lib/repair-plan"
@@ -87,6 +87,8 @@ export function RepairPlanTab({
         fetch("/api/repair-plans"),
         fetch("/api/repair-external?scope=active"),
       ])
+      // ไม่ ok = โหลดพัง (อย่าแสดงเป็น "ไม่มีงาน" ให้เข้าใจผิด)
+      if (!plansRes.ok || !jobsRes.ok) throw new Error()
       const plansData = await plansRes.json()
       const jobsData: RepairExternal[] = await jobsRes.json()
       setPlans(Array.isArray(plansData) ? plansData : [])
@@ -94,12 +96,14 @@ export function RepairPlanTab({
       setActiveRepairs(jobs)
       const garageIds = jobs.filter((j) => jobTypeOf(j) === JOB_TYPE_GARAGE).map((j) => j._id)
       if (garageIds.length) {
+        // เส้นทางสถานะเป็นของเสริม — ดึงไม่ได้ก็ยังแสดงแผนได้ (แค่ไม่มีเส้นสี)
         const hRes  = await fetch(`/api/repair-external/status-history?ids=${garageIds.join(",")}`)
-        const hData = await hRes.json()
+        const hData = hRes.ok ? await hRes.json().catch(() => ({})) : {}
         setHistoryByJob(hData && typeof hData === "object" ? hData : {})
       } else setHistoryByJob({})
     } catch { swalError("โหลดแผนซ่อมไม่สำเร็จ") } finally { setLoading(false) }
   }, [])
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดข้อมูลจาก API ตอนเปิดแท็บ/หลังแปลงแผน (ดึงข้อมูล ไม่ใช่ derived state)
   useEffect(() => { load() }, [load, refreshKey])
 
   const garageJobs = activeRepairs.filter((r) => jobTypeOf(r) === JOB_TYPE_GARAGE)
@@ -110,6 +114,7 @@ export function RepairPlanTab({
   const [form, setForm]         = useState<PlanForm>(EMPTY_PLAN)
   const [sourceJobId, setSourceJobId] = useState("")  // ใบงานที่แผนนี้ดึงมา/ผูกอยู่ (linkedRepairId ตอนสร้าง)
   const [saving, setSaving]     = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   function openAdd() {
     setEditPlan(null)
@@ -177,13 +182,16 @@ export function RepairPlanTab({
   async function remove(p: RepairPlan) {
     const ok = await swalDeleteConfirm(`ลบแผนเข้าซ่อมของ ${p.plate}?`)
     if (!ok.isConfirmed) return
+    setDeleting(true)
     try {
       const res = await fetch(`/api/repair-plans/${p._id}`, { method: "DELETE" })
-      if (!res.ok) throw new Error()
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || "ลบไม่สำเร็จ") }
       swalToast("success", "ลบแผนแล้ว")
       setOpen(false)
       load()
-    } catch { swalError("ลบไม่สำเร็จ") }
+    } catch (e) {
+      swalError(e instanceof Error && e.message ? e.message : "ลบไม่สำเร็จ")
+    } finally { setDeleting(false) }
   }
 
   // ── จัดแถว: กลุ่มตามสถานะใบงานเรียงลำดับ workflow · แผนเกาะแถวใบงานที่ผูก/ทะเบียนตรง ──
@@ -271,7 +279,7 @@ export function RepairPlanTab({
             <p className="truncate text-[10px] text-[#9AA8A0]">{row.fleetNo ? `เบอร์ ${row.fleetNo}` : ""}{planCount ? `${row.fleetNo ? " · " : ""}${planCount} แผน` : ""}</p>
           </div>
           {row.job && (
-            <button onClick={() => openAddFromJob(row.job!)} title="วางแผนนัดเข้าอู่ (ดึงข้อมูลจากใบงานนี้)"
+            <button onClick={() => openAddFromJob(row.job!)} title="วางแผนนัดเข้าอู่ (ดึงข้อมูลจากใบงานนี้)" aria-label={`วางแผนนัดเข้าอู่ ${row.plate}`}
               className="shrink-0 rounded-md p-1 text-[#1B8C4B] hover:bg-[#F0FDF4] dark:hover:bg-[#1B8C4B]/10">
               <Plus size={14} />
             </button>
@@ -321,9 +329,9 @@ export function RepairPlanTab({
       {/* แถบควบคุมช่วงวัน + legend */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="inline-flex items-center rounded-lg border border-gray-200 dark:border-white/10 p-0.5">
-          <button onClick={() => setStart((s) => addDays(s, -7))} className="rounded-md px-2 py-1.5 text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5" title="ถอยหลัง 1 สัปดาห์"><ChevronLeft size={15} /></button>
+          <button onClick={() => setStart((s) => addDays(s, -7))} className="rounded-md px-2 py-1.5 text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5" title="ถอยหลัง 1 สัปดาห์" aria-label="ถอยหลัง 1 สัปดาห์"><ChevronLeft size={15} /></button>
           <button onClick={() => setStart(addDays(today, -3))} className="rounded-md px-2.5 py-1.5 text-xs font-semibold text-[#1B8C4B] hover:bg-[#F0FDF4] dark:hover:bg-white/5">วันนี้</button>
-          <button onClick={() => setStart((s) => addDays(s, 7))} className="rounded-md px-2 py-1.5 text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5" title="เดินหน้า 1 สัปดาห์"><ChevronRight size={15} /></button>
+          <button onClick={() => setStart((s) => addDays(s, 7))} className="rounded-md px-2 py-1.5 text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5" title="เดินหน้า 1 สัปดาห์" aria-label="เดินหน้า 1 สัปดาห์"><ChevronRight size={15} /></button>
         </div>
         <span className="text-sm font-semibold text-[#14271C] dark:text-white" style={{ fontFamily: "'Mitr', sans-serif" }}>{monthLabel}</span>
         <div className="inline-flex rounded-lg border border-gray-200 dark:border-white/10 p-0.5 text-xs">
@@ -384,7 +392,7 @@ export function RepairPlanTab({
           ) : allRows.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-14 text-center">
               <p className="text-sm font-semibold text-[#14271C] dark:text-white">ไม่มีใบงานอู่นอกที่กำลังดำเนินการ</p>
-              <p className="text-xs text-gray-400">กด “เพิ่มแผน” เพื่อวางแผนรถเข้าอู่ล่วงหน้าได้</p>
+              <p className="text-xs text-gray-400">กด “เพิ่มแผน” เพื่อนัดรถเข้าอู่ล่วงหน้า</p>
             </div>
           ) : (
             allRows.map(renderRow)
@@ -407,7 +415,7 @@ export function RepairPlanTab({
                   </span>
                 )}
               </div>
-              <button onClick={() => setOpen(false)} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5"><X size={17} /></button>
+              <button onClick={() => setOpen(false)} disabled={saving || deleting} aria-label="ปิด" title="ปิด" className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-50 disabled:opacity-40 dark:hover:bg-white/5"><X size={17} /></button>
             </div>
 
             <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
@@ -421,7 +429,7 @@ export function RepairPlanTab({
                       <div className="flex items-center gap-2 rounded-[11px] border border-[#1B8C4B]/40 bg-[#F0FDF4] dark:bg-[#1B8C4B]/10 px-3 py-2 text-xs">
                         <span className="font-semibold text-[#0F6A3C] dark:text-[#4ade80]">🚚 {form.plate}{form.fleetNo ? ` · ${form.fleetNo}` : ""}</span>
                         {job && <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${statusMeta(job.status).cls}`}>{statusMeta(job.status).emoji} {job.status}</span>}
-                        <button onClick={() => setSourceJobId("")} title="ยกเลิกการผูกใบงาน (ข้อมูลที่เติมไว้ยังอยู่)" className="ml-auto rounded p-0.5 text-gray-400 hover:text-red-500"><X size={13} /></button>
+                        <button onClick={() => setSourceJobId("")} title="ยกเลิกการผูกใบงาน (ข้อมูลที่เติมไว้ยังอยู่)" aria-label="ยกเลิกการผูกใบงาน" className="ml-auto rounded p-0.5 text-gray-400 hover:text-red-500"><X size={13} /></button>
                       </div>
                     )
                   })() : (
@@ -500,17 +508,18 @@ export function RepairPlanTab({
 
             <div className="flex items-center gap-2 border-t border-[#EEF2F0] dark:border-white/8 px-5 py-3.5">
               {editPlan && (
-                <button onClick={() => remove(editPlan)} className="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20">
-                  <Trash2 size={13} /> ลบแผน
+                <button onClick={() => remove(editPlan)} disabled={saving || deleting} className="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-500/30 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-50 disabled:opacity-60 dark:hover:bg-red-900/20">
+                  {deleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />} {deleting ? "กำลังลบ..." : "ลบแผน"}
                 </button>
               )}
               <div className="ml-auto flex items-center gap-2">
                 {editPlan && form.planStatus !== PLAN_CONVERTED && (
-                  <button onClick={() => { setOpen(false); onConvert(editPlan) }} className="inline-flex items-center gap-1.5 rounded-lg border border-[#1B8C4B] px-3.5 py-2 text-xs font-semibold text-[#1B8C4B] hover:bg-[#F0FDF4] dark:hover:bg-[#1B8C4B]/10">
+                  <button onClick={() => { setOpen(false); onConvert(editPlan) }} disabled={saving || deleting} className="inline-flex items-center gap-1.5 rounded-lg border border-[#1B8C4B] px-3.5 py-2 text-xs font-semibold text-[#1B8C4B] hover:bg-[#F0FDF4] disabled:opacity-60 dark:hover:bg-[#1B8C4B]/10">
                     🔧 รถเข้าอู่แล้ว → {editPlan.linkedRepairId ? "อัพเดทใบงาน" : "สร้างใบงาน"}
                   </button>
                 )}
-                <button onClick={save} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0F6A3C] disabled:opacity-60">
+                <button onClick={save} disabled={saving || deleting} className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0F6A3C] disabled:opacity-60">
+                  {saving && <Loader2 size={14} className="animate-spin" />}
                   {saving ? "กำลังบันทึก..." : "บันทึก"}
                 </button>
               </div>

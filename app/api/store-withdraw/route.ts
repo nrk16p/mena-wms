@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { clampLimit, searchActive } from "@/lib/store-withdraw/core"
 import { countAttachments } from "@/lib/store-withdraw/attachments"
 import { swCol, withRef } from "@/lib/store-withdraw/db"
-import { getActor, guard, isResponse, readJson, err } from "@/lib/store-withdraw/http"
+import { getActor, guard, hasStoreView, isResponse, readJson, err } from "@/lib/store-withdraw/http"
 import { withHub } from "@/lib/store-withdraw/hub-core"
 import { createRequest, searchMine } from "@/lib/store-withdraw/service"
 
@@ -27,6 +27,8 @@ export function GET(req: NextRequest) {
       filter["requestedBy.email"] = actor.email
     } else {
       if (actor.via === "api") return err("เรียกด้วย API key ดูได้เฉพาะใบของตัวเอง — ใส่ ?mine=1", 403)
+      // ทั้งคลัง = ใบของคนอื่นด้วย → เฉพาะสโตร์ (คิวงานสโตร์ ดูได้ขึ้นไป) · ผู้ขอทั่วไปใช้ ?mine=1
+      if (!(await hasStoreView(actor))) return err("ดูใบทั้งคลังได้เฉพาะสโตร์ ดูใบของตัวเองใช้ ?mine=1", 403)
       const inv = Number(sp.get("inv"))
       if (!Number.isInteger(inv) || inv <= 0) return err("ระบุคลัง (inv) หรือใช้ ?mine=1", 400)
       filter.inventoryId = inv

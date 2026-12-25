@@ -89,7 +89,8 @@ export function AtmsCodePicker({
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (open && hits.length > 0) {
+    // ระหว่างกำลังค้น hits ยังเป็นผลของคำค้นก่อน — ไม่ให้ลูกศร/Enter หยิบตัวเก่า
+    if (open && !loading && hits.length > 0) {
       if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((i) => Math.min(i + 1, hits.length - 1)); return }
       if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((i) => Math.max(i - 1, 0)); return }
       if (e.key === "Enter") { e.preventDefault(); add(hits[highlight].code); return }
@@ -107,7 +108,7 @@ export function AtmsCodePicker({
           <span key={code} className="inline-flex items-center gap-1 rounded-md bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300 px-2 py-0.5 text-xs font-mono">
             {code}
             {resolving === code && <span className="animate-pulse text-[10px]">↻</span>}
-            <button type="button" onClick={() => onRemove(code)} className="hover:text-red-500 transition-colors">×</button>
+            <button type="button" onClick={() => onRemove(code)} aria-label={`เอารหัส ${code} ออก`} title="เอาออก" className="hover:text-red-500 transition-colors">×</button>
           </span>
         ))}
       </div>

@@ -58,7 +58,11 @@ export function AddGarageModal({ origin, onClose, onSaved }: {
   const setContact = (i: number, k: keyof Contact, v: string) =>
     setContacts((cur) => cur.map((c, j) => (j === i ? { ...c, [k]: v } : c)))
 
+  // กดนอกกล่อง/ยกเลิกระหว่างบันทึก = ไม่ปิด (กันข้อมูลหายและกันกดซ้ำ)
+  const close = () => { if (!saving) onClose() }
+
   const save = async () => {
+    if (saving) return
     if (!name.trim()) { setErr("ใส่ชื่ออู่ก่อน"); return }
     if (!latOk || !lngOk) { setErr("ใส่ lat / lng ให้ถูก เช่น 13.724510 และ 100.780320"); return }
     setSaving(true); setErr("")
@@ -75,10 +79,10 @@ export function AddGarageModal({ origin, onClose, onSaved }: {
         }),
       })
       const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(j.error ?? "เพิ่มอู่ไม่สำเร็จ")
+      if (!r.ok) throw new Error(j.error ?? "เพิ่มอู่ไม่สำเร็จ ลองใหม่อีกครั้ง")
       onSaved(name.trim())
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
+      setErr(e instanceof TypeError ? "บันทึกไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่" : e instanceof Error ? e.message : String(e))
     } finally {
       setSaving(false)
     }
@@ -88,36 +92,36 @@ export function AddGarageModal({ origin, onClose, onSaved }: {
   const input: React.CSSProperties = { width: "100%", border: `1.5px solid ${C.line}`, borderRadius: 12, padding: "8px 11px", fontSize: 13.5, fontFamily: BODY, color: C.ink, outline: "none", boxSizing: "border-box" }
 
   return (
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(15,39,72,.35)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+    <div onClick={close} onKeyDown={(e) => { if (e.key === "Escape") close() }} style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(15,39,72,.35)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="เพิ่มอู่"
         style={{ width: "100%", maxWidth: 480, maxHeight: "90vh", overflowY: "auto", background: "#fff", borderRadius: 20, padding: "18px 20px", boxShadow: "0 24px 60px -20px rgba(15,39,72,.5)", fontFamily: BODY, color: C.ink }}>
         <div style={{ display: "flex", alignItems: "center", marginBottom: 4 }}>
           <h2 style={{ flex: 1, margin: 0, fontFamily: DISPLAY, fontSize: 18, fontWeight: 600 }}>เพิ่มอู่</h2>
-          <button onClick={onClose} aria-label="ปิด" style={{ border: 0, background: "none", cursor: "pointer", color: C.muted, display: "flex" }}><X size={18} /></button>
+          <button onClick={close} aria-label="ปิด" style={{ border: 0, background: "none", cursor: "pointer", color: C.muted, display: "flex" }}><X size={18} /></button>
         </div>
         <p style={{ margin: "0 0 14px", fontSize: 12, color: C.muted }}>อู่ขึ้นบนแผนที่และนับในสรุปรายจังหวัดทันที เป็นอู่ที่ยังไม่ได้ยืนยัน ไม่เข้า AVL หรือ ATMS</p>
 
         <div style={{ display: "grid", gridTemplateColumns: "3fr 2fr", gap: 8 }}>
           <div>
-            <label style={label}>ชื่ออู่ *</label>
-            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="เช่น หจก. เอกยนต์ บางนา" style={input} maxLength={120} />
+            <label style={label} htmlFor="ag-name">ชื่ออู่ *</label>
+            <input id="ag-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="เช่น หจก. เอกยนต์ บางนา" style={input} maxLength={120} />
           </div>
           <div>
-            <label style={label}>ชื่อเล่นอู่</label>
-            <input value={nickname} onChange={(e) => setNickname(e.target.value)} placeholder="เช่น อู่ช่างเอก" style={input} maxLength={60} />
+            <label style={label} htmlFor="ag-nick">ชื่อเล่นอู่</label>
+            <input id="ag-nick" value={nickname} onChange={(e) => setNickname(e.target.value)} placeholder="เช่น อู่ช่างเอก" style={input} maxLength={60} />
           </div>
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 12 }}>
           <div>
-            <label style={label}>lat *</label>
-            <input value={lat} onChange={(e) => setLat(e.target.value)} placeholder="13.724510" inputMode="decimal"
+            <label style={label} htmlFor="ag-lat">lat *</label>
+            <input id="ag-lat" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="13.724510" inputMode="decimal"
               onPaste={(e) => { if (pasteLoc(e.clipboardData.getData("text").trim())) e.preventDefault() }}
               style={{ ...input, borderColor: lat && !latOk ? C.sun : C.line }} />
           </div>
           <div>
-            <label style={label}>lng *</label>
-            <input value={lng} onChange={(e) => setLng(e.target.value)} placeholder="100.780320" inputMode="decimal"
+            <label style={label} htmlFor="ag-lng">lng *</label>
+            <input id="ag-lng" value={lng} onChange={(e) => setLng(e.target.value)} placeholder="100.780320" inputMode="decimal"
               onPaste={(e) => { if (pasteLoc(e.clipboardData.getData("text").trim())) e.preventDefault() }}
               style={{ ...input, borderColor: lng && !lngOk ? C.sun : C.line }} />
           </div>
@@ -137,8 +141,8 @@ export function AddGarageModal({ origin, onClose, onSaved }: {
         <label style={{ ...label, marginTop: 12 }}>เบอร์โทร</label>
         {contacts.map((c, i) => (
           <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 6, marginBottom: 6 }}>
-            <input value={c.name} onChange={(e) => setContact(i, "name", e.target.value)} placeholder="ชื่อ เช่น ช่างเอก" style={input} maxLength={40} />
-            <input value={c.phone} onChange={(e) => setContact(i, "phone", e.target.value)} placeholder="08x-xxx-xxxx" style={input} inputMode="tel" maxLength={20} />
+            <input value={c.name} onChange={(e) => setContact(i, "name", e.target.value)} placeholder="ชื่อ เช่น ช่างเอก" aria-label={`ชื่อผู้ติดต่อ ${i + 1}`} style={input} maxLength={40} />
+            <input value={c.phone} onChange={(e) => setContact(i, "phone", e.target.value)} placeholder="08x-xxx-xxxx" aria-label={`เบอร์โทร ${i + 1}`} style={input} inputMode="tel" maxLength={20} />
             <button onClick={() => setContacts((cur) => (cur.length > 1 ? cur.filter((_, j) => j !== i) : [{ name: "", phone: "" }]))}
               aria-label="ลบเบอร์นี้" style={{ border: 0, background: "none", color: C.muted, cursor: "pointer", display: "flex", alignItems: "center" }}>
               <Trash2 size={15} />
@@ -157,7 +161,7 @@ export function AddGarageModal({ origin, onClose, onSaved }: {
           {ADD_WORKS.map((w) => {
             const on = works.includes(w.label)
             return (
-              <button key={w.label} onClick={() => setWorks((cur) => (on ? cur.filter((x) => x !== w.label) : [...cur, w.label]))}
+              <button key={w.label} aria-pressed={on} onClick={() => setWorks((cur) => (on ? cur.filter((x) => x !== w.label) : [...cur, w.label]))}
                 style={{
                   border: `1.5px solid ${on ? C.brand : C.line}`, background: on ? C.brand : "#fff", color: on ? "#fff" : C.ink2,
                   borderRadius: 999, padding: "5px 14px", fontSize: 13, fontWeight: on ? 500 : 400, cursor: "pointer", fontFamily: BODY,
@@ -168,16 +172,16 @@ export function AddGarageModal({ origin, onClose, onSaved }: {
           })}
         </div>
 
-        <label style={{ ...label, marginTop: 12 }}>หมายเหตุ</label>
-        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="เช่น รับรถใหญ่ได้ เปิด 8 โมง ถึง 5 โมงเย็น" style={{ ...input, resize: "vertical" }} maxLength={500} />
+        <label style={{ ...label, marginTop: 12 }} htmlFor="ag-note">หมายเหตุ</label>
+        <textarea id="ag-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="เช่น รับรถใหญ่ได้ เปิด 8 โมง ถึง 5 โมงเย็น" style={{ ...input, resize: "vertical" }} maxLength={500} />
 
         {err && <div style={{ marginTop: 10, color: C.red, fontSize: 12.5, display: "flex", gap: 5, alignItems: "center" }}><TriangleAlert size={13} /> {err}</div>}
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
-          <button onClick={onClose} style={{ border: `1px solid ${C.line}`, background: "#fff", color: C.ink2, borderRadius: 999, padding: "8px 18px", cursor: "pointer", fontFamily: DISPLAY, fontSize: 13.5 }}>ยกเลิก</button>
+          <button onClick={close} disabled={saving} style={{ border: `1px solid ${C.line}`, background: "#fff", color: C.ink2, borderRadius: 999, padding: "8px 18px", cursor: "pointer", fontFamily: DISPLAY, fontSize: 13.5 }}>ยกเลิก</button>
           <button onClick={() => void save()} disabled={saving}
             style={{ display: "flex", alignItems: "center", gap: 6, border: 0, background: C.brand, color: "#fff", borderRadius: 999, padding: "8px 20px", cursor: saving ? "wait" : "pointer", fontFamily: DISPLAY, fontSize: 13.5, opacity: saving ? 0.7 : 1 }}>
-            {saving && <Loader2 size={14} className="animate-spin" />} บันทึกอู่
+            {saving && <Loader2 size={14} className="animate-spin" />} {saving ? "กำลังบันทึก…" : "บันทึกอู่"}
           </button>
         </div>
       </div>

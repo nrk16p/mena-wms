@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Landmark, Search, RefreshCw, AlertTriangle } from "lucide-react"
 import { swalError, swalToast } from "@/lib/swal"
-import { CREDIT_TERMS } from "@/lib/ap-tracking"
+import { CREDIT_TERMS, thaiDate } from "@/lib/ap-tracking"
 import { templateDocLabel, type ApDocTemplate, type ApTplDocKey } from "@/lib/ap-doc-template"
 import { ApDocTemplateShareDialog } from "./ap-doc-template-share"
 import { ApDocTemplateEditor, putDocTemplate } from "./ap-doc-template-editor"
@@ -35,6 +35,12 @@ const thaiDateTime = (iso: string) => {
   })
 }
 
+// วันที่ใบ DD ล่าสุด (YYYY-MM-DD) → "20 ต.ค. 69" · รูปแบบอื่นแสดงตามที่ได้มา
+const ddDate = (v: string) => {
+  const t = thaiDate(v.slice(0, 10))
+  return t === "—" ? v : t
+}
+
 export function ApSuppliersPage() {
   // null = ยังไม่โหลดเสร็จ (แยกจาก [] = โหลดแล้วแต่ไม่มีข้อมูล) — ตารางจึงขึ้น "กำลังโหลด"
   // แทนที่จะแวบเป็น "ไม่พบซัพพลายเออร์" ก่อนข้อมูลมาถึง
@@ -51,6 +57,8 @@ export function ApSuppliersPage() {
   const [vpRows, setVpRows] = useState<VpAccountRow[]>([])
   const [issued, setIssued] = useState<VpIssued[] | null>(null)
   const [bulkBusy, setBulkBusy] = useState(false)
+  // ชื่อผู้ขายที่กำลังบันทึกเครดิตเทอม — ล็อก select แถวนั้นไว้ กันเลือกซ้อนจนค่าที่เห็นไม่ตรงกับที่บันทึก
+  const [savingNames, setSavingNames] = useState<Set<string>>(() => new Set())
 
   // ลิงก์จากโมดัลใบ DD ส่งชื่อผู้ขายมาใน ?q= — อ่านหลัง mount (อ่านตอน render แรกจะ hydrate ไม่ตรงกับเซิร์ฟเวอร์)
   useEffect(() => {
@@ -62,8 +70,9 @@ export function ApSuppliersPage() {
   const load = useCallback(async () => {
     try {
       const [res, tRes] = await Promise.all([fetch("/api/ap-suppliers"), fetch("/api/ap-doc-templates")])
-      const d   = await res.json()
-      if (!res.ok) throw new Error(d?.error ?? "โหลดไม่สำเร็จ")
+      // เซิร์ฟเวอร์ล่ม/หมดเวลาอาจตอบเป็น HTML — อย่าให้ข้อความ "Unexpected token" หลุดถึงผู้ใช้
+      const d   = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d?.error ?? "ลองโหลดหน้าใหม่อีกครั้ง")
       setItems(d.items ?? [])
       setSync(s(d.syncedAt))
       const td = await tRes.json().catch(() => ({}))
@@ -80,7 +89,11 @@ export function ApSuppliersPage() {
     if (r?.ok) setVpRows((d.rows ?? []) as VpAccountRow[])
   }, [])
   // บัญชีเจ้าหนี้โหลดคู่กับรายชื่อ (แยก request — ช้า/ล้มก็ไม่ทำให้ตารางเครดิตเทอมพัง)
-  useEffect(() => { load(); loadVp() }, [load, loadVp])
+  // เริ่มโหลดนอก render pass (setTimeout 0) แบบเดียวกับหน้าแดชบอร์ด — repo มี lint rule react-hooks/set-state-in-effect
+  useEffect(() => {
+    const t = setTimeout(() => { load(); loadVp() }, 0)
+    return () => clearTimeout(t)
+  }, [load, loadVp])
   const vpByName = useMemo(() => {
     const m = new Map<string, VpAccountRow>()
     for (const r of vpRows) for (const n of r.allNames) m.set(n, r)
@@ -105,8 +118,10 @@ export function ApSuppliersPage() {
 
   // บันทึกแบบ optimistic — ล้มแล้วต้องย้อนกลับเองได้ ไม่พึ่ง load() ที่อาจล้มตาม
   const save = async (name: string, override: string) => {
+    if (savingNames.has(name)) return
     const existing = (items ?? []).find((x) => x.name === name)
     const effective = override || s(existing?.atmsTerm)
+    setSavingNames((xs) => new Set(xs).add(name))
     setItems((xs) => existing
       ? (xs ?? []).map((x) => (x.name === name ? { ...x, override, creditTerm: effective } : x))
       : [...(xs ?? []), { name, creditTerm: effective, override }].sort((a, b) => a.name.localeCompare(b.name)))
@@ -115,8 +130,8 @@ export function ApSuppliersPage() {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, creditTerm: override }),
       })
-      const d = await res.json()
-      if (!res.ok) throw new Error(d?.error ?? "บันทึกไม่สำเร็จ")
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d?.error ?? "ลองใหม่อีกครั้ง")
       swalToast("success", override
         ? `ตั้งทับ ${name} · ${override}`
         : `${name} · กลับไปใช้ค่าจาก ATMS (${s(existing?.atmsTerm) || "ไม่ระบุ"})`)
@@ -126,8 +141,11 @@ export function ApSuppliersPage() {
         ? (xs ?? []).map((x) => (x.name === name ? existing : x))
         : (xs ?? []).filter((x) => x.name !== name))
       load()
+    } finally {
+      setSavingNames((xs) => { const n = new Set(xs); n.delete(name); return n })
     }
   }
+
 
   const tplByCode = useMemo(() => new Map(templates.filter((x) => x.code).map((x) => [x.code, x])), [templates])
   const tplByName = useMemo(() => new Map(templates.map((x) => [x.name, x])), [templates])
@@ -151,6 +169,18 @@ export function ApSuppliersPage() {
   }
 
   const rows = useMemo(() => items ?? [], [items])
+  const addSupplier = () => {
+    const n = newName.trim()
+    if (!n) return
+    const dup = rows.find((x) => normName(x.name) === normName(n))
+    if (dup) {
+      swalToast("info", `มีซัพพลายเออร์ "${dup.name}" อยู่แล้ว — แก้เครดิตเทอมที่แถวนั้นแทน`)
+      setNewName("")
+      return
+    }
+    save(n, "30D")
+    setNewName("")
+  }
   const counts = useMemo(() => ({
     all:      rows.length,
     active:   rows.filter((x) => (x.ddCount ?? 0) > 0).length,
@@ -217,27 +247,18 @@ export function ApSuppliersPage() {
         ))}
         <div className="relative ml-auto">
           <Search className="w-4 h-4 absolute left-2.5 top-2.5 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ / รหัส / ประเภท"
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ / รหัส / ประเภท" aria-label="ค้นหาซัพพลายเออร์"
             className="rounded-lg border pl-8 pr-3 py-1.5 text-sm w-72 bg-white dark:bg-white/5" />
         </div>
       </div>
 
       <div className="flex flex-wrap gap-2">
         <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="เพิ่มซัพพลายเออร์ที่ไม่มีใน ATMS"
+          aria-label="ชื่อซัพพลายเออร์ที่จะเพิ่ม"
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); addSupplier() } }}
           className="rounded-lg border px-3 py-1.5 text-sm w-80 bg-white dark:bg-white/5" />
-        <button onClick={() => {
-          const n = newName.trim()
-          if (!n) return
-          const dup = rows.find((x) => normName(x.name) === normName(n))
-          if (dup) {
-            swalToast("info", `มีซัพพลายเออร์ "${dup.name}" อยู่แล้ว — แก้เครดิตเทอมที่แถวนั้นแทน`)
-            setNewName("")
-            return
-          }
-          save(n, "30D")
-          setNewName("")
-        }}
-          className="rounded-lg border px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-white/5">เพิ่ม (30D)</button>
+        <button onClick={addSupplier} disabled={!newName.trim() || items === null}
+          className="rounded-lg border px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50 dark:hover:bg-white/5">เพิ่ม (30D)</button>
         {vpBulkCount > 0 && (
           <button onClick={runBulk} disabled={bulkBusy}
             className="ml-auto rounded-lg bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700 disabled:opacity-60">
@@ -275,7 +296,7 @@ export function ApSuppliersPage() {
                     </td>
                     <td className={`px-3 py-2 text-right ${NUM} text-gray-600 dark:text-gray-300`}>
                       {(x.ddCount ?? 0) || "—"}
-                      {x.lastDdAt && <div className="text-[11px] text-gray-400">{x.lastDdAt}</div>}
+                      {x.lastDdAt && <div className="text-[11px] text-gray-400" title="วันที่ใบ DD ล่าสุด">{ddDate(x.lastDdAt)}</div>}
                     </td>
                     <td className="px-3 py-2">
                       {atms
@@ -285,7 +306,8 @@ export function ApSuppliersPage() {
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-2">
                         <select value={ov} onChange={(e) => save(x.name, e.target.value)}
-                          className="rounded-lg border px-2 py-1 text-sm bg-white dark:bg-white/5">
+                          disabled={savingNames.has(x.name)} aria-label={`เครดิตเทอมของ ${x.name}`}
+                          className="rounded-lg border px-2 py-1 text-sm bg-white disabled:opacity-60 dark:bg-white/5">
                           <option value="">ใช้ค่าจาก ATMS{atms ? ` (${atms})` : ""}</option>
                           {CREDIT_TERMS.map((t) => <option key={t} value={t}>{t}</option>)}
                         </select>
@@ -294,6 +316,9 @@ export function ApSuppliersPage() {
                             className="flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
                             <AlertTriangle className="w-3.5 h-3.5" />ตั้งทับ
                           </span>
+                        )}
+                        {savingNames.has(x.name) && (
+                          <span className="text-[11px] text-gray-400">กำลังบันทึก…</span>
                         )}
                         {!x.creditTerm && (
                           <span className="text-[11px] text-rose-600 dark:text-rose-400">ยังไม่มีเทอม</span>

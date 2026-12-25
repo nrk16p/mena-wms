@@ -250,7 +250,8 @@ export function TireStockSafetyPage({ branch, branchLabel }: { branch: string; b
   const [refreshing, setRefreshing] = useState(false)
 
   const [q, setQ] = useState("")
-  const [statusChip, setStatusChip] = useState<Status | "all">("all")
+  // "order" = การ์ด "ต้องสั่งวันนี้" — นับรวม ของหมด + ต่ำกว่าจุดสั่งซื้อ กดแล้วต้องเห็นครบเท่าตัวเลขบนการ์ด
+  const [statusChip, setStatusChip] = useState<Status | "all" | "order">("all")
   const [win, setWin] = useState<WindowKey>(DEFAULT_WINDOW)
   const [service, setService] = useState(95)
   // เปิดหน้ามาเรียงตามยอดเบิกเฉลี่ยมากสุดก่อนเสมอ — ยางที่หมุนเร็วที่สุดคือของที่ต้องจับตาก่อน
@@ -269,13 +270,14 @@ export function TireStockSafetyPage({ branch, branchLabel }: { branch: string; b
   useEffect(() => {
     let cancelled = false
     fetch(`/api/tire-stock/safety?branch=${branch}`)
-      .then((r) => r.json())
-      .then((d) => {
+      .then(async (r) => {
+        const d = await r.json().catch(() => null)
         if (cancelled) return
-        if (d?.error) setError(d.error)
-        else { setError(null); setData(d) }
+        if (!r.ok || !d || d.error || !Array.isArray(d.rows)) {
+          setError(d?.error ?? (r.status === 403 ? "ไม่มีสิทธิ์ดูหน้านี้" : `เซิร์ฟเวอร์ตอบกลับผิดปกติ (${r.status}) ลองรีเฟรชหน้าอีกครั้ง`))
+        } else { setError(null); setData(d) }
       })
-      .catch((e) => { if (!cancelled) setError(String(e)) })
+      .catch(() => { if (!cancelled) setError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วรีเฟรชหน้าอีกครั้ง") })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [branch])
@@ -285,8 +287,8 @@ export function TireStockSafetyPage({ branch, branchLabel }: { branch: string; b
     setRefreshing(true)
     try {
       const res = await fetch(`/api/tire-stock/safety?branch=${requested}&refresh=1`)
-      const json = await res.json()
-      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      const json = await res.json().catch(() => null)
+      if (!res.ok || !json || !Array.isArray(json.rows)) throw new Error(json?.error ?? `HTTP ${res.status}`)
       // ยังอยู่สาขาเดิมที่กดรีเฟรชหรือไม่ — เทียบกับ ref ที่ตามค่าปัจจุบันจริง ไม่ใช่ closure ตอนกดปุ่ม
       if (branchRef.current === requested) {
         setData(json)
@@ -319,7 +321,11 @@ export function TireStockSafetyPage({ branch, branchLabel }: { branch: string; b
   }, [allRows, q])
 
   const chipped = useMemo(
-    () => (statusChip === "all" ? searched : searched.filter(({ d }) => d.status === statusChip)),
+    () => (
+      statusChip === "all" ? searched
+      : statusChip === "order" ? searched.filter(({ d }) => d.status === "out" || d.status === "below_rop")
+      : searched.filter(({ d }) => d.status === statusChip)
+    ),
     [searched, statusChip]
   )
 
@@ -483,7 +489,7 @@ export function TireStockSafetyPage({ branch, branchLabel }: { branch: string; b
       <div className="mb-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         <StatCard
           label="ต้องสั่งวันนี้" tone="orange" value={fmtInt(cards.orderCount)} caption={`รหัส · ${baht(cards.orderValue)}`}
-          active={statusChip === "below_rop"} onClick={() => setStatusChip(statusChip === "below_rop" ? "all" : "below_rop")}
+          active={statusChip === "order"} onClick={() => setStatusChip(statusChip === "order" ? "all" : "order")}
         />
         <StatCard
           label="ของหมด" tone="slate" value={fmtInt(cards.outCount)} caption="รหัส · คงเหลือ ≤ 0 แต่ยังมีการเบิก"
@@ -506,6 +512,7 @@ export function TireStockSafetyPage({ branch, branchLabel }: { branch: string; b
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="ค้นหารหัส / ชื่อยาง / ยี่ห้อ / รหัส Oracle..."
+            aria-label="ค้นหายาง"
             className={inp + " w-full pl-8"}
             style={fontThai}
           />
@@ -640,7 +647,7 @@ export function TireStockSafetyPage({ branch, branchLabel }: { branch: string; b
               <tr>
                 <td colSpan={COLS}>
                   <Empty
-                    hint={filtered ? "ไม่พบยางที่ตรงกับเงื่อนไข" : "ยังไม่มีข้อมูลยางในคลังนี้"}
+                    hint={error ? "โหลดข้อมูลไม่สำเร็จ ดูข้อความด้านบน" : filtered ? "ไม่พบยางที่ตรงกับเงื่อนไข" : "ยังไม่มีข้อมูลยางในคลังนี้"}
                     onClear={filtered ? clearFilters : undefined}
                   />
                 </td>
@@ -768,7 +775,7 @@ export function TireStockSafetyPage({ branch, branchLabel }: { branch: string; b
         ) : pageRows.length === 0 ? (
           <div className={card}>
             <Empty
-              hint={filtered ? "ไม่พบยางที่ตรงกับเงื่อนไข" : "ยังไม่มีข้อมูลยางในคลังนี้"}
+              hint={error ? "โหลดข้อมูลไม่สำเร็จ ดูข้อความด้านบน" : filtered ? "ไม่พบยางที่ตรงกับเงื่อนไข" : "ยังไม่มีข้อมูลยางในคลังนี้"}
               onClear={filtered ? clearFilters : undefined}
             />
           </div>

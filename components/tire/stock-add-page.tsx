@@ -3,7 +3,7 @@
 import { useState, useRef } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, ClipboardPaste, Plus, Trash2, Save, Disc3 } from "lucide-react"
+import { ArrowLeft, ClipboardPaste, Plus, Trash2, Save, Disc3, Loader2 } from "lucide-react"
 import { swalToast, swalError } from "@/lib/swal"
 
 type Row = {
@@ -90,6 +90,8 @@ export function TireStockAddPage({ branch, branchLabel }: { branch: string; bran
   const router = useRouter()
   const [rows, setRows]     = useState<Row[]>([])
   const [saving, setSaving] = useState(false)
+  // กันกดบันทึกซ้ำก่อนปุ่มทันเปลี่ยนเป็น disabled (ดับเบิลคลิก = ยิง bulk สองรอบ)
+  const savingRef = useRef(false)
 
   const lookupTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({})
 
@@ -97,17 +99,26 @@ export function TireStockAddPage({ branch, branchLabel }: { branch: string; bran
     const { brand, tireSize, tireModel } = row
     if (!brand.trim() || !tireSize.trim() || !tireModel.trim()) return
     const qs = new URLSearchParams({ brand: brand.trim(), tireSize: tireSize.trim(), tireModel: tireModel.trim() })
-    const res = await fetch(`/api/tire-spec-master/lookup?${qs}`)
-    const spec = await res.json()
-    if (!spec) return
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let spec: any = null
+    try {
+      const res = await fetch(`/api/tire-spec-master/lookup?${qs}`)
+      if (!res.ok) return
+      spec = await res.json()
+    } catch {
+      return // เติมสเปคไม่ได้ก็ไม่เป็นไร ผู้ใช้กรอกเองได้
+    }
+    if (!spec || typeof spec !== "object") return
+    const specDistance = Number(spec.distance) > 0 ? String(spec.distance) : ""
     setRows((prev) =>
       prev.map((r, i) => {
-        if (i !== ri) return r
+        // แถวถูกลบ/เลื่อนระหว่างรอ หรือแก้ยี่ห้อ/ขนาด/รุ่นไปแล้ว — ไม่เติมทับแถวผิด
+        if (i !== ri || r.brand !== brand || r.tireSize !== tireSize || r.tireModel !== tireModel) return r
         return {
           ...r,
-          distance:    r.distance    || String(spec.distance),
-          productCode: r.productCode || spec.productCode,
-          productName: r.productName || spec.productName,
+          distance:    r.distance    || specDistance,
+          productCode: r.productCode || String(spec.productCode ?? ""),
+          productName: r.productName || String(spec.productName ?? ""),
         }
       })
     )
@@ -117,7 +128,7 @@ export function TireStockAddPage({ branch, branchLabel }: { branch: string; bran
     e.preventDefault()
     const parsed = parsePaste(e.clipboardData.getData("text/plain"))
     if (parsed.length === 0) {
-      swalError("ไม่พบข้อมูลที่วางได้ — กรุณา copy จาก Excel เป็นแถว")
+      swalError("ไม่เจอข้อมูลที่วาง — copy จาก Excel มาทั้งแถวแล้ววางใหม่")
       return
     }
     setRows((prev) => {
@@ -146,40 +157,63 @@ export function TireStockAddPage({ branch, branchLabel }: { branch: string; bran
   }
 
   async function handleSave() {
-    if (rows.length === 0) return
-    if (rows.some((r) => !r.serialNo.trim())) {
-      swalError("มีบางแถวไม่มี Serial No — กรุณากรอกหรือลบแถวนั้น")
+    if (rows.length === 0 || savingRef.current) return
+    const missing = rows.map((r, i) => (r.serialNo.trim() ? 0 : i + 1)).filter(Boolean)
+    if (missing.length > 0) {
+      swalError(`แถวที่ ${missing.join(", ")} ยังไม่มี Serial No — กรอกให้ครบหรือลบแถวนั้นก่อน`)
       return
     }
+    const badNum = rows
+      .map((r, i) => ((r.unitPrice && isNaN(Number(cleanNum(r.unitPrice)))) || (r.distance && isNaN(Number(cleanNum(r.distance)))) ? i + 1 : 0))
+      .filter(Boolean)
+    if (badNum.length > 0) {
+      swalError(`แถวที่ ${badNum.join(", ")} ช่อง Unit Price หรือระยะทางไม่ใช่ตัวเลข — แก้ก่อนบันทึก`)
+      return
+    }
+    savingRef.current = true
     setSaving(true)
-    const res = await fetch("/api/tire-stock/bulk", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        branch,
-        items: rows.map((r) => ({ ...r, unitPrice: cleanNum(r.unitPrice), distance: cleanNum(r.distance) })),
-      }),
-    })
-    setSaving(false)
-    if (!res.ok) {
-      const d = await res.json().catch(() => ({}))
-      swalError(d.error ?? "บันทึกไม่สำเร็จ")
+    let d: { inserted: number; insertedSerials?: string[]; skipped: { serialNo: string; reason: string }[] }
+    try {
+      const res = await fetch("/api/tire-stock/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          branch,
+          items: rows.map((r) => ({ ...r, unitPrice: cleanNum(r.unitPrice), distance: cleanNum(r.distance) })),
+        }),
+      })
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}))
+        swalError(e?.error ?? "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง")
+        return
+      }
+      d = await res.json()
+    } catch {
+      swalError("เชื่อมต่อไม่ได้ ยังไม่ได้บันทึก ลองใหม่อีกครั้ง")
       return
+    } finally {
+      savingRef.current = false
+      setSaving(false)
     }
-    const d: { inserted: number; skipped: { serialNo: string; reason: string }[] } = await res.json()
+    const skipped = Array.isArray(d?.skipped) ? d.skipped : []
 
-    if (d.skipped.length === 0) {
+    if (skipped.length === 0) {
       swalToast("success", `บันทึกสำเร็จ ${d.inserted} รายการ`)
       router.push(`/tire/${branch}/stock-tire/serial`)
       return
     }
 
-    // keep only the rows that were skipped so the user can fix them
-    const skippedSerials = new Set(d.skipped.map((s) => s.serialNo))
-    setRows((prev) => prev.filter((r) => skippedSerials.has(r.serialNo.trim())))
+    // เหลือไว้เฉพาะแถวที่ไม่ได้บันทึก ให้ผู้ใช้แก้ต่อ — Serial ที่วางซ้ำกัน แถวแรกบันทึกไปแล้ว ต้องเอาออกด้วย
+    const skippedSerials = new Set(skipped.map((s) => s.serialNo))
+    const insertedLeft = new Set(d.insertedSerials ?? [])
+    setRows((prev) => prev.filter((r) => {
+      const sn = r.serialNo.trim()
+      if (insertedLeft.has(sn)) { insertedLeft.delete(sn); return false }
+      return skippedSerials.has(sn)
+    }))
     swalError(
-      `บันทึกแล้ว ${d.inserted} รายการ — ข้าม ${d.skipped.length} รายการ:\n` +
-      d.skipped.map((s) => `• ${s.serialNo}: ${s.reason}`).join("\n")
+      `บันทึกแล้ว ${d.inserted} รายการ — ข้าม ${skipped.length} รายการ:\n` +
+      skipped.map((s) => `• ${s.serialNo}: ${s.reason}`).join("\n")
     )
   }
 
@@ -234,7 +268,7 @@ export function TireStockAddPage({ branch, branchLabel }: { branch: string; bran
           disabled={saving || rows.length === 0}
           className="ml-auto flex items-center gap-1.5 rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-40 transition-opacity"
         >
-          <Save size={14} />
+          {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
           {saving ? "กำลังบันทึก..." : `บันทึกทั้งหมด (${rows.length})`}
         </button>
       </div>
@@ -266,7 +300,7 @@ export function TireStockAddPage({ branch, branchLabel }: { branch: string; bran
                   {COLS.map((c) => (
                     <td key={c.key} className={`px-1 py-0.5 ${c.width}`}>
                       {c.key === "status" ? (
-                        <select value={row.status} onChange={(e) => setCell(ri, "status", e.target.value)} className={inp}>
+                        <select value={row.status} onChange={(e) => setCell(ri, "status", e.target.value)} aria-label={`แถว ${ri + 1} ${c.label}`} className={inp}>
                           {!STATUS_OPTIONS.includes(row.status) && <option value={row.status}>{row.status}</option>}
                           {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
                         </select>
@@ -274,13 +308,16 @@ export function TireStockAddPage({ branch, branchLabel }: { branch: string; bran
                         <input
                           value={row[c.key]}
                           onChange={(e) => setCell(ri, c.key, e.target.value)}
+                          aria-label={`แถว ${ri + 1} ${c.label}`}
+                          inputMode={c.key === "unitPrice" || c.key === "distance" ? "decimal" : undefined}
+                          placeholder={c.key === "depositDate" || c.key === "warrantyUntil" ? "YYYY-MM-DD" : undefined}
                           className={inp + (c.key === "unitPrice" || c.key === "distance" ? " text-right" : "")}
                         />
                       )}
                     </td>
                   ))}
                   <td className="px-2 py-1 text-center">
-                    <button onClick={() => removeRow(ri)} className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors">
+                    <button type="button" onClick={() => removeRow(ri)} disabled={saving} title="ลบแถวนี้" aria-label={`ลบแถวที่ ${ri + 1}`} className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors">
                       <Trash2 size={13} />
                     </button>
                   </td>

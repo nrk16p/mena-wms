@@ -10,7 +10,8 @@ type Params = { params: Promise<{ id: string }> }
 export async function PUT(req: NextRequest, { params }: Params) {
   const { id } = await params
   if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 })
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
 
   const brand    = String(body.brand    ?? "").trim()
   const tireSize = String(body.tireSize ?? "").trim()
@@ -41,7 +42,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
     updatedAt: new Date(),
   }
 
-  await col.updateOne({ _id: new ObjectId(id) }, { $set: update })
+  const r = await col.updateOne({ _id: new ObjectId(id) }, { $set: update })
+  if (r.matchedCount === 0) return NextResponse.json({ error: "ไม่พบรายการนี้ (อาจถูกลบไปแล้ว)" }, { status: 404 })
   return NextResponse.json({ ok: true })
 }
 

@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic"
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
   const inv = await getInviteByToken(token)
-  if (!inv) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!inv) return NextResponse.json({ error: "ไม่พบลิงก์นี้" }, { status: 404 })
   const cat = await getCatalog(inv.catalogVersion)
   const buf = await buildRfqTemplate(inv, jobsForInvite(inv, cat.jobs), partsForInvite(inv, cat.parts))
   const name = encodeURIComponent(`ใบขอราคา_${inv.vendor || "อู่ใหม่"}_${inv.title}.xlsx`.replace(/[\\/:*?"<>|]/g, "-"))

@@ -10,7 +10,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!s?.user) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const { id } = await params
   const inv = await getInvite(id)
-  if (!inv) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!inv) return NextResponse.json({ error: "ไม่พบใบขอราคานี้" }, { status: 404 })
   const cat = await getCatalog(inv.catalogVersion)
   const buf = await buildRfqWorkbook(inv, jobsForInvite(inv, cat.jobs), partsForInvite(inv, cat.parts))
   const name = encodeURIComponent(`ใบเสนอราคา_${inv.vendor || "อู่ใหม่"}_${inv.title}.xlsx`.replace(/[\\/:*?"<>|]/g, "-"))

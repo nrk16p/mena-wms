@@ -15,7 +15,7 @@ import { useMemo, useState } from "react"
 import {
   Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts"
-import { ChevronRight, FileSpreadsheet, X } from "lucide-react"
+import { ChevronRight, FileSpreadsheet, RefreshCw, X } from "lucide-react"
 import plantLoc from "@/data/plant-locations.json"
 import { bkkToday } from "@/lib/bkk-time"
 import { downloadExcelTable, type ExcelCol, type ExcelRow } from "@/lib/excel-table"
@@ -87,6 +87,7 @@ export function TireDueDashboard({ rows, loading, scopeLabel, groupLabel, onOpen
   const [f, setF]       = useState<Facets>(EMPTY)
   const [mode, setMode] = useState<"zone" | "plant">("zone")
   const [depth, setDepth] = useState<0 | 1 | 2>(1)
+  const [exporting, setExporting] = useState(false)
 
   const set = (patch: Partial<Facets>) => setF((prev) => ({ ...prev, ...patch }))
 
@@ -159,6 +160,7 @@ export function TireDueDashboard({ rows, loading, scopeLabel, groupLabel, onOpen
 
   async function exportPivot() {
     if (filtered.length === 0) { swalError("ไม่มีรายการให้ส่งออก"); return }
+    if (exporting) return
     const month = new Date().toLocaleDateString("th-TH", { month: "long", year: "numeric", timeZone: "Asia/Bangkok" })
     const cols: ExcelCol[] = [
       ...(mode === "zone" ? [{ key: "zone", header: "โซน", width: 16 }] : []),
@@ -199,16 +201,23 @@ export function TireDueDashboard({ rows, loading, scopeLabel, groupLabel, onOpen
       groupLabel, scopeLabel,
       ...activeFilters.map((k) => `${FACET_LABEL[k]}: ${f[k]}`),
     ].join(" · ")
-    const n = await downloadExcelTable({
-      fileName:  `สรุปยางที่ต้องสั่งซื้อ_${scopeLabel}_${bkkToday()}.xlsx`,
-      sheetName: mode === "zone" ? "สรุปยาง" : "แยกแพล้นท์",
-      title:     `สรุปรายการยางที่ต้องสั่งซื้อ ประจำเดือน${month}`,
-      subtitle:  `${filterText} · ${fmtNum(kpi.tires)} เส้น จากรถ ${fmtNum(kpi.vehicles)} คัน · ส่งออกโดยระบบ MENA WMS`,
-      freezeCols: mode === "zone" ? 3 : 2,
-      columns: cols,
-      rows: rowsOut,
-    })
-    swalToast("success", `ส่งออก ${fmtNum(n)} แถว`)
+    setExporting(true)
+    try {
+      const n = await downloadExcelTable({
+        fileName:  `สรุปยางที่ต้องสั่งซื้อ_${scopeLabel}_${bkkToday()}.xlsx`,
+        sheetName: mode === "zone" ? "สรุปยาง" : "แยกแพล้นท์",
+        title:     `สรุปรายการยางที่ต้องสั่งซื้อ ประจำเดือน${month}`,
+        subtitle:  `${filterText} · ${fmtNum(kpi.tires)} เส้น จากรถ ${fmtNum(kpi.vehicles)} คัน · ส่งออกโดยระบบ MENA WMS`,
+        freezeCols: mode === "zone" ? 3 : 2,
+        columns: cols,
+        rows: rowsOut,
+      })
+      swalToast("success", `ส่งออก ${fmtNum(n)} แถว`)
+    } catch {
+      swalError("ส่งออก Excel ไม่สำเร็จ ลองใหม่อีกครั้ง")
+    } finally {
+      setExporting(false)
+    }
   }
 
   if (loading) {
@@ -287,10 +296,12 @@ export function TireDueDashboard({ rows, loading, scopeLabel, groupLabel, onOpen
               ? [{ key: "0", label: "โซน" }, { key: "1", label: "แพล้นท์" }, { key: "2", label: "เบอร์รถ" }]
               : [{ key: "0", label: "แพล้นท์" }, { key: "1", label: "เบอร์รถ" }]}
           />
-          <button type="button" onClick={exportPivot}
-            className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#EEF2F0] px-3 py-1.5 text-[12px] font-medium text-[#14271C] hover:bg-[#F6FAF7] dark:border-white/10 dark:text-white dark:hover:bg-white/5"
+          <button type="button" onClick={exportPivot} disabled={exporting || filtered.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#EEF2F0] px-3 py-1.5 text-[12px] font-medium text-[#14271C] hover:bg-[#F6FAF7] disabled:opacity-50 dark:border-white/10 dark:text-white dark:hover:bg-white/5"
             style={fontThai}>
-            <FileSpreadsheet size={12} className="text-[#1B8C4B]" /> Excel
+            {exporting
+              ? <><RefreshCw size={12} className="animate-spin text-[#1B8C4B]" /> กำลังส่งออก...</>
+              : <><FileSpreadsheet size={12} className="text-[#1B8C4B]" /> Excel</>}
           </button>
         </div>
 
@@ -365,6 +376,9 @@ export function TireDueDashboard({ rows, loading, scopeLabel, groupLabel, onOpen
               </tr>
             </tfoot>
           </table>
+          {filtered.length === 0 && (
+            <p className="py-10 text-center text-sm text-gray-400" style={fontThai}>ไม่มีรายการตามตัวกรอง — ลองกด &ldquo;ล้างตัวกรอง&rdquo;</p>
+          )}
         </div>
       </div>
     </div>

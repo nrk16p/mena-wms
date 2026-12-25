@@ -3,6 +3,7 @@ import { ObjectId } from "mongodb"
 import clientPromise from "@/lib/mongo"
 import { invalidateCache, CACHE_TAGS } from "@/lib/shared-cache"
 import { uploadImage } from "@/lib/spaces"
+import { requestStatusLabel } from "@/lib/tire-request-status"
 
 const DB   = process.env.MONGO_DB ?? "master_data"
 const COLL = "tire_change_request"
@@ -17,7 +18,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   const { id } = await params
   if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 })
 
-  const body = await req.json()
+  const body = await req.json().catch(() => ({}))
   const reason = String(body.reason ?? "").trim()
   // accepts photos: string[] (max 2) — single `photo` still works for backward compat
   const photos: string[] = (Array.isArray(body.photos) ? body.photos : body.photo ? [body.photo] : [])
@@ -49,7 +50,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   const parentStatus: string = parent.status ?? "pending"
   if (parentStatus === "done" || parentStatus === "rejected") {
     return NextResponse.json(
-      { error: `คำขอใบนี้ปิดไปแล้ว (${parentStatus}) — กรุณาส่งฟอร์มใหม่เพื่อตั้งคำขอใบใหม่` },
+      { error: `คำขอใบนี้ปิดไปแล้ว (${requestStatusLabel(parentStatus)}) — กรุณาส่งฟอร์มใหม่เพื่อตั้งคำขอใบใหม่` },
       { status: 409 },
     )
   }

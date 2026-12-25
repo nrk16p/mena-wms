@@ -3,7 +3,7 @@
 // แท็บแรก = รายการสินค้าทีละบรรทัด · แท็บสอง = หัวใบ · กรองซัพพลายเออร์/รหัสสินค้า (autocomplete) · Excel 2 ชีตตามที่กรอง
 // รายการสินค้าโหลดต่อทันทีหลังหัวใบครบ (/api/po/items ทีละ 200 ใบ) — ตัวกรองทุกตัวทำในเครื่อง ไม่ยิง API เพิ่ม
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
-import { ShoppingCart, Search, Download, ChevronDown, ExternalLink, AlertTriangle, X, RotateCw } from "lucide-react"
+import { ShoppingCart, Search, Download, ChevronDown, ExternalLink, AlertTriangle, X, RotateCw, Loader2 } from "lucide-react"
 import { swalError } from "@/lib/swal"
 import { atmsPoUrl } from "@/lib/atms-links"
 import {
@@ -12,7 +12,7 @@ import {
   type PoDateField, type PoFilter, type PoItem, type PoLine, type PoRow, type PoStatusKey,
 } from "@/lib/po-export"
 import { downloadPoExcel } from "@/components/po/export-excel"
-import { fetchPoItems } from "@/components/po/fetch-items"
+import { fetchPoItems, PO_SESSION_EXPIRED } from "@/components/po/fetch-items"
 import { PoOptionPicker } from "@/components/po/option-picker"
 
 const sansThai = { fontFamily: "'IBM Plex Sans Thai', sans-serif" }
@@ -243,6 +243,8 @@ export function PoPage() {
   const [limit, setLimit] = useState(PAGE)
   const [open, setOpen] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  // ช่วงวันที่ของข้อมูลที่โหลดอยู่จริง — ใช้ตั้งชื่อไฟล์ Excel (เปลี่ยนวันที่แล้วยังไม่ทันโหลดใหม่ ชื่อไฟล์จะได้ไม่ผิด)
+  const [shownRange, setShownRange] = useState<{ from: string; to: string; field: PoDateField } | null>(null)
   const reqId = useRef(0)
 
   const loadItems = useCallback(async (codes: string[], id: number) => {
@@ -263,19 +265,27 @@ export function PoPage() {
     // ล้างหัวใบชุดเก่าด้วย ไม่งั้นระหว่างรอช่วงใหม่ แท็บรายการสินค้าจะขึ้นว่า "ยังไม่มีรายการ" ทั้งที่กำลังโหลด
     setRows([]); setItems(new Map()); setDetailIds(new Map()); setFetched(new Set()); setItemsError("")
     if (bad) { setError(bad); setRows([]); setTotal(0); setLoading(false); return }
-    setLoading(true); setError(""); setLoaded(0)
+    setLoading(true); setError(""); setLoaded(0); setShownRange(null)
     const all: PoRow[] = []
+    // ATMS ซิงก์ระหว่างดึงทีละหน้า แถวเลื่อนข้ามหน้าได้ — กันเลข PO ซ้ำ (key ซ้ำในรายการ + นับซ้ำในยอดรวม)
+    const seen = new Set<string>()
     for (let page = 0; ; page++) {
       const res = await fetch(`/api/po?from=${f}&to=${t}&field=${fld}&page=${page}`).catch(() => null)
       const d = res ? await res.json().catch(() => ({})) : {}
       if (id !== reqId.current) return
-      if (!res || !res.ok) { setError(d?.error ?? "โหลดใบสั่งซื้อไม่สำเร็จ ลองใหม่อีกครั้ง"); setRows([]); setLoading(false); return }
+      if (!res || !res.ok) {
+        setError(res?.status === 401 ? PO_SESSION_EXPIRED : d?.error ?? "โหลดใบสั่งซื้อไม่สำเร็จ ลองใหม่อีกครั้ง")
+        setRows([]); setLoading(false); return
+      }
       if (page === 0) setTotal(Number(d.total) || 0)
-      all.push(...((d.rows ?? []) as PoRow[]))
+      for (const r of (d.rows ?? []) as PoRow[]) {
+        if (seen.has(r.code)) continue
+        seen.add(r.code); all.push(r)
+      }
       setLoaded(all.length)
       if ((d.rows ?? []).length < (d.pageSize ?? 1) || all.length >= Math.min(Number(d.total) || 0, PO_MAX_ROWS)) break
     }
-    setRows(all); setLoading(false)
+    setRows(all); setLoading(false); setShownRange({ from: f, to: t, field: fld })
     void loadItems([...new Set(all.map((r) => r.code))], id)
   }, [loadItems])
 
@@ -325,9 +335,9 @@ export function PoPage() {
   }
 
   const exportExcel = async () => {
-    if (exporting) return
+    if (exporting || !shownRange) return
     setExporting(true)
-    const r = await downloadPoExcel(rows, items, f, { from, to, field }).catch(() => ({ ok: false as const, error: "สร้างไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง" }))
+    const r = await downloadPoExcel(rows, items, f, shownRange).catch(() => ({ ok: false as const, error: "สร้างไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง" }))
     setExporting(false)
     if (!r.ok) swalError(r.error)
   }
@@ -349,7 +359,7 @@ export function PoPage() {
   else summary = `${int(shownRows.length)} ใบ · ${baht(rowSum)} บาท`
 
   let empty = ""
-  if (error) empty = "—"
+  if (error) empty = "ยังไม่มีรายการ"
   else if (!rows.length) empty = `ไม่มีใบสั่งซื้อที่${PO_DATE_LABELS[field]}อยู่ในช่วงนี้`
   else if (filtered) empty = tab === "items" ? "ไม่พบรายการที่ตรงกับตัวกรอง" : "ไม่พบใบที่ตรงกับตัวกรอง"
   else if (tab === "items") empty = "ใบในช่วงนี้ยังไม่มีรายการสินค้าในระบบ ดูหัวใบได้ในแท็บใบสั่งซื้อ"
@@ -370,11 +380,14 @@ export function PoPage() {
         </div>
         <button
           onClick={exportExcel}
-          disabled={loading || !itemsReady || !shownRows.length || exporting}
+          disabled={loading || !itemsReady || !shownRows.length || exporting || !shownRange}
           className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-4 py-2 text-[13px] font-medium text-white transition hover:bg-[#157a40] disabled:cursor-not-allowed disabled:bg-gray-300 dark:disabled:bg-white/10"
         >
-          <Download size={15} />
-          {exporting ? "กำลังเตรียมไฟล์…" : itemsLoading ? "ดาวน์โหลด Excel (รอรายการสินค้า)" : `ดาวน์โหลด Excel · ${int(shownRows.length)} ใบ`}
+          {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+          {exporting ? "กำลังเตรียมไฟล์…"
+            : itemsLoading ? "ดาวน์โหลด Excel (รอรายการสินค้า)"
+            : itemsError && !error ? "ดาวน์โหลด Excel (รายการสินค้ายังโหลดไม่ครบ)"
+            : `ดาวน์โหลด Excel · ${int(shownRows.length)} ใบ`}
         </button>
       </div>
 
@@ -454,7 +467,7 @@ export function PoPage() {
             className={`${inputCls} w-full pl-9 pr-9`}
           />
           {q && (
-            <button onClick={() => setQ("")} aria-label="ล้างคำค้น" className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded text-[#9AA8A0] hover:text-[#14271C]">
+            <button onClick={() => { setQ(""); resetPage() }} aria-label="ล้างคำค้น" className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded text-[#9AA8A0] hover:text-[#14271C]">
               <X size={14} />
             </button>
           )}
@@ -490,13 +503,19 @@ export function PoPage() {
         </div>
       )}
       {error && (
-        <div role="alert" className="mb-3 rounded-xl border border-[#F7CFCF] bg-[#FEECEC] px-3 py-2 text-[13px] text-[#B91C1C] dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300">
-          {error}
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[#F7CFCF] bg-[#FEECEC] px-3 py-2 text-[13px] text-[#B91C1C] dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300">
+          <span className="flex-1">{error}</span>
+          {/* วันที่ผิดไม่ต้องมีปุ่มลองใหม่ — แก้วันที่แล้วโหลดเอง */}
+          {!poRangeError(from, to) && error !== PO_SESSION_EXPIRED && (
+            <button onClick={() => void load(from, to, field)} className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-current px-3 text-[12px] font-medium">
+              <RotateCw size={13} /> ลองใหม่
+            </button>
+          )}
         </div>
       )}
       {itemsError && !error && (
         <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[#F7CFCF] bg-[#FEECEC] px-3 py-2 text-[13px] text-[#B91C1C] dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300">
-          <span className="flex-1">โหลดรายการสินค้าได้ {int(fetched.size)} จาก {int(codeCount)} ใบ ที่เหลือโหลดไม่สำเร็จ</span>
+          <span className="flex-1">โหลดรายการสินค้าได้ {int(fetched.size)} จาก {int(codeCount)} ใบ ที่เหลือโหลดไม่สำเร็จ{itemsError === PO_SESSION_EXPIRED ? ` · ${itemsError}` : ""}</span>
           <button onClick={retryItems} className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-current px-3 text-[12px] font-medium">
             <RotateCw size={13} /> ลองใหม่
           </button>

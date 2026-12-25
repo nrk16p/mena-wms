@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { CalendarClock, ClipboardCheck, Copy, MessageCircle, Plus, PackageMinus, RefreshCw, Search, Undo2, X } from "lucide-react"
+import { CalendarClock, ClipboardCheck, Copy, Loader2, MessageCircle, Plus, PackageMinus, RefreshCw, Search, Undo2, X } from "lucide-react"
 import { swalConfirm, swalError, swalToast } from "@/lib/swal"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { isHubLine, returnMaxOf } from "@/lib/store-withdraw/hub-core"
@@ -28,8 +28,11 @@ const POLL_MS = 10_000
 
 const fmt = (iso: string) => {
   const d = new Date(iso)
-  return isNaN(d.getTime()) ? iso : d.toLocaleString("th-TH", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" })
+  return isNaN(d.getTime()) ? iso : d.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" })
 }
+
+// เน็ตหลุด/เซิร์ฟเวอร์ไม่ตอบ fetch โยน TypeError ภาษาอังกฤษ ("Failed to fetch") → แปลงเป็นข้อความไทย
+const errText = (e: unknown, fallback: string) => (e instanceof TypeError ? "เชื่อมต่อระบบไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่" : e instanceof Error ? e.message : fallback)
 
 async function post(url: string, body?: unknown) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined })
@@ -59,6 +62,7 @@ export function MyRequestsPage() {
   const [coreRet, setCoreRet] = useState<CoreRowView | null>(null)
   const [coreTick, setCoreTick] = useState(0)
   const [creating, setCreating] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)   // กดโหลดใหม่เอง → ไอคอนหมุนให้รู้ว่ากำลังโหลด
   // ฟอร์มขอเบิกใหม่ (Dialog) · ฟอร์ม mount ใหม่ทุกครั้งที่เปิด = เริ่มจากค่าว่าง
 
   const load = useCallback(async () => {
@@ -79,7 +83,7 @@ export function MyRequestsPage() {
       setNow(new Date())
       setError("")
     } catch (e) {
-      if (!ctl.signal.aborted) setError(e instanceof Error ? e.message : "โหลดรายการไม่สำเร็จ")
+      if (!ctl.signal.aborted) setError(errText(e, "โหลดรายการไม่สำเร็จ"))
     } finally {
       if (!ctl.signal.aborted) setLoading(false)
     }
@@ -95,6 +99,11 @@ export function MyRequestsPage() {
     document.addEventListener("visibilitychange", onVis)
     return () => { clearTimeout(first); stop(); inflight.current?.abort(); document.removeEventListener("visibilitychange", onVis) }
   }, [load])
+
+  const refresh = async () => {
+    setRefreshing(true)
+    try { await load() } finally { setRefreshing(false) }
+  }
 
   const onSearch = (v: string) => {
     setQ(v)
@@ -112,7 +121,7 @@ export function MyRequestsPage() {
       setDeepQ(term)
       setDeepItems(j.items ?? [])
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "ค้นย้อนหลังไม่สำเร็จ")
+      swalError(errText(e, "ค้นย้อนหลังไม่สำเร็จ"))
     } finally { setDeepBusy(false) }
   }
 
@@ -126,7 +135,7 @@ export function MyRequestsPage() {
     if (!c.isConfirmed) return
     setBusyNo(r.no)
     try { await post(`/api/store-withdraw/${r.no}/cancel`); await swalToast("success", "ยกเลิกใบแล้ว"); await load() }
-    catch (e) { swalError(e instanceof Error ? e.message : "ยกเลิกไม่สำเร็จ"); load() }
+    catch (e) { swalError(errText(e, "ยกเลิกไม่สำเร็จ")); load() }
     finally { setBusyNo("") }
   }
 
@@ -135,7 +144,7 @@ export function MyRequestsPage() {
     if (!c.isConfirmed) return
     setBusyNo(r.no)
     try { await post(`/api/store-withdraw/${r.no}/receive`); await swalToast("success", "บันทึกว่ารับของแล้ว"); await load() }
-    catch (e) { swalError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); load() }
+    catch (e) { swalError(errText(e, "บันทึกไม่สำเร็จ")); load() }
     finally { setBusyNo("") }
   }
 
@@ -150,7 +159,7 @@ export function MyRequestsPage() {
           </div>
         </div>
         <div className="flex gap-2">
-          <button type="button" onClick={load} aria-label="โหลดใหม่" className="rounded-xl border border-[#E2E8E4] p-2.5 text-gray-600 hover:text-[#1B8C4B] dark:border-white/10"><RefreshCw size={16} /></button>
+          <button type="button" onClick={refresh} disabled={refreshing} aria-label="โหลดใหม่" title="โหลดใหม่" className="rounded-xl border border-[#E2E8E4] p-2.5 text-gray-600 hover:text-[#1B8C4B] disabled:opacity-60 dark:border-white/10"><RefreshCw size={16} className={refreshing ? "animate-spin" : ""} /></button>
           <button type="button" data-testid="new-request" onClick={() => setCreating(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-[#1B8C4B] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#157a40]"><Plus size={16} />ขอเบิกใหม่</button>
         </div>
       </div>
@@ -327,15 +336,19 @@ function ReturnDialog({ req, onClose, onDone }: { req: Req; onClose: () => void;
   const [files, setFiles] = useState<Picked[]>([])
   const claim = reasonCode === "claim"
   const total = qty.reduce((a, b) => a + b, 0)
+  const sending = useRef(false)   // กันกดส่งซ้ำรัว ๆ ก่อนปุ่มเปลี่ยนเป็น disabled
 
   const submit = async () => {
+    if (sending.current) return
+    sending.current = true
     setBusy(true)
     try {
       await post(`/api/store-withdraw/${req.no}/returns`, { reasonCode, reasonNote: reasonNote.trim(), ...(doneIds(files).length ? { attachmentIds: doneIds(files) } : {}), lines: qty.map((q, lineIndex) => ({ lineIndex, qty: q })).filter((x) => x.qty > 0) })
       await swalToast("success", "ส่งคำขอคืนแล้ว รอสโตร์รับคืน")
       onDone()
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "ขอคืนไม่สำเร็จ")
+      swalError(errText(e, "ขอคืนไม่สำเร็จ"))
+      sending.current = false
       setBusy(false)
     }
   }
@@ -373,7 +386,7 @@ function ReturnDialog({ req, onClose, onDone }: { req: Req; onClose: () => void;
           hint={claim ? "แนบรูปของที่ชำรุดหรือไม่ตรงรุ่น หรือใบเอกสาร (รูปหรือ PDF ไม่เกิน 10 MB)" : "แนบรูปประกอบได้ถ้ามี (ไม่บังคับ)"} />
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} disabled={busy} className="rounded-xl border border-[#E2E8E4] px-4 py-2.5 text-sm dark:border-white/10">ปิด</button>
-          <button type="button" onClick={submit} disabled={busy || total === 0 || !reasonCode || isUploading(files) || (claim && doneIds(files).length === 0) || (reasonCode === "other" && reasonNote.trim().length < 3)} className="rounded-xl bg-[#1B8C4B] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">ส่งคำขอคืน</button>
+          <button type="button" onClick={submit} disabled={busy || total === 0 || !reasonCode || isUploading(files) || (claim && doneIds(files).length === 0) || (reasonCode === "other" && reasonNote.trim().length < 3)} className="inline-flex items-center gap-1.5 rounded-xl bg-[#1B8C4B] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50">{busy && <Loader2 size={15} className="animate-spin" />}{busy ? "กำลังส่ง…" : "ส่งคำขอคืน"}</button>
         </div>
       </DialogContent>
     </Dialog>

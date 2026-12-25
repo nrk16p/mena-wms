@@ -68,9 +68,9 @@ export type ClosedMatch = ClosedWmsJob & {
 }
 
 // หลาย MR ในช่องเดียว คั่นด้วย , / ; หรือเว้นวรรค — แยกทั้งสองแบบเพราะบางใบพิมพ์ "KKMR 2609..." มีช่องว่างในเลขเดียว
-export const mrListOf = (mrNo: string) => [
-  ...mrNo.split(/[,/;\n]+/),
-  ...mrNo.split(/[\s,/;]+/),
+export const mrListOf = (mrNo: string | null | undefined) => [
+  ...(mrNo ?? "").split(/[,/;\n]+/),
+  ...(mrNo ?? "").split(/[\s,/;]+/),
 ].map(normKey).filter(Boolean)
 
 /** ใบที่ปิดล่าสุด (วันเท่ากัน → ตัวแรก ผู้เรียกเรียงใหม่→เก่ามาแล้ว) */
@@ -168,8 +168,8 @@ async function apiGet(url: string): Promise<unknown> {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function mapOpenJobs(openJobsRaw: any): AtmsOpenJob[] {
-  return (openJobsRaw.items ?? [])
-    .filter((i: any) => i.open_maintenance_job?.repair_mode_label === "อู่นอก")
+  return (openJobsRaw?.items ?? [])
+    .filter((i: any) => i?.open_maintenance_job?.repair_mode_label === "อู่นอก")
     .map((i: any) => {
       const j = i.open_maintenance_job
       const links: any[] = j.purchase_links ?? []
@@ -228,7 +228,7 @@ export async function fetchAtmsBoard(): Promise<AtmsBoardData> {
   const jobs = mapOpenJobs(openJobsRaw)
 
   const parked: ParkedTruck[] = []
-  for (const st of fleetRaw.data ?? [])
+  for (const st of fleetRaw?.data ?? [])
     for (const b of st.branches ?? [])
       for (const c of b.customers ?? [])
         for (const vt of c.vehicle_types ?? [])

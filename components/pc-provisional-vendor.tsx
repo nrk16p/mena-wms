@@ -18,9 +18,15 @@ const fieldCls = "w-full rounded-lg border border-gray-200 dark:border-white/10 
 const labelCls = "mb-1 block text-xs text-gray-500 dark:text-gray-400"
 
 function Shell({ title, hint, onClose, children }: { title: string; hint?: string; onClose: () => void; children: React.ReactNode }) {
+  // กด Esc ปิดกล่องได้ เหมือนกล่องอื่นในระบบ
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector(".swal2-container")) onClose() }   // Esc ที่ปิดกล่องแจ้งเตือนอยู่ ไม่ปิดกล่องนี้ไปด้วย
+    window.addEventListener("keydown", h)
+    return () => window.removeEventListener("keydown", h)
+  }, [onClose])
   return (
     <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-[8vh]">
-      <div className="w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-5 shadow-xl dark:border-white/10 dark:bg-[#12151c]">
+      <div role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-5 shadow-xl dark:border-white/10 dark:bg-[#12151c]">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold">{title}</h3>
@@ -173,15 +179,16 @@ export function LinkAtmsDialog({ name, onDone, onClose }: {
   onClose: () => void
 }) {
   const [list, setList] = useState<AtmsPick[] | null>(null)
+  const [loadErr, setLoadErr] = useState("")
   const [q, setQ] = useState(name)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     let off = false
     fetch("/api/garages/atms")
-      .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d?.error ?? "โหลดรายชื่อ ATMS ไม่สำเร็จ"); return d.garages as AtmsPick[] })
+      .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d?.error ?? "โหลดรายชื่อ ATMS ไม่สำเร็จ"); return (Array.isArray(d.garages) ? d.garages : []) as AtmsPick[] })
       .then((g) => { if (!off) setList(g) })
-      .catch((e) => { if (!off) { swalError(e instanceof Error ? e.message : String(e)); setList([]) } })
+      .catch((e) => { if (!off) { setLoadErr(e instanceof TypeError ? "โหลดรายชื่อ ATMS ไม่สำเร็จ — เช็กอินเทอร์เน็ตแล้วเปิดกล่องนี้ใหม่" : e instanceof Error ? e.message : "โหลดรายชื่อ ATMS ไม่สำเร็จ"); setList([]) } })
     return () => { off = true }
   }, [])
 
@@ -215,7 +222,8 @@ export function LinkAtmsDialog({ name, onDone, onClose }: {
       </div>
       <div className="max-h-72 overflow-y-auto rounded-lg border border-gray-200 dark:border-white/10">
         {list === null && <div className="flex items-center gap-2 p-3 text-sm text-gray-400"><Loader2 size={14} className="animate-spin" />กำลังโหลดรายชื่อ ATMS…</div>}
-        {list !== null && shown.length === 0 && (
+        {loadErr && <div className="p-4 text-center text-sm text-red-600">⚠ {loadErr}</div>}
+        {list !== null && !loadErr && shown.length === 0 && (
           <div className="p-4 text-center text-sm text-gray-400">ไม่พบชื่อนี้ใน ATMS — ขึ้นทะเบียนใน ATMS ก่อน แล้วกลับมากดผูก</div>
         )}
         {shown.map((g) => (

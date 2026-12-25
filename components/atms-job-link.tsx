@@ -38,6 +38,8 @@ export function AtmsJobLink({ code, className = "", iconSize = 10, title = "เ�
 
     // เปิดแท็บทันทีระหว่างยังอยู่ในจังหวะที่ผู้ใช้กด — เปิดหลัง await จะโดน popup blocker
     const tab = window.open("", "_blank")
+    // ตัดสายกลับมาหน้าเรา (เหมือน rel="noreferrer" ของลิงก์ปกติ) — หน้าปลายทางสั่งเปลี่ยนหน้าเราไม่ได้
+    if (tab) tab.opener = null
     setLoading(true)
     try {
       const res = await fetch(lookupUrl(code))
@@ -47,7 +49,7 @@ export function AtmsJobLink({ code, className = "", iconSize = 10, title = "เ�
         swalError(
           res.status === 404
             ? `ไม่พบเลข ${code} ใน ATMS — ตรวจว่าพิมพ์ถูกไหม หรือใบยังไม่ถูก sync`
-            : `เปิดใบ ${code} ไม่สำเร็จ — ATMS ไม่ตอบ กรุณาลองใหม่`
+            : `เปิดใบ ${code} ไม่สำเร็จ — ATMS ไม่ตอบ ลองใหม่อีกครั้ง`
         )
         return
       }

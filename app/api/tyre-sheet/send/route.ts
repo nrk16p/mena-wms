@@ -28,14 +28,18 @@ export async function POST(req: NextRequest) {
   const user = session.user?.name ?? session.user?.email ?? ""
   const now = new Date()
   const summary: Record<string, number> = {}
+  let total = 0
   for (const [size, list] of bySize) {
     const last = await col.find({ stage: "sent", size }).sort({ seq: -1 }).limit(1).project({ seq: 1 }).toArray()
     let seq = Number(last[0]?.seq ?? 0) || 0
+    let sent = 0
     for (const r of list) {
-      seq++
-      await col.updateOne({ _id: r._id, stage: "prep" }, { $set: { stage: "sent", size, seq, sentAt: now, sentBy: user, updatedAt: now, updatedBy: user } })
+      // แถวที่ถูกส่งไปแล้ว (กดส่งซ้ำ/อีกคนส่งพร้อมกัน) ไม่ต้องกินเลขลำดับ และไม่นับเป็นส่งรอบนี้
+      const u = await col.updateOne({ _id: r._id, stage: "prep" }, { $set: { stage: "sent", size, seq: seq + 1, sentAt: now, sentBy: user, updatedAt: now, updatedBy: user } })
+      if (u.modifiedCount === 1) { seq++; sent++ }
     }
-    summary[size] = list.length
+    if (sent) summary[size] = sent
+    total += sent
   }
-  return NextResponse.json({ ok: true, total: rows.length - skipped.length, bySize: summary, skipped })
+  return NextResponse.json({ ok: true, total, bySize: summary, skipped })
 }

@@ -116,6 +116,13 @@ export function ddmmyyyyBkk(d: Date): string {
   return `${get("day")}/${get("month")}/${get("year")}`
 }
 
+/** "YYYY-MM-DD HH:mm:ss" ตามเวลาไทย — ใช้ในไฟล์ Excel ให้คนอ่านเวลาตรงกับหน้าจอ (ไม่ใช่เวลา UTC) */
+export function stampBkk(d: Date): string {
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: BKK, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(d)
+  const get = (t: string) => p.find((x) => x.type === t)!.value
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")}`
+}
+
 /** ออกเลข SW-YYMM-NNN แบบ atomic — เลขที่ข้ามไปไม่นำกลับมาใช้ */
 export async function nextNo(now: Date): Promise<string> {
   const yymm = yymmBkk(now)

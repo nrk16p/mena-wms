@@ -8,6 +8,9 @@ import { BRAND } from "@/lib/vendor-brand"
 type Counts = { rates: number; items: number; parts: number; skipped: number }
 type Preview = { counts: Counts; problems: string[] }
 
+/** fetch ล้มเพราะเน็ต (TypeError) → ข้อความไทย · อย่างอื่นใช้ข้อความจาก server */
+const errText = (e: unknown) => e instanceof TypeError ? "ต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง" : e instanceof Error ? e.message : String(e)
+
 const btn = { fontFamily: BRAND.font, fontSize: 14.5, fontWeight: 500, padding: "10px 16px", borderRadius: 6, border: `1px solid ${BRAND.field}`, background: BRAND.white, color: BRAND.ink, cursor: "pointer", minHeight: 44, display: "inline-flex", alignItems: "center", gap: 8 } as const
 
 export function RfqExcelBox({ templateHref, importHref, disabled, onSaved, title = "กรอกผ่าน Excel", hint }: {
@@ -38,20 +41,21 @@ export function RfqExcelBox({ templateHref, importHref, disabled, onSaved, title
     chosen.current = file; setErr(""); setDone(""); setPreview(null); setBusy("check")
     try {
       const d = await send(file, false)
+      if (!d.counts) throw new Error("อ่านผลตรวจไฟล์ไม่ได้ ลองอัปโหลดใหม่อีกครั้ง")
       setPreview({ counts: d.counts as Counts, problems: d.problems ?? [] })
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy("") }
+    } catch (e) { setErr(errText(e)) } finally { setBusy("") }
   }
   async function confirm() {
     if (!chosen.current) return
     setBusy("save"); setErr("")
     try {
       const d = await send(chosen.current, true)
-      const s = d.saved as Counts
+      const s = d.saved ?? { rates: 0, items: 0, parts: 0, skipped: 0 }
       setPreview(null); chosen.current = null
       if (fileRef.current) fileRef.current.value = ""
       setDone(`บันทึกแล้ว — อัตรา ${s.rates} ระบบ · ค่าแรง ${s.items} งาน · อะไหล่ ${s.parts} รายการ`)
       onSaved()
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy("") }
+    } catch (e) { setErr(errText(e)) } finally { setBusy("") }
   }
 
   return (
@@ -70,7 +74,8 @@ export function RfqExcelBox({ templateHref, importHref, disabled, onSaved, title
             <Upload size={16} /> {busy === "check" ? "กำลังตรวจไฟล์…" : "อัปโหลดไฟล์ที่กรอกแล้ว"}
           </button>
         )}
-        <input ref={fileRef} type="file" accept=".xlsx" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(f) }} />
+        {/* ล้างค่า input ทุกครั้ง — แก้ไฟล์แล้วเลือกไฟล์ชื่อเดิมซ้ำ เบราว์เซอร์จะได้ส่ง onChange อีกรอบ (ตัวไฟล์เก็บไว้ใน chosen แล้ว) */}
+        <input ref={fileRef} type="file" accept=".xlsx" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void pick(f) }} />
       </div>
       {preview && (
         <div style={{ marginTop: 12, border: `1px solid ${BRAND.line}`, borderRadius: 8, padding: 14, background: BRAND.bg }}>
@@ -93,7 +98,7 @@ export function RfqExcelBox({ templateHref, importHref, disabled, onSaved, title
               style={{ ...btn, background: BRAND.green, color: BRAND.white, border: "none", borderRadius: 999, padding: "10px 22px", opacity: busy === "save" ? .6 : 1 }}>
               {busy === "save" ? "กำลังบันทึก…" : "ยืนยันบันทึกลงใบขอราคา"}
             </button>
-            <button type="button" style={btn} onClick={() => { setPreview(null); chosen.current = null; if (fileRef.current) fileRef.current.value = "" }}>ยกเลิก</button>
+            <button type="button" style={{ ...btn, opacity: busy === "save" ? .6 : 1 }} disabled={busy === "save"} onClick={() => { setPreview(null); chosen.current = null; if (fileRef.current) fileRef.current.value = "" }}>ยกเลิก</button>
           </div>
         </div>
       )}

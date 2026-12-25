@@ -15,6 +15,9 @@ const COLL = "tire_change_request"
  */
 const MERGE_WINDOW_DAYS = 7
 
+/** คำค้นจากช่องค้นหา → ตรงตัวอักษร (กันวงเล็บ/เครื่องหมายบวกทำ regex พังจน API ตอบ 500) */
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 // GET /api/tire-change-request?branch=&status=&q=&page=1&limit=50&stats=1 — list requests (admin)
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl
@@ -23,8 +26,9 @@ export async function GET(req: NextRequest) {
   const plate = searchParams.get("plate")?.trim() ?? ""
   const requestedBy = searchParams.get("requestedBy")?.trim() ?? ""
   const q = searchParams.get("q")?.trim() ?? ""
-  const page = Math.max(parseInt(searchParams.get("page") ?? "1"), 1)
-  const limit = Math.min(Math.max(parseInt(searchParams.get("limit") ?? "50"), 1), 200)
+  // || ค่าเริ่มต้น — page=abc จะได้ไม่กลายเป็น NaN แล้ว skip(NaN) พัง
+  const page = Math.max(parseInt(searchParams.get("page") ?? "1") || 1, 1)
+  const limit = Math.min(Math.max(parseInt(searchParams.get("limit") ?? "50") || 50, 1), 200)
   const wantStats = searchParams.get("stats") === "1"
 
   const client = await clientPromise
@@ -40,11 +44,12 @@ export async function GET(req: NextRequest) {
   // ตัวขับใช้ requestedBy (drivercode) ดึงประวัติของตัวเอง — เชื่อถือได้กว่าชื่อเพราะไม่มีปัญหาซ้ำ/สะกดต่าง
   if (requestedBy) base.requestedBy = requestedBy
   if (q) {
+    const rx = escapeRegex(q)
     base.$or = [
-      { plate: { $regex: q, $options: "i" } },
-      { driverName: { $regex: q, $options: "i" } },
-      { truckNumber: { $regex: q, $options: "i" } },
-      { "items.jobNo": { $regex: q, $options: "i" } },
+      { plate: { $regex: rx, $options: "i" } },
+      { driverName: { $regex: rx, $options: "i" } },
+      { truckNumber: { $regex: rx, $options: "i" } },
+      { "items.jobNo": { $regex: rx, $options: "i" } },
     ]
   }
 
@@ -150,7 +155,7 @@ export async function GET(req: NextRequest) {
 
 // POST /api/tire-change-request — save a tire change request
 export async function POST(req: NextRequest) {
-  const body = await req.json()
+  const body = await req.json().catch(() => ({}))
   const branch = String(body.branch ?? "").trim()
   const driverName = String(body.driverName ?? "").trim()
   const plate = String(body.plate ?? "").trim()

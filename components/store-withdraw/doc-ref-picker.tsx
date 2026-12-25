@@ -51,6 +51,7 @@ export function DocRefPicker({ inventoryId, plate, kind, onKind, picked, onPick,
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
             data-testid="docref-input"
+            aria-label={`ค้นใบ ${DOC_LABEL[kind]}`}
             className={inputCls}
             placeholder={kind === "po" ? "พิมพ์เลข PO เช่น LBPO2610" : kind === "dd" ? "พิมพ์เลข DD เช่น LBDD2610" : plate.trim() ? `ค้นตามทะเบียน/เบอร์รถ (ตอนนี้ใช้ ${plate.trim()})` : "พิมพ์ทะเบียน/เบอร์รถ เช่น 71-1234"}
             value={q}

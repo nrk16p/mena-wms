@@ -1,7 +1,7 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { Plus, Pencil, Trash2, Check, X, BookOpen, AlertCircle } from "lucide-react"
+import { useState, useEffect, useRef } from "react"
+import { Plus, Pencil, Trash2, Check, X, BookOpen, AlertCircle, Loader2 } from "lucide-react"
 import { swalDeleteConfirm, swalToast, swalError } from "@/lib/swal"
 
 type TireSpec = {
@@ -45,17 +45,28 @@ export function TireSpecMasterPage() {
   const [form, setForm]         = useState<SpecForm>(EMPTY)
   const [saving, setSaving]     = useState(false)
   const [onlyReview, setOnlyReview] = useState(false)
+  const [loadError, setLoadError] = useState("")
+  const formRef = useRef<HTMLFormElement>(null)
 
   async function load() {
     setLoading(true)
-    const res = await fetch("/api/tire-spec-master?withUsage=1")
-    const data: TireSpec[] = await res.json()
-    // เรียงตามจำนวนเส้นที่ใช้อยู่ — รุ่นที่ตั้งผิดแล้วกระทบมากที่สุดต้องอยู่บนสุด
-    data.sort((a, b) => (b.tires ?? 0) - (a.tires ?? 0) || a.brand.localeCompare(b.brand))
-    setSpecs(data)
-    setLoading(false)
+    setLoadError("")
+    try {
+      const res = await fetch("/api/tire-spec-master?withUsage=1")
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !Array.isArray(data)) throw new Error(data?.error ?? "โหลดสเปคยางไม่สำเร็จ")
+      const list = data as TireSpec[]
+      // เรียงตามจำนวนเส้นที่ใช้อยู่ — รุ่นที่ตั้งผิดแล้วกระทบมากที่สุดต้องอยู่บนสุด
+      list.sort((a, b) => (b.tires ?? 0) - (a.tires ?? 0) || String(a.brand ?? "").localeCompare(String(b.brand ?? "")))
+      setSpecs(list)
+    } catch (e) {
+      setLoadError((e as Error).message || "โหลดสเปคยางไม่สำเร็จ")
+    } finally {
+      setLoading(false)
+    }
   }
-  useEffect(() => { load() }, [])
+  // เรียกผ่าน setTimeout(0) ตาม lint rule ของ repo: react-hooks/set-state-in-effect
+  useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t) }, [])
 
   function openAdd() {
     setEditId(null)
@@ -69,21 +80,31 @@ export function TireSpecMasterPage() {
               productCode: s.productCode, productName: s.productName, branch: s.branch ?? "",
               distanceFront: s.distanceFront || "", distanceRear: s.distanceRear || "" })
     setShowForm(true)
+    // ฟอร์มอยู่บนสุด — แถวที่กดแก้อาจอยู่ล่าง ๆ เลื่อนขึ้นไปให้เห็นฟอร์ม
+    requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }))
   }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault()
+    if (saving) return
     setSaving(true)
     const url    = editId ? `/api/tire-spec-master/${editId}` : "/api/tire-spec-master"
     const method = editId ? "PUT" : "POST"
-    const res = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      // คนกดบันทึกเอง = ยืนยันตัวเลขแล้ว ป้าย "รอยืนยัน" ต้องหายไป
-      body: JSON.stringify({ ...form, distance: Number(form.distance) || 0,
-        distanceFront: Number(form.distanceFront) || 0, distanceRear: Number(form.distanceRear) || 0,
-        needsReview: false }),
-    })
+    let res: Response
+    try {
+      res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        // คนกดบันทึกเอง = ยืนยันตัวเลขแล้ว ป้าย "รอยืนยัน" ต้องหายไป
+        body: JSON.stringify({ ...form, distance: Number(form.distance) || 0,
+          distanceFront: Number(form.distanceFront) || 0, distanceRear: Number(form.distanceRear) || 0,
+          needsReview: false }),
+      })
+    } catch {
+      setSaving(false)
+      swalError("บันทึกไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่")
+      return
+    }
     setSaving(false)
     if (!res.ok) {
       const d = await res.json().catch(() => ({}))
@@ -96,9 +117,15 @@ export function TireSpecMasterPage() {
   }
 
   async function handleDelete(s: TireSpec) {
-    const confirmed = await swalDeleteConfirm(`ลบ ${s.brand} ${s.tireSize} ${s.tireModel}?`)
-    if (!confirmed) return
-    await fetch(`/api/tire-spec-master/${s._id}`, { method: "DELETE" })
+    // swalDeleteConfirm คืนผลของ SweetAlert (object) ไม่ใช่ boolean — ต้องเช็ก isConfirmed ไม่งั้นกดยกเลิกก็ยังลบ
+    const { isConfirmed } = await swalDeleteConfirm(`ลบ ${s.brand} ${s.tireSize} ${s.tireModel}?`)
+    if (!isConfirmed) return
+    const res = await fetch(`/api/tire-spec-master/${s._id}`, { method: "DELETE" }).catch(() => null)
+    if (!res?.ok) {
+      const d = await res?.json().catch(() => ({}))
+      swalError(d?.error ?? "ลบไม่สำเร็จ ลองใหม่อีกครั้ง")
+      return
+    }
     swalToast("success", "ลบสำเร็จ")
     load()
   }
@@ -115,7 +142,9 @@ export function TireSpecMasterPage() {
     { key: "productName", label: "ชื่อสินค้า",          placeholder: "Bridgestone R249 295/80R22.5" },
   ]
 
-  const shown = onlyReview ? specs.filter((s) => s.needsReview) : specs
+  // ยืนยันครบทุกรุ่นแล้วแถบเหลืองหายไป — ต้องกลับมาโชว์ทั้งหมด ไม่งั้นตารางว่างโดยไม่มีปุ่มให้กดกลับ
+  const reviewCount = specs.filter((s) => s.needsReview).length
+  const shown = onlyReview && reviewCount > 0 ? specs.filter((s) => s.needsReview) : specs
 
   return (
     <div>
@@ -134,7 +163,7 @@ export function TireSpecMasterPage() {
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300/60 bg-amber-50 dark:border-amber-400/30 dark:bg-amber-500/10 px-3.5 py-2.5">
           <AlertCircle size={15} className="text-amber-600 dark:text-amber-400" />
           <span className="text-[12.5px] text-amber-800 dark:text-amber-200">
-            มี {specs.filter((s) => s.needsReview).length} รุ่นที่ระบบเติมระยะให้ตามชนิดยาง (
+            มี {reviewCount} รุ่นที่ระบบเติมระยะให้ตามชนิดยาง (
             {fmtInt(specs.filter((s) => s.needsReview).reduce((a, s) => a + (s.tires ?? 0), 0))} เส้น) — ยืนยันหรือแก้ตัวเลขให้ตรงกับที่ใช้จริง
             แล้วแท็บ &quot;ยางถึงกำหนดเปลี่ยน&quot; จะเตือนได้แม่นขึ้น
           </span>
@@ -146,31 +175,47 @@ export function TireSpecMasterPage() {
       )}
 
       {showForm && (
-        <form onSubmit={handleSave} className="mb-6 rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] p-4">
+        <form ref={formRef} onSubmit={handleSave} className="mb-6 rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] p-4">
           <h2 className="text-sm font-semibold text-gray-900 dark:text-white mb-3">
             {editId ? "แก้ไขสเปค" : "เพิ่มสเปคใหม่"}
           </h2>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {fields.map(({ key, label, placeholder, type }) => (
               <div key={key}>
-                <label className="block text-[11px] font-medium text-gray-500 mb-1">{label}</label>
-                <input
-                  type={type ?? "text"}
-                  value={form[key]}
-                  onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))}
-                  placeholder={placeholder}
-                  required={label.includes("*")}
-                  className={inp}
-                />
+                <label htmlFor={`spec-${key}`} className="block text-[11px] font-medium text-gray-500 mb-1">{label}</label>
+                {key === "branch" ? (
+                  // เลือกจากรายการ กันพิมพ์ชื่อสาขาผิด (สเปคที่สะกดผิดจะไม่ถูกใช้กับสาขาไหนเลย)
+                  <select id="spec-branch" value={form.branch}
+                    onChange={(e) => setForm((prev) => ({ ...prev, branch: e.target.value }))}
+                    className={inp}>
+                    <option value="">ทุกสาขา</option>
+                    <option value="latkrabang">ลาดกระบัง</option>
+                    <option value="saraburi">สระบุรี</option>
+                    {form.branch && form.branch !== "latkrabang" && form.branch !== "saraburi" && (
+                      <option value={form.branch}>{form.branch}</option>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    id={`spec-${key}`}
+                    type={type ?? "text"}
+                    min={type === "number" ? 0 : undefined}
+                    value={form[key]}
+                    onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))}
+                    placeholder={placeholder}
+                    required={label.includes("*")}
+                    className={inp}
+                  />
+                )}
               </div>
             ))}
           </div>
           <div className="flex gap-2 mt-4">
             <button type="submit" disabled={saving}
               className="flex items-center gap-1.5 rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity">
-              <Check size={14} /> {saving ? "กำลังบันทึก..." : "บันทึก"}
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {saving ? "กำลังบันทึก..." : "บันทึก"}
             </button>
-            <button type="button" onClick={() => setShowForm(false)}
+            <button type="button" onClick={() => setShowForm(false)} disabled={saving}
               className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-white/10 px-4 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
               <X size={14} /> ยกเลิก
             </button>
@@ -198,6 +243,11 @@ export function TireSpecMasterPage() {
             <tbody>
               {loading ? (
                 <tr><td colSpan={10} className="px-4 py-10 text-center text-sm text-gray-400">กำลังโหลด...</td></tr>
+              ) : loadError ? (
+                <tr><td colSpan={10} className="px-4 py-10 text-center text-sm text-red-500">
+                  {loadError} ·{" "}
+                  <button type="button" onClick={load} className="underline hover:no-underline">ลองใหม่</button>
+                </td></tr>
               ) : specs.length === 0 ? (
                 <tr><td colSpan={10} className="px-4 py-10 text-center text-sm text-gray-400">ยังไม่มีสเปค — กด &quot;เพิ่มสเปค&quot; เพื่อเริ่มต้น</td></tr>
               ) : shown.map((s, i) => (
@@ -230,10 +280,12 @@ export function TireSpecMasterPage() {
                   <td className={td}>{s.productName || "—"}</td>
                   <td className="px-3 py-2 whitespace-nowrap">
                     <div className="flex items-center gap-2">
-                      <button onClick={() => openEdit(s)} className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
+                      <button type="button" onClick={() => openEdit(s)} title="แก้ไข" aria-label={`แก้ไข ${s.brand} ${s.tireModel}`}
+                        className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
                         <Pencil size={13} />
                       </button>
-                      <button onClick={() => handleDelete(s)} className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors">
+                      <button type="button" onClick={() => handleDelete(s)} title="ลบ" aria-label={`ลบ ${s.brand} ${s.tireModel}`}
+                        className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors">
                         <Trash2 size={13} />
                       </button>
                     </div>

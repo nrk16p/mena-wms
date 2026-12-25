@@ -61,12 +61,12 @@ const SEVERITY_LABEL: Record<string, string> = { light: "เบา", medium: "�
 const fmtShort = (s: string) => {
   if (!s) return "—"
   const d = new Date(s)
-  return isNaN(d.getTime()) ? s : d.toLocaleDateString("th-TH", { day: "2-digit", month: "2-digit", year: "2-digit" })
+  return isNaN(d.getTime()) ? s : d.toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit", year: "2-digit" })
 }
 const fmtTime = (s: string) => {
   if (!s) return ""
   const d = new Date(s)
-  return isNaN(d.getTime()) ? "" : d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })
+  return isNaN(d.getTime()) ? "" : d.toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" })
 }
 
 const cardCls  = "rounded-[16px] border border-[#EEF2F0] dark:border-white/8 bg-white dark:bg-[#151a10]"
@@ -87,12 +87,12 @@ export function GarageLoadTab() {
   const fetchJobs = useCallback(
     () =>
       fetch("/api/repair-external/garage-load")
-        .then((r) => r.json())
+        .then((r) => r.json().catch(() => ({ ok: false, error: `ระบบตอบกลับผิดปกติ (${r.status}) ลองใหม่อีกครั้ง` })))
         .then((d: Res) => {
           if (!d.ok) { setError(d.error ?? "โหลดข้อมูลไม่สำเร็จ"); return }
           setJobs(d.jobs ?? []); setFetch(d.fetchedAt ?? ""); setError("")
         })
-        .catch((e) => setError(String(e)))
+        .catch(() => setError("เชื่อมต่อไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่"))
         .finally(() => setLoading(false)),
     [])
 
@@ -225,7 +225,7 @@ export function GarageLoadTab() {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="relative min-w-[220px] flex-1">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา อู่ / ทะเบียน / เบอร์รถ / MR" className={inputCls + " pl-9"} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา อู่ / ทะเบียน / เบอร์รถ / MR" aria-label="ค้นหาอู่ ทะเบียน เบอร์รถ หรือ MR" className={inputCls + " pl-9"} />
         </div>
         {hasFilter && (
           <>

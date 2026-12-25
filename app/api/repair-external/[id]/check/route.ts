@@ -13,10 +13,10 @@ type Params = { params: Promise<{ id: string }> }
 // ยืนยันว่า "วันนี้ตรวจเช็คสถานะรายการนี้แล้ว" — จดเวลา+ผู้เช็ค และลงประวัติ
 export async function POST(_req: NextRequest, { params }: Params) {
   const { id } = await params
-  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 })
+  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "รหัสรายการไม่ถูกต้อง" }, { status: 400 })
 
   const session = await getServerSession(authOptions)
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  if (!session) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 })
   const by      = session?.user?.name || session?.user?.email || ""
   const byEmail = session?.user?.email || ""
 

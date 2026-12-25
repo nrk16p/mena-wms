@@ -187,7 +187,8 @@ export async function buildRoundReport(round: Round) {
       brand: r.brand ?? "",
       tireCode: r.oldSerial ?? "",
       changeDate: fmtDate(r.installDate),
-      ageText: r.installDate && r.bookingDate ? `${r.ageY} ปี ${r.ageM} เดือน ${r.ageD} วัน` : (r.ageY !== null && r.ageY !== undefined ? `${num(r.ageY)} ปี ${num(r.ageM)} เดือน ${num(r.ageD)} วัน` : "-"),
+      // วันใส่ยางหลังวันจอง (กรอกผิด) คิดอายุไม่ได้ → ageY ว่าง ต้องได้ "-" ไม่ใช่ "undefined ปี"
+      ageText: toNum(r.ageY) !== null ? `${num(r.ageY)} ปี ${num(r.ageM)} เดือน ${num(r.ageD)} วัน` : "-",
       targetMileage: target,
       actualMileage: actual,
       mileageDiff,

@@ -5,6 +5,7 @@ import {
   fetchLogInput, fetchSkuByCode, INVENTORY_NAMES,
 } from "@/lib/atms-sku-log"
 import clientPromise from "@/lib/mongo"
+import { BKK_OFFSET_MS } from "@/lib/bkk-time"
 import { runSkuSync, type SkuSyncResult } from "@/lib/safety-stock-sync"
 import { runSafetyStockBuild, type BuildResult } from "@/lib/safety-stock-build"
 
@@ -90,7 +91,9 @@ export async function GET(req: NextRequest) {
     }
 
     // 3. refresh monthly counts for current + previous month
-    const cur  = { y: syncedAt.getFullYear(), m: syncedAt.getMonth() + 1 }
+    // นับเดือนตามเวลาไทย — server เป็น UTC ช่วง 00:00-07:00 น. วันที่ 1 จะยังเป็นเดือนก่อน
+    const bkkNow = new Date(syncedAt.getTime() + BKK_OFFSET_MS)
+    const cur  = { y: bkkNow.getUTCFullYear(), m: bkkNow.getUTCMonth() + 1 }
     const prev = cur.m === 1 ? { y: cur.y - 1, m: 12 } : { y: cur.y, m: cur.m - 1 }
     for (const { y, m } of [prev, cur]) {
       const month = `${y}-${String(m).padStart(2, "0")}`

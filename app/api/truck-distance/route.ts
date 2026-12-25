@@ -19,6 +19,7 @@ export async function GET(req: NextRequest) {
     const res = await fetch(url.toString(), {
       headers: { Accept: "application/json" },
       cache: "no-store",
+      signal: AbortSignal.timeout(20_000), // ปลายทางค้าง ไม่ให้ request นี้ค้างตาม
     })
     if (!res.ok) return NextResponse.json({ error: `upstream ${res.status}` }, { status: res.status })
     const data = await res.json()

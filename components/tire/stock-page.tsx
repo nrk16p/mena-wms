@@ -3,9 +3,10 @@
 import { useState, useEffect, useCallback, useRef } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { Search, Plus, Pencil, Trash2, Disc3, Download, FileBarChart2, X, Link2, TrendingUp, ChevronDown, ChevronRight } from "lucide-react"
+import { Search, Plus, Pencil, Trash2, Disc3, Download, FileBarChart2, X, Link2, TrendingUp, ChevronDown, ChevronRight, Loader2 } from "lucide-react"
 import { swalDeleteConfirm, swalToast, swalError } from "@/lib/swal"
 import { mrChip, type MrSummary } from "@/lib/tire-mr"
+import { bkkToday } from "@/lib/bkk-time"
 import * as XLSX from "xlsx"
 
 type TireStock = {
@@ -112,11 +113,20 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
   const [editId, setEditId]         = useState<string | null>(null)
   const [form, setForm]             = useState(EMPTY)
   const [saving, setSaving]         = useState(false)
+  const [loadError, setLoadError]   = useState("")
+  // กันผลค้นหาเก่ามาทับผลใหม่ตอนพิมพ์เร็ว ๆ — ใช้เฉพาะคำตอบของ request ล่าสุด
+  const loadSeq   = useRef(0)
+  const reportSeq = useRef(0)
 
   // PR Report
-  const [mode, setMode]             = useState<"stock" | "report" | "performance">("stock")
+  // อ่านแท็บ / PR จากลิงก์ที่แชร์มาตั้งแต่ค่าเริ่มต้น (ไม่ต้องรอ effect)
+  const initTab = searchParams.get("tab")
+  const initPr  = initTab === "report" ? (searchParams.get("pr") ?? "") : ""
+  const [mode, setMode]             = useState<"stock" | "report" | "performance">(
+    initTab === "report" ? "report" : initTab === "performance" ? "performance" : "stock",
+  )
   const [prCodes, setPrCodes]       = useState<string[]>([])
-  const [selectedPr, setSelectedPr] = useState("")
+  const [selectedPr, setSelectedPr] = useState(initPr)
   const [reportRows, setReportRows] = useState<PrReportRow[]>([])
   const [reportLoading, setReportLoading] = useState(false)
 
@@ -129,21 +139,9 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
   const [mrStatusMap, setMrStatusMap] = useState<Record<string, MrSummary>>({})
 
   // PR dropdown search
-  const [prSearch, setPrSearch]     = useState("")
+  const [prSearch, setPrSearch]     = useState(initPr)
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
-
-  // ── Sync URL params → state on mount ─────────────────────────────────────
-  useEffect(() => {
-    const tab = searchParams.get("tab")
-    const pr  = searchParams.get("pr")
-    if (tab === "report") {
-      setMode("report")
-      if (pr) { setSelectedPr(pr); setPrSearch(pr) }
-    } else if (tab === "performance") {
-      setMode("performance")
-    }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Push URL params when mode / selectedPr changes ───────────────────────
   const pushParams = useCallback((nextMode: "stock" | "report" | "performance", nextPr: string) => {
@@ -175,6 +173,8 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
   }
 
   function clearPr() {
+    reportSeq.current++ // ทิ้งรายงานที่กำลังโหลดอยู่
+    setReportLoading(false)
     setSelectedPr("")
     setPrSearch("")
     setReportRows([])
@@ -193,34 +193,63 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
   }, [])
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     setLoading(true)
     const qs = new URLSearchParams({ branch })
-    if (q)            qs.set("q", q)
-    if (statusFilter) qs.set("status", statusFilter)
-    if (prFilter)     qs.set("prCode", prFilter)
-    if (dateFrom)     qs.set("dateFrom", dateFrom)
-    if (dateTo)       qs.set("dateTo", dateTo)
-    const res  = await fetch(`/api/tire-stock?${qs}`)
-    const data = await res.json()
-    setItems(Array.isArray(data) ? data : [])
-    setLoading(false)
+    if (q.trim())        qs.set("q", q.trim())
+    if (statusFilter)    qs.set("status", statusFilter)
+    if (prFilter.trim()) qs.set("prCode", prFilter.trim())
+    if (dateFrom)        qs.set("dateFrom", dateFrom)
+    if (dateTo)          qs.set("dateTo", dateTo)
+    try {
+      const res  = await fetch(`/api/tire-stock?${qs}`)
+      const data = await res.json().catch(() => null)
+      if (seq !== loadSeq.current) return
+      if (!res.ok || !Array.isArray(data)) {
+        setItems([])
+        setLoadError("โหลดรายการไม่สำเร็จ ลองรีเฟรชหน้าอีกครั้ง")
+        return
+      }
+      setItems(data)
+      setLoadError("")
+    } catch {
+      if (seq !== loadSeq.current) return
+      setItems([])
+      setLoadError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่")
+    } finally {
+      if (seq === loadSeq.current) setLoading(false)
+    }
   }, [branch, q, statusFilter, prFilter, dateFrom, dateTo])
 
-  useEffect(() => { load() }, [load])
+  // หน่วงนิดหนึ่งตอนพิมพ์ค้นหา ไม่ยิงทุกตัวอักษร
+  useEffect(() => {
+    const t = setTimeout(() => { load() }, 250)
+    return () => clearTimeout(t)
+  }, [load])
 
   // load PR codes when switching to report mode
   useEffect(() => {
     if (mode !== "report") return
     fetch(`/api/tire-stock/pr-report?branch=${branch}`)
       .then((r) => r.json()).then((d) => { if (Array.isArray(d)) setPrCodes(d) })
+      .catch(() => swalToast("error", "โหลดรายการ PR ไม่สำเร็จ"))
   }, [mode, branch])
 
   async function loadReport(pr: string) {
     if (!pr) return
+    const seq = ++reportSeq.current
     setReportLoading(true)
-    const res = await fetch(`/api/tire-stock/pr-report?branch=${branch}&prCode=${encodeURIComponent(pr)}`)
-    const raw = await res.json().catch(() => [])
-    const d: PrReportRow[] = Array.isArray(raw) ? raw : []
+    let d: PrReportRow[] = []
+    try {
+      const res = await fetch(`/api/tire-stock/pr-report?branch=${branch}&prCode=${encodeURIComponent(pr)}`)
+      const raw = await res.json().catch(() => [])
+      d = res.ok && Array.isArray(raw) ? raw : []
+      if (!res.ok) swalToast("error", "โหลดรายงาน PR ไม่สำเร็จ")
+    } catch {
+      swalToast("error", "เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง")
+    }
+    // เปลี่ยน PR ระหว่างรอ — ทิ้งผลของ PR เก่า
+    if (seq !== reportSeq.current) return
     setReportRows(d)
     setReportLoading(false)
 
@@ -234,15 +263,24 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
     }
   }
 
-  useEffect(() => { if (selectedPr) loadReport(selectedPr) }, [selectedPr]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!selectedPr) return
+    const t = setTimeout(() => { loadReport(selectedPr) }, 0)
+    return () => clearTimeout(t)
+  }, [selectedPr]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (mode !== "performance") return
-    setPerfLoading(true)
-    fetch(`/api/tire-stock/performance?branch=${branch}`)
-      .then((r) => r.json())
-      .then((d) => { setPerfGroups(Array.isArray(d) ? d : []); setPerfLoading(false) })
-      .catch(() => setPerfLoading(false))
+    let cancelled = false
+    const t = setTimeout(() => {
+      setPerfLoading(true)
+      fetch(`/api/tire-stock/performance?branch=${branch}`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((d) => { if (!cancelled) setPerfGroups(Array.isArray(d) ? d : []) })
+        .catch(() => { if (!cancelled) { setPerfGroups([]); swalToast("error", "โหลดข้อมูลประสิทธิภาพยางไม่สำเร็จ") } })
+        .finally(() => { if (!cancelled) setPerfLoading(false) })
+    }, 0)
+    return () => { cancelled = true; clearTimeout(t) }
   }, [mode, branch])
 
   async function copyLink() {
@@ -260,25 +298,45 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
 
   async function handleEdit(e: React.FormEvent) {
     e.preventDefault()
-    if (!editId) return
+    if (!editId || saving) return
+    if (!form.serialNo.trim()) { swalError("ต้องกรอก Serial No"); return }
     setSaving(true)
-    const res = await fetch(`/api/tire-stock/${editId}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
-    })
-    setSaving(false)
-    if (!res.ok) { swalError("บันทึกไม่สำเร็จ"); return }
-    setEditId(null)
-    swalToast("success", "บันทึกสำเร็จ")
-    load()
+    try {
+      const res = await fetch(`/api/tire-stock/${editId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      })
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}))
+        swalError(d?.error ?? "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง")
+        return
+      }
+      setEditId(null)
+      swalToast("success", "บันทึกสำเร็จ")
+      load()
+    } catch {
+      swalError("เชื่อมต่อไม่ได้ ยังไม่ได้บันทึก ลองใหม่อีกครั้ง")
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function handleDelete(item: TireStock) {
     const result = await swalDeleteConfirm(`ลบรายการ Serial No "${item.serialNo}"?`)
     if (!result.isConfirmed) return
-    await fetch(`/api/tire-stock/${item._id}`, { method: "DELETE" })
-    swalToast("success", "ลบรายการสำเร็จ")
+    try {
+      const res = await fetch(`/api/tire-stock/${item._id}`, { method: "DELETE" })
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}))
+        swalError(d?.error ?? "ลบไม่สำเร็จ ลองใหม่อีกครั้ง")
+        return
+      }
+      swalToast("success", "ลบรายการสำเร็จ")
+    } catch {
+      swalError("เชื่อมต่อไม่ได้ ยังไม่ได้ลบ ลองใหม่อีกครั้ง")
+      return
+    }
     load()
   }
 
@@ -309,7 +367,8 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
     const ws = XLSX.utils.json_to_sheet(rows)
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, "TireStock")
-    XLSX.writeFile(wb, `tire-stock-${branch}-${new Date().toISOString().slice(0, 10)}.xlsx`)
+    // วันที่ตามเวลาไทย — toISOString() เป็น UTC ช่วงเช้ามืดจะได้วันที่เมื่อวาน
+    XLSX.writeFile(wb, `tire-stock-${branch}-${bkkToday()}.xlsx`)
   }
 
   // plain JSX (not a nested component) so inputs keep focus across re-renders
@@ -432,7 +491,9 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
       <div className="flex items-center gap-3 mb-2">
         <Disc3 size={20} className="text-[#1B8C4B]" />
         <h1 className="text-[22px] text-[#14271C] dark:text-white" style={{ fontFamily: "'Mitr', sans-serif", fontWeight: 500 }}>สต็อกยาง — {branchLabel}</h1>
-        <span className="text-[13px] text-[#9AA8A0]" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>({items.length} รายการ)</span>
+        <span className="text-[13px] text-[#9AA8A0]" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>
+          ({items.length.toLocaleString("th-TH")} รายการ{items.length >= 500 ? " · แสดง 500 รายการล่าสุด กรองเพิ่มเพื่อหาเส้นที่เก่ากว่า" : ""})
+        </span>
         <div className="ml-auto flex gap-1.5">
           <button onClick={() => switchMode("stock")}
             className={`rounded-[11px] px-3 py-1.5 text-[13px] font-medium transition-colors`}
@@ -471,6 +532,7 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
                   className={inp + " pl-8"}
                   aria-label="ค้นหา PR Code"
                   aria-expanded={dropdownOpen}
+                  aria-controls="tire-pr-listbox"
                   aria-haspopup="listbox"
                   role="combobox"
                   aria-autocomplete="list"
@@ -478,6 +540,7 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
               </div>
               {dropdownOpen && filteredPrCodes.length > 0 && (
                 <ul
+                  id="tire-pr-listbox"
                   role="listbox"
                   aria-label="รายการ PR Code"
                   className="absolute z-50 mt-1 w-64 max-h-52 overflow-y-auto rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0f1117] shadow-lg py-1"
@@ -1009,9 +1072,9 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
         <div className="flex flex-wrap gap-2">
           <div className="relative flex-1 min-w-[180px] max-w-xs">
             <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา Serial / สินค้า / ยี่ห้อ..." className={inp + " pl-8"} />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา Serial / สินค้า / ยี่ห้อ..." aria-label="ค้นหา" className={inp + " pl-8"} />
           </div>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={inp + " max-w-[160px]"}>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="กรองสถานะ" className={inp + " max-w-[160px]"}>
             <option value="">— ทุกสถานะ —</option>
             {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
@@ -1035,13 +1098,13 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
         <div className="flex flex-wrap gap-2 items-center">
           <div className="relative min-w-[160px] max-w-[200px]">
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-gray-400 select-none pointer-events-none">PR</span>
-            <input value={prFilter} onChange={(e) => setPrFilter(e.target.value)} placeholder="กรอง PR Code..." className={inp + " pl-7"} />
+            <input value={prFilter} onChange={(e) => setPrFilter(e.target.value)} placeholder="กรอง PR Code..." aria-label="กรอง PR Code" className={inp + " pl-7"} />
           </div>
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] text-gray-400 whitespace-nowrap">Deposit Date</span>
-            <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className={inp + " max-w-[140px]"} />
+            <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} aria-label="Deposit Date ตั้งแต่" className={inp + " max-w-[140px]"} />
             <span className="text-[11px] text-gray-400">ถึง</span>
-            <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className={inp + " max-w-[140px]"} />
+            <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} min={dateFrom || undefined} aria-label="Deposit Date ถึง" className={inp + " max-w-[140px]"} />
             {(prFilter || dateFrom || dateTo) && (
               <button
                 type="button"
@@ -1128,8 +1191,12 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
             <tbody>
               {loading ? (
                 <tr><td colSpan={15} className="px-4 py-10 text-center text-sm text-gray-400">กำลังโหลด...</td></tr>
+              ) : loadError ? (
+                <tr><td colSpan={15} className="px-4 py-10 text-center text-sm text-red-500">{loadError}</td></tr>
               ) : items.length === 0 ? (
-                <tr><td colSpan={15} className="px-4 py-10 text-center text-sm text-gray-400">ไม่พบรายการ</td></tr>
+                <tr><td colSpan={15} className="px-4 py-10 text-center text-sm text-gray-400">
+                  {q || statusFilter || prFilter || dateFrom || dateTo ? "ไม่พบรายการที่ตรงกับเงื่อนไข" : "ยังไม่มีรายการ กด \"เพิ่ม\" เพื่อรับยางเข้าสต๊อก"}
+                </td></tr>
               ) : items.map((t, i) => (
                 <tr
                   key={t._id}
@@ -1140,10 +1207,11 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
                       <form onSubmit={handleEdit}>
                         {formFields}
                         <div className="flex gap-2 mt-3">
-                          <button type="submit" disabled={saving} className="rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-3 py-1.5 text-xs font-medium hover:opacity-90 disabled:opacity-50">
-                            {saving ? "บันทึก..." : "บันทึก"}
+                          <button type="submit" disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-3 py-1.5 text-xs font-medium hover:opacity-90 disabled:opacity-50">
+                            {saving && <Loader2 size={12} className="animate-spin" />}
+                            {saving ? "กำลังบันทึก..." : "บันทึก"}
                           </button>
-                          <button type="button" onClick={() => setEditId(null)} className="rounded-lg border border-gray-200 dark:border-white/10 px-3 py-1.5 text-xs text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8">
+                          <button type="button" onClick={() => setEditId(null)} disabled={saving} className="rounded-lg border border-gray-200 dark:border-white/10 px-3 py-1.5 text-xs text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8">
                             ยกเลิก
                           </button>
                         </div>
@@ -1171,10 +1239,10 @@ export function TireStockPage({ branch, branchLabel }: { branch: string; branchL
                       <td className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">{t.warrantyUntil || "—"}</td>
                       <td className="px-3 py-2 whitespace-nowrap">
                         <div className="flex items-center gap-2">
-                          <button onClick={() => startEdit(t)} className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
+                          <button type="button" onClick={() => startEdit(t)} title="แก้ไข" aria-label={`แก้ไข Serial No ${t.serialNo}`} className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
                             <Pencil size={13} />
                           </button>
-                          <button onClick={() => handleDelete(t)} className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors">
+                          <button type="button" onClick={() => handleDelete(t)} title="ลบ" aria-label={`ลบ Serial No ${t.serialNo}`} className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors">
                             <Trash2 size={13} />
                           </button>
                         </div>

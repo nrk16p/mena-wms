@@ -3,11 +3,11 @@
 import { useState, useEffect, useCallback } from "react"
 import { useSession } from "next-auth/react"
 import { useRouter } from "next/navigation"
-import { CheckCircle, XCircle, Clock, ChevronDown, ChevronUp, AlertTriangle, Layers, ChevronRight } from "lucide-react"
+import { CheckCircle, XCircle, Clock, ChevronDown, ChevronUp, AlertTriangle, Layers, ChevronRight, Loader2, RefreshCw } from "lucide-react"
 import Link from "next/link"
 import { isManagerOrAbove } from "@/lib/roles"
 import { ImageThumbs } from "@/components/image-thumbs"
-import { swalRejectInput, swalToast } from "@/lib/swal"
+import { swalRejectInput, swalToast, swalError } from "@/lib/swal"
 import { type CodeLabels, labelOf, codeWithLabel, l2Label, l3Label } from "@/lib/code-labels"
 import type { SkuImage } from "@/lib/media"
 
@@ -70,9 +70,20 @@ function toArr(v: string | string[] | undefined): string[] {
 
 function fmtDateTime(v?: string) {
   if (!v) return "—"
-  return new Date(v).toLocaleDateString("th-TH", {
+  const d = new Date(v)
+  if (isNaN(d.getTime())) return "—"
+  return d.toLocaleString("th-TH", {
     day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+    timeZone: "Asia/Bangkok",
   })
+}
+
+// ดึงข้อความ error จาก API (ถ้ามี) — ไม่มีก็ใช้ข้อความสำรอง
+async function apiError(res: Response, fallback: string) {
+  if (res.status === 403) return "คุณไม่มีสิทธิ์อนุมัติ/ปฏิเสธ SKU"
+  if (res.status === 404) return "ไม่พบ SKU นี้แล้ว อาจถูกลบไปก่อน"
+  const data = await res.json().catch(() => null) as { error?: string } | null
+  return data?.error || fallback
 }
 
 /* ── ช่องข้อมูลหนึ่งช่อง — แสดงทุกช่องเสมอ ว่างก็ขึ้น "—" ── */
@@ -91,20 +102,30 @@ function SimilarSkus({ row, labels }: { row: SkuRow; labels: CodeLabels }) {
   const [open, setOpen]       = useState(false)
   const [loading, setLoading] = useState(false)
   const [items, setItems]     = useState<SimilarRow[] | null>(null)
+  const [error, setError]     = useState(false)
 
   async function load() {
+    if (loading) return
     if (items !== null) { setOpen((o) => !o); return }
     setLoading(true)
+    setError(false)
     setOpen(true)
     const params = new URLSearchParams({
       wh: row.คลังสินค้า, type: row.ประเภทค่าใช้จ่าย,
       l1: row.ระบบ_L1, l2: row.ชุดประกอบ_L2, l3: row.ชิ้นส่วน_L3,
       status: "approved", limit: "50",
     })
-    const res  = await fetch(`/api/sku?${params}`)
-    const data = await res.json()
-    setItems(data.items ?? [])
-    setLoading(false)
+    try {
+      const res = await fetch(`/api/sku?${params}`)
+      if (!res.ok) throw new Error(String(res.status))
+      const data = await res.json()
+      setItems(data.items ?? [])
+    } catch {
+      setError(true)
+      setOpen(false)
+    } finally {
+      setLoading(false)
+    }
   }
 
   const count = items?.length ?? null
@@ -140,12 +161,16 @@ function SimilarSkus({ row, labels }: { row: SkuRow; labels: CodeLabels }) {
         )}
         {loading ? <span className="ml-1 opacity-50">โหลด...</span> : open ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
       </button>
+      {error && (
+        <p className="mt-1.5 text-xs text-red-500">โหลดรายการในหมวดนี้ไม่ได้ ลองกดใหม่อีกครั้ง</p>
+      )}
 
       {open && items !== null && (
         <div className="mt-2 rounded-lg border border-gray-100 dark:border-white/8 overflow-hidden">
           {items.length === 0 ? (
             <p className="px-3 py-2.5 text-xs text-gray-400 text-center">ไม่มีรายการซ้ำในหมวดนี้</p>
           ) : (
+            <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="bg-gray-50 dark:bg-white/3 border-b border-gray-100 dark:border-white/5">
@@ -167,12 +192,13 @@ function SimilarSkus({ row, labels }: { row: SkuRow; labels: CodeLabels }) {
                       <span className="rounded px-1.5 py-0.5 bg-gray-100 dark:bg-white/8 text-gray-600 dark:text-gray-300 font-medium">{r.Grade || "—"}</span>
                     </td>
                     <td className="px-3 py-2 text-right text-gray-900 dark:text-white whitespace-nowrap">
-                      {r.ราคาต่อหน่วย > 0 ? `${r.ราคาต่อหน่วย.toLocaleString()} บ.` : "—"}
+                      {r.ราคาต่อหน่วย > 0 ? `${r.ราคาต่อหน่วย.toLocaleString("th-TH")} บ.` : "—"}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       )}
@@ -187,6 +213,8 @@ export default function PendingPage() {
   const [items, setItems]     = useState<SkuRow[]>([])
   const [labels, setLabels]   = useState<CodeLabels>({})
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [total, setTotal]     = useState(0)
   const [acting, setActing]   = useState<string | null>(null)
 
   // admin หรือผู้จัดการขึ้นไป (ดูจากตำแหน่ง) — API approve เช็กกติกาเดียวกันอีกชั้น
@@ -199,12 +227,22 @@ export default function PendingPage() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    const res  = await fetch("/api/sku?status=pending&limit=200")
-    const data = await res.json()
-    setItems(data.items ?? [])
-    setLoading(false)
+    setLoadError(false)
+    try {
+      const res = await fetch("/api/sku?status=pending&limit=200")
+      if (!res.ok) throw new Error(String(res.status))
+      const data = await res.json()
+      const list: SkuRow[] = data.items ?? []
+      setItems(list)
+      setTotal(typeof data.total === "number" ? data.total : list.length)
+    } catch {
+      setLoadError(true)
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดรายการตอนเปิดหน้า (ดึงข้อมูล ไม่ใช่ derived state)
   useEffect(() => { if (isAdmin) load() }, [isAdmin, load])
 
   // ชื่อเต็มของทุกชุดรหัส — เรียกครั้งเดียว
@@ -213,26 +251,46 @@ export default function PendingPage() {
     fetch("/api/codes/labels").then((r) => r.json()).then(setLabels).catch(() => {})
   }, [isAdmin])
 
+  // เอาใบที่ทำเสร็จออกจากหน้าเลย ไม่ต้องโหลดใหม่ทั้งหน้า (หน้าจะไม่เด้งกลับขึ้นบน)
+  function removeDone(sku: string) {
+    setItems((prev) => prev.filter((r) => r.SKU !== sku))
+    setTotal((t) => Math.max(0, t - 1))
+  }
+
   async function approve(sku: string) {
+    if (acting) return
     setActing(sku)
-    await fetch(`/api/sku/${sku}/approve`, { method: "PUT" })
-    setActing(null)
-    swalToast("success", "อนุมัติ SKU สำเร็จ")
-    load()
+    try {
+      const res = await fetch(`/api/sku/${encodeURIComponent(sku)}/approve`, { method: "PUT" })
+      if (!res.ok) { swalError(await apiError(res, "อนุมัติไม่สำเร็จ ลองใหม่อีกครั้ง")); return }
+      swalToast("success", "อนุมัติ SKU สำเร็จ")
+      removeDone(sku)
+    } catch {
+      swalError("ต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง")
+    } finally {
+      setActing(null)
+    }
   }
 
   async function handleReject(sku: string) {
+    if (acting) return
     const result = await swalRejectInput(sku)
     if (!result.isConfirmed) return
     setActing(sku)
-    await fetch(`/api/sku/${sku}/approve`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason: result.value ?? "" }),
-    })
-    setActing(null)
-    swalToast("info", "ปฏิเสธ SKU แล้ว")
-    load()
+    try {
+      const res = await fetch(`/api/sku/${encodeURIComponent(sku)}/approve`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: result.value ?? "" }),
+      })
+      if (!res.ok) { swalError(await apiError(res, "ปฏิเสธไม่สำเร็จ ลองใหม่อีกครั้ง")); return }
+      swalToast("info", "ปฏิเสธ SKU แล้ว")
+      removeDone(sku)
+    } catch {
+      swalError("ต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง")
+    } finally {
+      setActing(null)
+    }
   }
 
   if (status === "loading" || (status === "authenticated" && !isAdmin)) {
@@ -246,16 +304,33 @@ export default function PendingPage() {
           <Clock size={20} className="text-amber-500" />
           รออนุมัติ SKU
         </h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">{items.length} รายการรอการอนุมัติ</p>
+        <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
+          {loading ? "กำลังโหลด..." : loadError ? "โหลดรายการไม่ได้" : `รออนุมัติ ${total.toLocaleString("th-TH")} รายการ`}
+          {!loading && !loadError && total > items.length && (
+            <span className="ml-1 text-xs text-gray-400">(แสดง {items.length.toLocaleString("th-TH")} รายการแรก เคลียร์ชุดนี้แล้วรีเฟรชหน้าเพื่อดูที่เหลือ)</span>
+          )}
+        </p>
       </div>
 
       {loading ? (
-        <div className="text-sm text-gray-400">กำลังโหลด...</div>
+        <div className="flex items-center gap-2 text-sm text-gray-400"><Loader2 size={14} className="animate-spin" /> กำลังโหลด...</div>
+      ) : loadError ? (
+        <div className="rounded-xl border border-red-200 dark:border-red-800/40 bg-red-50 dark:bg-red-950/20 px-6 py-10 text-center">
+          <AlertTriangle size={32} className="mx-auto mb-3 text-red-400" />
+          <p className="text-sm font-medium text-red-700 dark:text-red-300">โหลดรายการรออนุมัติไม่ได้</p>
+          <button
+            type="button"
+            onClick={load}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-800/50 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/40"
+          >
+            <RefreshCw size={12} /> ลองอีกครั้ง
+          </button>
+        </div>
       ) : items.length === 0 ? (
         <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] px-6 py-16 text-center">
           <CheckCircle size={40} className="mx-auto mb-3 text-green-400" />
           <p className="text-sm font-medium text-gray-600 dark:text-gray-300">ไม่มีรายการรออนุมัติ</p>
-          <p className="text-xs text-gray-400 dark:text-gray-600 mt-1">SKU ทุกรายการได้รับการอนุมัติแล้ว</p>
+          <p className="text-xs text-gray-400 dark:text-gray-600 mt-1">ตอนนี้ไม่มีคำขอ SKU ค้างอยู่</p>
         </div>
       ) : (
         <div className="space-y-4">
@@ -321,7 +396,7 @@ export default function PendingPage() {
 
                 {/* Body */}
                 <div className="px-5 py-4">
-                  <div className="flex items-start gap-4">
+                  <div className="flex flex-col sm:flex-row sm:items-start gap-4">
                     {/* Left: all details */}
                     <div className="flex-1 min-w-0 space-y-3">
                       {/* Name */}
@@ -331,7 +406,7 @@ export default function PendingPage() {
                       </div>
 
                       {/* ทุกฟิลด์ — แสดงเสมอ ว่างก็ขึ้นขีด */}
-                      <div className="grid grid-cols-2 gap-x-8 gap-y-1.5 text-sm">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 text-sm">
                         <Field label="เบอร์อะไหล่">
                           {row.เบอร์อะไหล่ && row.เบอร์อะไหล่ !== "-"
                             ? <span className="font-mono font-medium">{row.เบอร์อะไหล่}</span>
@@ -352,7 +427,7 @@ export default function PendingPage() {
                           {noPrice
                             ? <span className="text-gray-400 dark:text-gray-500">ไม่กำหนดราคา ({row.ประเภทค่าใช้จ่าย})</span>
                             : row.ราคาต่อหน่วย > 0
-                              ? <span className="font-medium">{row.ราคาต่อหน่วย.toLocaleString()} บาท</span>
+                              ? <span className="font-medium">{row.ราคาต่อหน่วย.toLocaleString("th-TH")} บาท</span>
                               : dash}
                         </Field>
                         <Field label="หน่วย">
@@ -426,25 +501,27 @@ export default function PendingPage() {
                     </div>
 
                     {/* Right: action buttons */}
-                    <div className="flex flex-col gap-2 shrink-0 pt-1">
+                    <div className="flex flex-row sm:flex-col gap-2 shrink-0 pt-1">
                       <button
+                        type="button"
                         onClick={() => approve(row.SKU)}
-                        disabled={acting === row.SKU}
-                        className="flex items-center gap-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white px-4 py-2 text-xs font-semibold transition-colors disabled:opacity-50"
+                        disabled={acting !== null}
+                        className="flex items-center gap-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white px-4 py-2 text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        <CheckCircle size={13} />
+                        {acting === row.SKU ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle size={13} />}
                         อนุมัติ
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleReject(row.SKU)}
-                        disabled={acting === row.SKU}
-                        className="flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-800/50 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 px-4 py-2 text-xs font-semibold transition-colors disabled:opacity-50"
+                        disabled={acting !== null}
+                        className="flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-800/50 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 px-4 py-2 text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <XCircle size={13} />
                         ปฏิเสธ
                       </button>
                       <Link
-                        href={`/sku/${row.SKU}`}
+                        href={`/sku/${encodeURIComponent(row.SKU)}`}
                         className="flex items-center justify-center gap-1.5 rounded-lg border border-gray-200 dark:border-white/10 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5 px-4 py-2 text-xs font-medium transition-colors"
                       >
                         แก้ไข

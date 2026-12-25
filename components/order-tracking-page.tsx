@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { useSession } from "next-auth/react"
 import { motion, AnimatePresence } from "motion/react"
-import { Search, Plus, Pencil, Trash2, X, Check, ClipboardList, UserCheck, RefreshCw, PackageCheck, History, MessageSquare, Send, CornerDownRight, ChevronDown } from "lucide-react"
+import { Search, Plus, Pencil, Trash2, X, Check, ClipboardList, UserCheck, RefreshCw, PackageCheck, History, MessageSquare, Send, CornerDownRight, ChevronDown, Loader2 } from "lucide-react"
 import { swalDeleteConfirm, swalConfirm, swalToast, swalError } from "@/lib/swal"
 import { ImageUpload } from "@/components/image-upload"
 import { ImageGallery, type GalleryImage } from "@/components/image-gallery"
@@ -111,6 +111,9 @@ export function OrderTrackingPage() {
   const [replyTo, setReplyTo]       = useState<string | null>(null)
   const [replyText, setReplyText]   = useState("")
   const [posting, setPosting]       = useState(false)
+  const [cmtError, setCmtError]     = useState("")
+  // เรื่องที่กำลังรับเรื่อง/ปิดงาน/ลบ — กันกดซ้ำระหว่างรอ
+  const [busyId, setBusyId]         = useState<string | null>(null)
   const [showLog, setShowLog]       = useState(false)  // timeline ย่อไว้ก่อน
 
   // แถวที่กางอ่านรายละเอียดเต็ม (accordion — เปิดพร้อมกันได้หลายแถว)
@@ -124,25 +127,30 @@ export function OrderTrackingPage() {
       return next
     })
 
+  // กันผลค้นหาเก่ามาทับผลใหม่ (พิมพ์เร็ว ๆ แล้ว response กลับมาไม่ตามลำดับ)
+  const loadSeq = useRef(0)
+  // กรองสถานะฝั่งหน้าเว็บ — ตัวเลขบน chip สถานะทุกอันจึงยังถูกต้องตอนกดกรอง
   const load = useCallback(async (): Promise<OrderTracking[]> => {
+    const seq = ++loadSeq.current
     setLoading(true)
     try {
       const p = new URLSearchParams()
       if (q)       p.set("q", q)
-      if (fStatus) p.set("status", fStatus)
       if (fDept)   p.set("dept", fDept)
+      p.set("limit", "2000")
       const res  = await fetch(`/api/order-tracking?${p.toString()}`)
-      const data = await res.json()
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.error || "โหลดข้อมูลไม่สำเร็จ")
       const list = Array.isArray(data) ? data : []
-      setRows(list)
+      if (seq === loadSeq.current) setRows(list)
       return list
-    } catch {
-      swalError("โหลดข้อมูลไม่สำเร็จ")
+    } catch (e) {
+      if (seq === loadSeq.current) swalError(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ")
       return []
     } finally {
-      setLoading(false)
+      if (seq === loadSeq.current) setLoading(false)
     }
-  }, [q, fStatus, fDept])
+  }, [q, fDept])
 
   useEffect(() => {
     const t = setTimeout(load, 250)
@@ -158,7 +166,8 @@ export function OrderTrackingPage() {
 
   // ค้นเลข PR (debounce) — เฉพาะตอนพิมพ์ในฟอร์ม
   useEffect(() => {
-    if (!open || !form.prCode.trim() || form.prCode.trim().length < 2) { setPrHits([]); return }
+    // เลขสั้นกว่า 2 ตัวไม่ค้น — dropdown ซ่อนเองตอน render (ไม่ setState ตรง ๆ ใน effect)
+    if (!open || form.prCode.trim().length < 2) return
     const t = setTimeout(async () => {
       try {
         const res = await fetch(`/api/order-tracking/pr-lookup?q=${encodeURIComponent(form.prCode.trim())}`)
@@ -171,16 +180,21 @@ export function OrderTrackingPage() {
 
   // ดึง snapshot preview เมื่อเลือก/พิมพ์เลขเต็ม
   // fillTitle: เติม "เรื่องที่ขอ" จากเหตุผลในการขอของ PR (ใช้ตอนเลือกจาก dropdown)
+  // นับรอบไว้ — กดเลือก PR จาก dropdown จะมี blur ของเลขที่พิมพ์ค้างยิงไปก่อน ให้ผลล่าสุดชนะเสมอ
+  const previewSeq = useRef(0)
   async function previewPr(code: string, fillTitle = false) {
+    const seq = ++previewSeq.current
     if (!code.trim()) { setPrPreview(null); return }
     try {
       const res = await fetch(`/api/order-tracking/pr-lookup?code=${encodeURIComponent(code.trim())}`)
+      if (!res.ok) throw new Error()
       const d   = await res.json()
+      if (seq !== previewSeq.current) return
       setPrPreview(d?.found ? { snapshot: d.snapshot, autoStatus: d.autoStatus } : "notfound")
       if (fillTitle && d?.found && d.snapshot?.note) {
         setForm((f) => ({ ...f, title: d.snapshot.note }))
       }
-    } catch { setPrPreview(null) }
+    } catch { if (seq === previewSeq.current) setPrPreview(null) }
   }
 
   // ปิด dropdown เมื่อคลิกนอกกล่อง
@@ -195,26 +209,27 @@ export function OrderTrackingPage() {
   }, [])
 
   async function loadComments(id: string) {
-    setCmtLoading(true)
+    setCmtLoading(true); setCmtError("")
     try {
       const res  = await fetch(`/api/order-tracking/${id}/comment`)
-      const data = await res.json()
+      const data = await res.json().catch(() => null)
+      if (!res.ok) { setComments([]); setCmtError(data?.error || "โหลดความคิดเห็นไม่สำเร็จ"); return }
       setComments(Array.isArray(data) ? data : [])
-    } catch { setComments([]) } finally { setCmtLoading(false) }
+    } catch { setComments([]); setCmtError("โหลดความคิดเห็นไม่สำเร็จ") } finally { setCmtLoading(false) }
   }
   async function postComment(text: string, parentId: string | null) {
-    if (!editId || !text.trim()) return
+    if (!editId || !text.trim() || posting) return
     setPosting(true)
     try {
       const res = await fetch(`/api/order-tracking/${editId}/comment`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: text.trim(), parentId }),
       })
-      if (!res.ok) throw new Error()
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || "ส่งความคิดเห็นไม่สำเร็จ") }
       await loadComments(editId)
       setCmtText(""); setReplyText(""); setReplyTo(null)
-    } catch {
-      swalError("ส่งความคิดเห็นไม่สำเร็จ")
+    } catch (e) {
+      swalError(e instanceof Error ? e.message : "ส่งความคิดเห็นไม่สำเร็จ")
     } finally {
       setPosting(false)
     }
@@ -241,6 +256,7 @@ export function OrderTrackingPage() {
   }
 
   async function save() {
+    if (saving) return
     if (!form.title.trim()) { swalError("กรุณาระบุเรื่องที่ขอ"); return }
     setSaving(true)
     try {
@@ -268,12 +284,14 @@ export function OrderTrackingPage() {
 
   // จัดซื้อกดรับเรื่อง — ระบบจดชื่อผู้กดจาก session
   async function accept(r: OrderTracking) {
+    if (busyId) return
     // ยืนยันตัวตนก่อนรับเรื่อง — ปุ่มนี้สำหรับทีมจัดซื้อเท่านั้น
     const ok = await swalConfirm(
       "คุณเป็นแผนกจัดซื้อใช่หรือไม่?",
-      `การรับเรื่อง "${r.title}" สำหรับทีมจัดซื้อเท่านั้น — กดยืนยันแล้วระบบจะบันทึกชื่อคุณ (${session?.user?.name || session?.user?.email || ""}) เป็นผู้รับผิดชอบ`
+      `การรับเรื่อง "${r.title}" สำหรับทีมจัดซื้อเท่านั้น — กดยืนยันแล้วชื่อคุณ (${session?.user?.name || session?.user?.email || ""}) จะขึ้นเป็นผู้รับผิดชอบ`
     )
     if (!ok.isConfirmed) return
+    setBusyId(r._id)
     try {
       const res = await fetch(`/api/order-tracking/${r._id}`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
@@ -287,13 +305,17 @@ export function OrderTrackingPage() {
       if (fresh && editId === r._id) setCurrent(fresh)
     } catch (e) {
       swalError(e instanceof Error ? e.message : "รับเรื่องไม่สำเร็จ")
+    } finally {
+      setBusyId(null)
     }
   }
 
   // ปิดงาน manual (เรื่องที่ไม่มี PR / จบเอง)
   async function closeJob(r: OrderTracking) {
-    const ok = await swalConfirm("ปิดงานเรื่องนี้?", r.prCode ? `PR ${r.prCode}` : "เรื่องนี้ไม่มีเลข PR — ปิดแบบ manual")
+    if (busyId) return
+    const ok = await swalConfirm("ปิดงานเรื่องนี้?", (r.prCode ? `PR ${r.prCode}` : "เรื่องนี้ไม่มีเลข PR — ปิดแบบ manual") + " · ถ้าแก้ข้อมูลในฟอร์มไว้ ให้กดบันทึกก่อน")
     if (!ok.isConfirmed) return
+    setBusyId(r._id)
     try {
       const res = await fetch(`/api/order-tracking/${r._id}`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
@@ -305,25 +327,34 @@ export function OrderTrackingPage() {
       load()
     } catch (e) {
       swalError(e instanceof Error ? e.message : "ปิดงานไม่สำเร็จ")
+    } finally {
+      setBusyId(null)
     }
   }
 
   async function remove(r: OrderTracking) {
+    if (busyId) return
     const ok = await swalDeleteConfirm(`ลบเรื่อง "${r.title}"?`)
     if (!ok.isConfirmed) return
+    setBusyId(r._id)
     try {
       const res = await fetch(`/api/order-tracking/${r._id}`, { method: "DELETE" })
-      if (!res.ok) throw new Error()
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || "ลบไม่สำเร็จ") }
       swalToast("success", "ลบแล้ว")
       setOpen(false)
       load()
-    } catch {
-      swalError("ลบไม่สำเร็จ")
+    } catch (e) {
+      swalError(e instanceof Error ? e.message : "ลบไม่สำเร็จ")
+    } finally {
+      setBusyId(null)
     }
   }
 
   const counts: Record<string, number> = {}
   for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1
+  // แถวที่แสดงตาม chip สถานะที่เลือก (counts นับจากทุกแถว)
+  const shown = fStatus ? rows.filter((r) => r.status === fStatus) : rows
+  const filtered = !!(q || fStatus || fDept)
 
   // ปิดงานแล้ว → ฟอร์ม read-only (เหลือแค่ความคิดเห็น)
   const isClosed = !!current && current.status === OT_DONE_STATUS
@@ -361,18 +392,19 @@ export function OrderTrackingPage() {
       <div className="mb-3 flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา เรื่อง / PR / ผู้ขอ / ผู้รับผิดชอบ" className={inputCls + " pl-9"} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="ค้นหา" placeholder="ค้นหา เรื่อง / PR / ผู้ขอ / ผู้รับผิดชอบ" className={inputCls + " pl-9"} />
         </div>
         <div ref={fDeptBoxRef} className="relative sm:w-[240px]">
           <input
             value={fDept}
             onChange={(e) => { setFDept(e.target.value); setFDeptOpen(true) }}
             onFocus={() => setFDeptOpen(true)}
+            aria-label="กรองแผนกผู้ขอ"
             placeholder={scope.all ? "🏢 ทุกแผนก — พิมพ์เพื่อค้นหา" : "🏢 แผนกของคุณ — พิมพ์เพื่อค้นหา"}
             className={inputCls + (fDept ? " border-[#1B8C4B]" : "")}
           />
           {fDept && (
-            <button onClick={() => { setFDept(""); setFDeptOpen(false) }} title="ล้างตัวกรองแผนก" className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:text-gray-600">
+            <button onClick={() => { setFDept(""); setFDeptOpen(false) }} title="ล้างตัวกรองแผนก" aria-label="ล้างตัวกรองแผนก" className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:text-gray-600">
               <X size={14} />
             </button>
           )}
@@ -432,16 +464,16 @@ export function OrderTrackingPage() {
           </div>
           {loading && rows.length === 0 ? (
             <div className="px-4 py-12 text-center text-sm text-gray-400">กำลังโหลด...</div>
-          ) : rows.length === 0 ? (
+          ) : shown.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 px-4 py-16 text-center">
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#F0FDF4] dark:bg-[#1B8C4B]/10 text-[#1B8C4B]"><ClipboardList size={22} /></div>
               <div>
-                <p className="text-sm font-semibold text-[#14271C] dark:text-white">{q || fStatus ? "ไม่พบเรื่องตามตัวกรอง" : "ยังไม่มีเรื่องติดตาม"}</p>
-                <p className="mt-0.5 text-xs text-[#9AA8A0]">{q || fStatus ? "ลองปรับคำค้นหรือล้างตัวกรอง" : "เปิดเรื่องแรกได้เลย — มีหรือไม่มีเลข PR ก็ได้"}</p>
+                <p className="text-sm font-semibold text-[#14271C] dark:text-white">{filtered ? "ไม่พบเรื่องตามตัวกรอง" : "ยังไม่มีเรื่องติดตาม"}</p>
+                <p className="mt-0.5 text-xs text-[#9AA8A0]">{filtered ? "ลองปรับคำค้นหรือล้างตัวกรอง" : "เปิดเรื่องแรกได้เลย — มีหรือไม่มีเลข PR ก็ได้"}</p>
               </div>
               <button onClick={openAdd} className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0F6A3C]"><Plus size={15} /> เปิดเรื่องใหม่</button>
             </div>
-          ) : rows.map((r) => {
+          ) : shown.map((r) => {
             const sm   = otStatusMeta(r.status)
             const days = ageDays(r.createdAt)
             const snap = r.prSnapshot
@@ -505,9 +537,10 @@ export function OrderTrackingPage() {
                     // เฉพาะจัดซื้อ/ผู้บริหาร/admin เท่านั้น (แผนกอื่นเห็นเป็นข้อความ)
                     <button
                       onClick={() => accept(r)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#eab308] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#ca9a04]"
+                      disabled={busyId === r._id}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#eab308] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#ca9a04] disabled:opacity-60"
                     >
-                      <UserCheck size={12} /> รับเรื่อง
+                      {busyId === r._id ? <Loader2 size={12} className="animate-spin" /> : <UserCheck size={12} />} รับเรื่อง
                     </button>
                   ) : (
                     <span className="text-[10.5px] text-[#9AA8A0]">ยังไม่มีผู้รับเรื่อง</span>
@@ -529,8 +562,8 @@ export function OrderTrackingPage() {
                   {r.status === OT_DONE_STATUS && r.closedAt && <div className="mt-1 text-[10.5px] text-[#1B8C4B]">🏁 {fmtDateShort(r.closedAt)}</div>}
                 </div>
                 <div className="grid grid-cols-2 justify-items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                  <button onClick={() => openEdit(r)} title="แก้ไข" className="flex h-[26px] w-[26px] items-center justify-center rounded-md bg-[#F6FAF7] dark:bg-white/5 text-gray-500 transition hover:bg-[#1B8C4B]/10 hover:text-[#1B8C4B]"><Pencil size={14} /></button>
-                  <button onClick={() => remove(r)} title="ลบ" className="flex h-[26px] w-[26px] items-center justify-center rounded-md bg-[#F6FAF7] dark:bg-white/5 text-gray-500 transition hover:bg-[#DC2626]/10 hover:text-[#DC2626]"><Trash2 size={14} /></button>
+                  <button onClick={() => openEdit(r)} title="แก้ไข" aria-label="แก้ไข" className="flex h-[26px] w-[26px] items-center justify-center rounded-md bg-[#F6FAF7] dark:bg-white/5 text-gray-500 transition hover:bg-[#1B8C4B]/10 hover:text-[#1B8C4B]"><Pencil size={14} /></button>
+                  <button onClick={() => remove(r)} disabled={busyId === r._id} title="ลบ" aria-label="ลบ" className="flex h-[26px] w-[26px] items-center justify-center rounded-md bg-[#F6FAF7] dark:bg-white/5 text-gray-500 transition hover:bg-[#DC2626]/10 hover:text-[#DC2626] disabled:opacity-50"><Trash2 size={14} /></button>
                 </div>
               </div>
 
@@ -614,13 +647,13 @@ export function OrderTrackingPage() {
       <div className="space-y-2.5 md:hidden">
         {loading && rows.length === 0 ? (
           <div className="rounded-[16px] border border-[#EEF2F0] dark:border-white/8 bg-white dark:bg-[#151a10] px-4 py-12 text-center text-sm text-gray-400">กำลังโหลด...</div>
-        ) : rows.length === 0 ? (
+        ) : shown.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-[16px] border border-[#EEF2F0] dark:border-white/8 bg-white dark:bg-[#151a10] px-4 py-14 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#F0FDF4] dark:bg-[#1B8C4B]/10 text-[#1B8C4B]"><ClipboardList size={22} /></div>
-            <p className="text-sm font-semibold text-[#14271C] dark:text-white">{q || fStatus || fDept ? "ไม่พบเรื่องตามตัวกรอง" : "ยังไม่มีเรื่องติดตาม"}</p>
+            <p className="text-sm font-semibold text-[#14271C] dark:text-white">{filtered ? "ไม่พบเรื่องตามตัวกรอง" : "ยังไม่มีเรื่องติดตาม"}</p>
             <button onClick={openAdd} className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-4 py-2 text-sm font-semibold text-white"><Plus size={15} /> เปิดเรื่องใหม่</button>
           </div>
-        ) : rows.map((r) => {
+        ) : shown.map((r) => {
           const sm   = otStatusMeta(r.status)
           const days = ageDays(r.createdAt)
           const snap = r.prSnapshot
@@ -660,8 +693,8 @@ export function OrderTrackingPage() {
                 {r.acceptedBy ? (
                   <span className="min-w-0 truncate text-[11px] text-[#5B7568] dark:text-gray-400">🛒 {r.acceptedBy}{r.estimatedDone ? ` · 🎯 ${fmtDateShort(r.estimatedDone)}` : ""}</span>
                 ) : r.status !== OT_DONE_STATUS && scope.all ? (
-                  <button onClick={() => accept(r)} className="inline-flex items-center gap-1 rounded-lg bg-[#eab308] px-3 py-2 text-[12px] font-semibold text-white">
-                    <UserCheck size={13} /> รับเรื่อง
+                  <button onClick={() => accept(r)} disabled={busyId === r._id} className="inline-flex items-center gap-1 rounded-lg bg-[#eab308] px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-60">
+                    {busyId === r._id ? <Loader2 size={13} className="animate-spin" /> : <UserCheck size={13} />} รับเรื่อง
                   </button>
                 ) : r.status !== OT_DONE_STATUS ? (
                   <span className="min-w-0 truncate text-[11px] text-[#9AA8A0]">ยังไม่มีผู้รับเรื่อง</span>
@@ -694,7 +727,7 @@ export function OrderTrackingPage() {
               <h2 className="text-[17px] font-semibold text-[#14271C] dark:text-white" style={{ fontFamily: "'Mitr', sans-serif" }}>
                 {editId ? "แก้ไขเรื่องติดตาม" : "เปิดเรื่องใหม่"}
               </h2>
-              <button onClick={() => setOpen(false)} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5"><X size={18} /></button>
+              <button onClick={() => setOpen(false)} aria-label="ปิดหน้าต่าง" title="ปิด" className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5"><X size={18} /></button>
             </div>
 
             {/* Stepper — เห็น flow ทั้งเส้น: อยู่ขั้นไหน ใครรับ ขั้นไหนระบบเดินให้เอง */}
@@ -714,7 +747,7 @@ export function OrderTrackingPage() {
                   placeholder="เช่น PR2026..."
                   className={inputCls + " font-mono"}
                 />
-                {prOpen && prHits.length > 0 && (
+                {prOpen && prHits.length > 0 && form.prCode.trim().length >= 2 && (
                   <div className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-[#E2E8E4] dark:border-white/10 bg-white dark:bg-[#0f1117] shadow-lg">
                     {prHits.map((h) => (
                       <button
@@ -809,7 +842,7 @@ export function OrderTrackingPage() {
               </div>
 
               {/* ลิงก์แนบ — 1 บรรทัดต่อ 1 ลิงก์ */}
-              <div>
+              <div className={roCls}>
                 <label className={labelCls}>🔗 ลิงก์แนบ <span className="text-[10px] font-normal text-gray-400">(1 บรรทัดต่อ 1 ลิงก์ — เช่น ลิงก์สินค้า, ใบเสนอราคาออนไลน์, เอกสาร)</span></label>
                 <textarea value={form.linksText} onChange={(e) => setForm({ ...form, linksText: e.target.value })} rows={2} className={inputCls} placeholder={"https://example.com/quotation\nhttps://shopee.co.th/..."} />
               </div>
@@ -881,6 +914,8 @@ export function OrderTrackingPage() {
                   <div className="max-h-56 space-y-3 overflow-y-auto pr-1">
                     {cmtLoading ? (
                       <p className="py-3 text-center text-xs text-gray-400">กำลังโหลด...</p>
+                    ) : cmtError ? (
+                      <p className="py-3 text-center text-xs text-[#B07D12]">⚠ {cmtError}</p>
                     ) : comments.filter((c) => !c.parentId).length === 0 ? (
                       <p className="py-3 text-center text-xs text-gray-400">ยังไม่มีความคิดเห็น — เริ่มเขียนได้เลย</p>
                     ) : (
@@ -895,8 +930,8 @@ export function OrderTrackingPage() {
                           {replyTo === c._id ? (
                             <div className="ml-4 mt-2 flex items-center gap-2 pl-3">
                               <input autoFocus value={replyText} onChange={(e) => setReplyText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); postComment(replyText, c._id) } }} placeholder="ตอบกลับ..." className="flex-1 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0f1117] px-2.5 py-1.5 text-sm focus:border-[#1B8C4B] focus:outline-none" />
-                              <button type="button" onClick={() => postComment(replyText, c._id)} disabled={posting || !replyText.trim()} className="rounded-lg bg-[#1B8C4B] p-1.5 text-white hover:bg-[#0F6A3C] disabled:opacity-50"><Send size={14} /></button>
-                              <button type="button" onClick={() => { setReplyTo(null); setReplyText("") }} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5"><X size={14} /></button>
+                              <button type="button" onClick={() => postComment(replyText, c._id)} disabled={posting || !replyText.trim()} aria-label="ส่งคำตอบ" title="ส่ง" className="rounded-lg bg-[#1B8C4B] p-1.5 text-white hover:bg-[#0F6A3C] disabled:opacity-50">{posting ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}</button>
+                              <button type="button" onClick={() => { setReplyTo(null); setReplyText("") }} aria-label="ยกเลิกการตอบ" title="ยกเลิก" className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5"><X size={14} /></button>
                             </div>
                           ) : (
                             <button type="button" onClick={() => { setReplyTo(c._id); setReplyText("") }} className="ml-4 mt-1 inline-flex items-center gap-1 pl-3 text-[11px] font-medium text-[#1B8C4B] hover:underline">
@@ -909,8 +944,8 @@ export function OrderTrackingPage() {
                   </div>
 
                   <div className="mt-3 flex items-center gap-2">
-                    <input value={cmtText} onChange={(e) => setCmtText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); postComment(cmtText, null) } }} placeholder="เขียนความคิดเห็น / โน้ตล่าสุด..." className={inputCls} />
-                    <button type="button" onClick={() => postComment(cmtText, null)} disabled={posting || !cmtText.trim()} className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#1B8C4B] px-3 py-2 text-sm font-medium text-white hover:bg-[#0F6A3C] disabled:opacity-50"><Send size={15} /> ส่ง</button>
+                    <input value={cmtText} onChange={(e) => setCmtText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); postComment(cmtText, null) } }} aria-label="เขียนความคิดเห็น" placeholder="เขียนความคิดเห็น / โน้ตล่าสุด..." className={inputCls} />
+                    <button type="button" onClick={() => postComment(cmtText, null)} disabled={posting || !cmtText.trim()} className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#1B8C4B] px-3 py-2 text-sm font-medium text-white hover:bg-[#0F6A3C] disabled:opacity-50">{posting ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />} ส่ง</button>
                   </div>
                 </div>
               )}
@@ -920,8 +955,8 @@ export function OrderTrackingPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF2F0] dark:border-white/8 px-4 py-3.5 sm:px-5 sm:py-4">
               <div className="flex items-center gap-2">
                 {current && !isClosed && (
-                  <button onClick={() => closeJob(current)} className="inline-flex items-center gap-1.5 rounded-lg border border-[#1B8C4B]/40 px-3.5 py-2 text-sm font-medium text-[#1B8C4B] hover:bg-[#F0FDF4] dark:hover:bg-white/5">
-                    <PackageCheck size={15} /> ปิดงาน
+                  <button onClick={() => closeJob(current)} disabled={saving || busyId === current._id} className="inline-flex items-center gap-1.5 rounded-lg border border-[#1B8C4B]/40 px-3.5 py-2 text-sm font-medium text-[#1B8C4B] hover:bg-[#F0FDF4] dark:hover:bg-white/5 disabled:opacity-60">
+                    {busyId === current._id ? <Loader2 size={15} className="animate-spin" /> : <PackageCheck size={15} />} ปิดงาน
                   </button>
                 )}
               </div>
@@ -933,20 +968,21 @@ export function OrderTrackingPage() {
                     ปุ่ม "รับเรื่อง" เป็นงานของจัดซื้อ — เห็นเฉพาะผู้ที่เข้าถึงได้ทุกแผนก (จัดซื้อ/ผู้บริหาร/admin) */}
                 {current && !current.acceptedBy && !isClosed && scope.all ? (
                   <>
-                    <button onClick={save} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg border border-[#1B8C4B]/40 px-4 py-2 text-sm font-medium text-[#1B8C4B] hover:bg-[#F0FDF4] dark:hover:bg-white/5 disabled:opacity-60">
-                      <Check size={15} /> {saving ? "กำลังบันทึก..." : "บันทึก"}
+                    <button onClick={save} disabled={saving || busyId === current._id} className="inline-flex items-center gap-1.5 rounded-lg border border-[#1B8C4B]/40 px-4 py-2 text-sm font-medium text-[#1B8C4B] hover:bg-[#F0FDF4] dark:hover:bg-white/5 disabled:opacity-60">
+                      {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} {saving ? "กำลังบันทึก..." : "บันทึก"}
                     </button>
                     <button
                       onClick={() => accept(current)}
-                      title={`กดแล้วระบบบันทึกชื่อคุณ (${session?.user?.name || session?.user?.email || ""}) เป็นผู้รับผิดชอบ`}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#eab308] px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-[#ca9a04]"
+                      disabled={saving || busyId === current._id}
+                      title={`กดแล้วชื่อคุณ (${session?.user?.name || session?.user?.email || ""}) จะขึ้นเป็นผู้รับผิดชอบ`}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#eab308] px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-[#ca9a04] disabled:opacity-60"
                     >
-                      <UserCheck size={16} /> รับเรื่อง (จัดซื้อ)
+                      {busyId === current._id ? <Loader2 size={16} className="animate-spin" /> : <UserCheck size={16} />} รับเรื่อง (จัดซื้อ)
                     </button>
                   </>
                 ) : !isClosed ? (
-                  <button onClick={save} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0F6A3C] disabled:opacity-60">
-                    <Check size={16} /> {saving ? "กำลังบันทึก..." : editId ? "บันทึกการแก้ไข" : "เปิดเรื่อง"}
+                  <button onClick={save} disabled={saving || (!!current && busyId === current._id)} className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0F6A3C] disabled:opacity-60">
+                    {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />} {saving ? "กำลังบันทึก..." : editId ? "บันทึกการแก้ไข" : "เปิดเรื่อง"}
                   </button>
                 ) : null}
               </div>

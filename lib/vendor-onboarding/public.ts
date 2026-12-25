@@ -38,10 +38,23 @@ export async function presignDraft(body: Record<string, unknown>) {
 
 type SubmitCtx = { ip: string | null; userAgent: string | null }
 
+/** ร่างที่กำลังส่งอยู่ (ใน process นี้) — กดส่งซ้ำ/เน็ตช้าแล้วยิงซ้ำ จะได้ไม่ออกเลขที่ใบสองใบ (best-effort แบบ rateLimit) */
+const submittingDrafts = new Set<string>()
+
 /** POST /api/form-vendor — ส่งใบสมัคร คืนเลขที่ใบ */
 export async function submitApplication(body: Record<string, unknown>, ctx: SubmitCtx): Promise<{ ref: string }> {
   if (!isDraftId(body.draftId)) throw bad("รหัสฟอร์มไม่ถูกต้อง รีเฟรชหน้าแล้วลองใหม่")
   const draftId = body.draftId.toLowerCase()
+  if (submittingDrafts.has(draftId)) throw new HttpError("กำลังส่งใบสมัครนี้อยู่ รอสักครู่", 409)
+  submittingDrafts.add(draftId)
+  try {
+    return await submitDraft(draftId, body, ctx)
+  } finally {
+    submittingDrafts.delete(draftId)
+  }
+}
+
+async function submitDraft(draftId: string, body: Record<string, unknown>, ctx: SubmitCtx): Promise<{ ref: string }> {
   const [criteria, slots, settings] = await Promise.all([activeCriteria(), activeDocSlots(), getSettings()])
 
   const consent = normalizeConsent(body.consent)

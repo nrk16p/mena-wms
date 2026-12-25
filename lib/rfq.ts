@@ -266,13 +266,14 @@ export async function actOnInvite(
   if (!ObjectId.isValid(id)) throw new Error("404:ไม่พบใบ")
   const before = await col.findOne({ _id: new ObjectId(id) } as Document)
   if (!before) throw new Error("404:ไม่พบใบ")
-  if (!canTransition(before.status, action)) throw new Error(`409:ทำ "${action}" จากสถานะ ${before.status} ไม่ได้`)
+  const ACTION_TH = { confirm: "ยืนยัน", return: "ส่งกลับแก้", cancel: "ยกเลิก", extend: "ต่ออายุ" } as const
+  if (!canTransition(before.status, action)) throw new Error(`409:${ACTION_TH[action]}ไม่ได้ ใบนี้อยู่ในสถานะ "${before.status}" แล้ว กดโหลดใหม่เพื่อดูสถานะล่าสุด`)
   const now = toBkkIso(new Date())
   const $set: Document = { updatedAt: now }
   let to = before.status
-  const note = (payload.note ?? "").trim().slice(0, 500)
+  const note = String(payload.note ?? "").trim().slice(0, 500)
   if (action === "confirm") {
-    if (!payload.validFrom || !payload.validTo || payload.validTo < payload.validFrom) throw new Error("400:ช่วงวันที่ราคามีผลไม่ถูกต้อง")
+    if (!isYmd(payload.validFrom) || !isYmd(payload.validTo) || payload.validTo < payload.validFrom) throw new Error("400:ช่วงวันที่ราคามีผลไม่ถูกต้อง")
     to = "ยืนยันแล้ว"; $set.status = to
     $set.confirm = { by: by.name, email: by.email, at: now, validFrom: payload.validFrom, validTo: payload.validTo, note }
   } else if (action === "return") {
@@ -281,12 +282,22 @@ export async function actOnInvite(
   } else if (action === "cancel") {
     to = "ยกเลิก"; $set.status = to
   } else {
-    if (!payload.deadline || !/^\d{4}-\d{2}-\d{2}$/.test(payload.deadline)) throw new Error("400:วันปิดรับไม่ถูกต้อง")
+    if (!isYmd(payload.deadline)) throw new Error("400:วันปิดรับไม่ถูกต้อง")
     $set.deadline = payload.deadline
   }
-  await col.updateOne({ _id: before._id }, { $set })
+  // ผูกสถานะเดิมไว้ในเงื่อนไข — กดซ้ำ/สองคนกดพร้อมกัน ตัวที่สองจะไม่ทับของคนแรก
+  const res = await col.updateOne({ _id: before._id, status: before.status }, { $set })
+  if (!res.matchedCount) throw new Error("409:ใบนี้เพิ่งถูกเปลี่ยนสถานะ กดโหลดใหม่แล้วลองอีกครั้ง")
   await writeLog([{ inviteId: String(before._id), action, from: before.status, to, by: by.name, byEmail: by.email, note: action === "extend" ? `ปิดรับ ${before.deadline} → ${payload.deadline}` : note || undefined, at: new Date() }])
   return serialize({ ...before, ...$set } as WithId<RfqInvite>)
+}
+
+/** "YYYY-MM-DD" ที่เป็นวันจริงในปฏิทิน (กัน 2026-13-45) */
+export function isYmd(v: unknown): v is string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+  const [y, m, d] = v.split("-").map(Number)
+  const t = new Date(Date.UTC(y, m - 1, d))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d
 }
 
 /** "409:ข้อความ" → { status: 409, error: "ข้อความ" } · อย่างอื่น = 500 */

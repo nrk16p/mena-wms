@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
   const manual    = String(body.phpsessid ?? "").trim()
   const rebuild   = body.rebuild !== false
 
-  if (!BRANCH_IDS[branch]) return NextResponse.json({ error: "branch must be latkrabang or saraburi" }, { status: 400 })
+  if (!BRANCH_IDS[branch]) return NextResponse.json({ error: "เลือกสาขาก่อน (ลาดกระบัง หรือ สระบุรี)" }, { status: 400 })
 
   const email = (await getServerSession(authOptions))?.user?.email ?? ""
   let atmsUsername: string | undefined
@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ code: "expired", error: "PHPSESSID หมดอายุ — วางค่าใหม่แล้วลองอีกครั้ง" }, { status: 401 })
     if (err instanceof AtmsNetworkError || err instanceof AtmsLoginNetworkError)
       return NextResponse.json({ error: `ติดต่อ ATMS ไม่ได้: ${err.message}` }, { status: 502 })
-    return NextResponse.json({ error: String(err) }, { status: 500 })
+    return NextResponse.json({ error: `ดึงข้อมูลจาก ATMS ไม่สำเร็จ: ${err instanceof Error ? err.message : String(err)}` }, { status: 500 })
   }
 
   // sync สาขานี้สำเร็จแล้ว — ปิด/ปฏิเสธคำขอเปลี่ยนยางอัตโนมัติต่อเลยเฉพาะสาขานี้

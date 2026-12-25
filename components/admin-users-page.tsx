@@ -5,9 +5,9 @@
 //   • สิทธิ์ตั้งต้นมาจากแผนก HR (lib/access-policy.ts) · ตั้งทับรายคนรายส่วนงานได้
 //   • override เก็บเฉพาะค่าที่ต่างจากแผนก (API ตัดค่าที่เท่ากันทิ้ง) · มีผลกับผู้ใช้ภายใน 5 นาที
 //   • ผู้ใช้โผล่ในรายชื่อหลังเข้า WMS ครั้งแรก (jwt callback บันทึก wms_users)
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
-  Ban, Eye, History, Info, Pencil, RefreshCw, Save, Search, ShieldCheck, Users, X,
+  Ban, Eye, History, Info, Loader2, Pencil, RefreshCw, Save, Search, ShieldCheck, Users, X,
 } from "lucide-react"
 import {
   SECTIONS, SECTION_LABELS, LEVEL_LABELS, accessFor, type Level, type Overrides, type Section,
@@ -15,7 +15,7 @@ import {
 import {
   describeChange, diffOverrides, siteLabel, type AccessLogEntry, type AdminUserRow,
 } from "@/lib/access-admin"
-import { swalError, swalToast } from "@/lib/swal"
+import { swalConfirm, swalError, swalToast } from "@/lib/swal"
 import { UserAvatar } from "@/components/user-avatar"
 
 // ป้ายย่อหัวคอลัมน์ในตาราง (ชื่อเต็มอยู่ใน tooltip)
@@ -119,7 +119,8 @@ export function AdminUsersPage() {
   const refresh = () => {
     setRefreshing(true)
     loadUsers()
-    if (log !== null) loadLog()
+    // อยู่แท็บประวัติแล้วโหลดพลาด (log ยังเป็น null) ก็ต้องลองใหม่ด้วย
+    if (log !== null || tab === "log") loadLog()
   }
 
   const openLogTab = () => {
@@ -213,14 +214,27 @@ export function AdminUsersPage() {
           <div className="mb-3 flex flex-col gap-2 sm:flex-row">
             <div className="relative flex-1">
               <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ / อีเมล / แผนก..." className={inputCls + " pl-9"} />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ / อีเมล / แผนก / ตำแหน่ง..." aria-label="ค้นหาผู้ใช้" className={inputCls + " pl-9"} />
             </div>
-            <select value={dept} onChange={(e) => setDept(e.target.value)} className={inputCls + " sm:w-[260px]"}>
+            <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="กรองตามแผนก" className={inputCls + " sm:w-[260px]"}>
               <option value="">ทุกแผนก</option>
               {departments.list.map((d) => <option key={d} value={d}>{d}</option>)}
               {departments.hasNone && <option value={NO_DEPT}>(ไม่มีข้อมูลแผนก)</option>}
             </select>
           </div>
+
+          {users !== null && (q.trim() || dept) && (
+            <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
+              แสดง {filtered.length.toLocaleString("th-TH")} จาก {users.length.toLocaleString("th-TH")} คน
+              <button
+                type="button"
+                onClick={() => { setQ(""); setDept("") }}
+                className="ml-2 font-semibold text-[#1B8C4B] hover:underline"
+              >
+                ล้างตัวกรอง
+              </button>
+            </p>
+          )}
 
           <UsersTable users={users} filtered={filtered} error={error} onPick={setSelected} />
         </>
@@ -279,6 +293,13 @@ function UsersTable({
 }) {
   const th = "px-2.5 py-2.5 text-left text-[10.5px] font-bold uppercase tracking-wide text-[#9AA8A0] whitespace-nowrap"
   return (
+    <>
+    {/* รีเฟรชพลาดแต่มีรายชื่อเดิมอยู่แล้ว — แจ้งเตือนด้านบน ไม่ล้างตาราง */}
+    {error && users !== null && (
+      <p role="alert" className="mb-2 rounded-[10px] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+        {error} — ข้อมูลในตารางอาจไม่ใช่ล่าสุด ลองกดรีเฟรชอีกครั้ง
+      </p>
+    )}
     <div className="overflow-x-auto rounded-[16px] border border-[#EEF2F0] dark:border-white/8 bg-white dark:bg-[#151a10]">
       <table className="w-full border-collapse text-sm">
         <thead className="border-b border-[#EEF2F0] dark:border-white/8 bg-[#F6FAF7] dark:bg-white/3">
@@ -295,7 +316,7 @@ function UsersTable({
           </tr>
         </thead>
         <tbody>
-          {error ? (
+          {error && users === null ? (
             <tr><td colSpan={6 + SECTIONS.length} className="px-4 py-12 text-center text-sm text-[#B91C1C]">{error}</td></tr>
           ) : users === null ? (
             <tr><td colSpan={6 + SECTIONS.length} className="px-4 py-12 text-center text-sm text-gray-400">กำลังโหลด...</td></tr>
@@ -307,7 +328,12 @@ function UsersTable({
             <tr
               key={u.email}
               onClick={() => onPick(u.email)}
-              className="cursor-pointer border-b border-[#F1F5F2] dark:border-white/5 hover:bg-[#F6FAF7]/80 dark:hover:bg-white/[0.03]"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(u.email) }
+              }}
+              tabIndex={0}
+              aria-label={`ตั้งสิทธิ์ ${u.name || u.email}`}
+              className="cursor-pointer focus:outline-none focus-visible:bg-[#EAF6EE] dark:focus-visible:bg-white/[0.06] border-b border-[#F1F5F2] dark:border-white/5 hover:bg-[#F6FAF7]/80 dark:hover:bg-white/[0.03]"
             >
               <td className="py-2 pl-4 pr-2.5">
                 <div className="flex items-center gap-2">
@@ -331,6 +357,7 @@ function UsersTable({
         </tbody>
       </table>
     </div>
+    </>
   )
 }
 
@@ -352,15 +379,32 @@ function AccessDrawer({
   const [saving, setSaving] = useState(false)
   const readOnly = user.isAdmin || user.isSuperAdmin || Boolean(user.lockedReason)
 
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose()
-    window.addEventListener("keydown", esc)
-    return () => window.removeEventListener("keydown", esc)
-  }, [onClose])
+  const savingRef = useRef(false)
 
   // ตัวอย่างสิทธิ์ที่จะได้จริงหลังบันทึก
   const preview = accessFor({ department: user.department, departmentId: user.departmentId, email: user.email, overrides: draft })
   const dirty = diffOverrides(user.overrides, draft).length > 0
+
+  // ปิดหน้าต่าง: ระหว่างบันทึกปิดไม่ได้ · มีค่าที่ยังไม่บันทึก ถามก่อน
+  const requestClose = useCallback(async () => {
+    if (savingRef.current) return
+    if (dirty) {
+      const r = await swalConfirm("ยังไม่ได้บันทึก", "ปิดตอนนี้ ค่าที่เลือกไว้จะหายไป")
+      if (!r.isConfirmed) return
+    }
+    onClose()
+  }, [dirty, onClose])
+
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return
+      // กด Esc ตอนกล่องยืนยันเปิดอยู่ = ปิดกล่องยืนยันเท่านั้น
+      if (document.querySelector(".swal2-container")) return
+      void requestClose()
+    }
+    window.addEventListener("keydown", esc)
+    return () => window.removeEventListener("keydown", esc)
+  }, [requestClose])
 
   const setLevel = (s: Section, v: "" | Level) => {
     setDraft((d) => {
@@ -373,6 +417,8 @@ function AccessDrawer({
   }
 
   async function save() {
+    if (savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     try {
       const res = await fetch(`/api/admin/users/${encodeURIComponent(user.email)}/access`, {
@@ -387,14 +433,18 @@ function AccessDrawer({
     } catch (e) {
       swalError(e instanceof Error ? e.message : "บันทึกสิทธิ์ไม่สำเร็จ")
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
 
   return (
     <>
-      <div onClick={onClose} className="fixed inset-0 z-[60] bg-[rgba(17,24,39,.35)]" />
+      <div onClick={() => void requestClose()} className="fixed inset-0 z-[60] bg-[rgba(17,24,39,.35)]" />
       <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={`ตั้งสิทธิ์ ${user.name || user.email}`}
         className="fixed bottom-0 right-0 top-0 z-[61] flex w-[min(520px,100vw)] flex-col bg-white dark:bg-[#0f1117] shadow-[-8px_0_28px_rgba(0,0,0,.12)]"
         style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}
       >
@@ -410,7 +460,7 @@ function AccessDrawer({
               {user.department || "ไม่มีข้อมูลแผนก (ใช้สิทธิ์ทั่วไป)"} · {siteLabel(user.siteId)}{user.position ? ` · ${user.position}` : ""}
             </div>
           </div>
-          <button onClick={onClose} aria-label="ปิด" className="rounded p-1 text-gray-500 hover:text-gray-800 dark:hover:text-gray-200">
+          <button onClick={() => void requestClose()} disabled={saving} aria-label="ปิด" className="rounded p-1 disabled:opacity-40 text-gray-500 hover:text-gray-800 dark:hover:text-gray-200">
             <X size={18} />
           </button>
         </header>
@@ -420,7 +470,7 @@ function AccessDrawer({
             <div className="mb-3 flex items-start gap-2 rounded-[10px] bg-[#EAF6EE] dark:bg-[#1B8C4B]/10 px-3 py-2 text-xs text-[#14532D] dark:text-[#86EFAC]">
               <ShieldCheck size={14} className="mt-0.5 shrink-0" />
               {user.isSuperAdmin || user.isAdmin
-                ? <>{user.isSuperAdmin ? "superadmin" : "แอดมินระบบ"} ได้สิทธิ์ &quot;แก้ได้&quot; ทุกส่วนงานเสมอ — ตั้งทับไม่ได้ (กำหนดในโค้ด lib/roles.ts)</>
+                ? <>{user.isSuperAdmin ? "superadmin" : "แอดมินระบบ"} ได้สิทธิ์ &quot;แก้ได้&quot; ทุกส่วนงานเสมอ — ตั้งทับไม่ได้ (ถ้าต้องเปลี่ยนให้แจ้งทีม IT)</>
                 : user.lockedReason}
             </div>
           )}
@@ -443,6 +493,7 @@ function AccessDrawer({
                   </div>
                   <div className="border-t border-[#F1F5F2] dark:border-white/5 py-1.5">
                     <select
+                      aria-label={`สิทธิ์ ${SECTION_LABELS[s]}`}
                       value={readOnly ? "" : cur}
                       disabled={readOnly || saving}
                       onChange={(e) => setLevel(s, e.target.value as "" | Level)}
@@ -479,7 +530,7 @@ function AccessDrawer({
               คืนค่าตามแผนกทั้งหมด
             </button>
             <div className="flex-1" />
-            <button onClick={onClose} disabled={saving} className="rounded-[11px] border border-[#E2E8E4] dark:border-white/10 px-4 py-2 text-sm text-gray-600 dark:text-gray-300">
+            <button onClick={() => void requestClose()} disabled={saving} className="rounded-[11px] border border-[#E2E8E4] dark:border-white/10 px-4 py-2 text-sm text-gray-600 dark:text-gray-300">
               ยกเลิก
             </button>
             <button
@@ -487,7 +538,7 @@ function AccessDrawer({
               disabled={saving || !dirty}
               className="inline-flex items-center gap-1.5 rounded-[11px] bg-[#1B8C4B] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0F6A3C] disabled:opacity-50"
             >
-              <Save size={15} /> {saving ? "กำลังบันทึก..." : "บันทึก"}
+              {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} {saving ? "กำลังบันทึก..." : "บันทึก"}
             </button>
           </footer>
         )}

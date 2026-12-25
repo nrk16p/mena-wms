@@ -4,7 +4,7 @@
 // ของที่ไม่ได้ใช้ = คืนสโตร์ (คิดให้) · ร่างเก็บในเครื่อง (localStorage) กันเน็ตหลุด ส่งสำเร็จแล้วลบร่าง
 import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, Minus, Plus, Trash2, Truck } from "lucide-react"
+import { ArrowLeft, Loader2, Minus, Plus, Trash2, Truck } from "lucide-react"
 import { swalConfirm, swalError, swalToast } from "@/lib/swal"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { isPendingFlow } from "@/lib/store-withdraw/core"
@@ -33,7 +33,7 @@ const PART_FILES = 4
 const num = (n: number) => String(Math.round(n * 1e6) / 1e6)
 const fmt = (iso: string) => {
   const d = new Date(iso)
-  return isNaN(d.getTime()) ? iso : d.toLocaleString("th-TH", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" })
+  return isNaN(d.getTime()) ? iso : d.toLocaleString("th-TH", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" })
 }
 const inputCls =
   "w-full min-h-11 rounded-[11px] border border-[#E2E8E4] dark:border-white/10 bg-white dark:bg-[#0f1117] px-3 py-2.5 text-base sm:text-sm text-gray-900 dark:text-white placeholder:text-gray-400 focus:border-[#1B8C4B] focus:outline-none focus:ring-1 focus:ring-[#1B8C4B]"
@@ -74,6 +74,7 @@ export function SummaryPage({ initial }: { initial: SummaryReq }) {
   const [now, setNow] = useState<Date | null>(null)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
+  const sending = useRef(false) // กันกดยืนยันส่งซ้ำก่อนปุ่มทันปิด
 
   // กู้ร่างจากเครื่อง (หลัง mount เท่านั้น — server ไม่มี localStorage)
   useEffect(() => {
@@ -169,6 +170,8 @@ export function SummaryPage({ initial }: { initial: SummaryReq }) {
   }
 
   const submit = async () => {
+    if (sending.current) return
+    sending.current = true
     setBusy(true)
     try {
       const r = await fetch(`/api/store-withdraw/${encodeURIComponent(req.no)}/summary`, {
@@ -185,8 +188,9 @@ export function SummaryPage({ initial }: { initial: SummaryReq }) {
       setReq(j.request as SummaryReq)
       await swalToast("success", totals.left > 0 ? "ส่งสรุปแล้ว เอาของที่เหลือไปคืนสโตร์ด้วย" : "ส่งสรุปแล้ว รอสโตร์ตัดสต๊อก")
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "ส่งสรุปไม่สำเร็จ")
+      swalError(e instanceof TypeError ? "เน็ตหลุด ส่งไม่ได้ ลองกดส่งใหม่ ที่กรอกไว้ยังอยู่" : e instanceof Error ? e.message : "ส่งสรุปไม่สำเร็จ")
     } finally {
+      sending.current = false
       setBusy(false)
     }
   }
@@ -343,7 +347,7 @@ export function SummaryPage({ initial }: { initial: SummaryReq }) {
         <p className="text-xs text-gray-500">รถคันเดียวกันแต่คนละประเภทการซ่อม ก็กดเพิ่มอีกบล็อกได้ ระบบรวมเป็นใบเบิกเดียวต่อทะเบียนให้</p>
 
         <label className="block text-xs font-medium text-gray-500">หมายเหตุ (ไม่บังคับ)
-          <textarea rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={`${inputCls} mt-1`} />
+          <textarea rows={2} maxLength={500} placeholder="เรื่องที่อยากบอกสโตร์" value={note} onChange={(e) => setNote(e.target.value)} className={`${inputCls} mt-1`} />
         </label>
       </div>
 
@@ -392,7 +396,7 @@ export function SummaryPage({ initial }: { initial: SummaryReq }) {
             </div>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setConfirm(false)} disabled={busy} className={ghostBtn}>กลับไปแก้</button>
-              <button type="button" data-testid="summary-confirm" onClick={submit} disabled={busy} className={primaryBtn}>{busy ? "กำลังส่ง…" : "ยืนยันส่ง"}</button>
+              <button type="button" data-testid="summary-confirm" onClick={submit} disabled={busy} className={primaryBtn}>{busy ? <><Loader2 size={16} className="animate-spin" />กำลังส่ง…</> : "ยืนยันส่ง"}</button>
             </div>
           </DialogContent>
         </Dialog>

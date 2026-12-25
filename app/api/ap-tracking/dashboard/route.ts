@@ -10,7 +10,17 @@ export const dynamic = "force-dynamic"
 const MD = process.env.MONGO_DB ?? "master_data"
 const s = (v: unknown) => (v == null ? "" : String(v)).trim()
 
+// ห่อ try/catch — ฐานหมดเวลา (maxTimeMS) ต้องได้ JSON ข้อความไทย ไม่ใช่หน้า HTML 500
 export async function GET() {
+  try {
+    return await loadDashboard()
+  } catch (e) {
+    console.error("[ap-tracking/dashboard] GET failed", e)
+    return NextResponse.json({ error: "โหลดแดชบอร์ดไม่สำเร็จ ลองกดรีเฟรชอีกครั้ง" }, { status: 500 })
+  }
+}
+
+async function loadDashboard() {
   const client = await clientPromise
 
   // หัวใบทุกเดือน — projection เล็กที่สุดที่พอคำนวณได้ (ทั้ง collection ~16k ใบ วิ่งครั้งเดียวจบ)

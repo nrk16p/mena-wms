@@ -28,29 +28,35 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: BAD }, { status: 401 })
   }
 
-  const db  = await vpDbs()
-  const col = db.md.collection<VpAccount>(VP_ACCOUNTS)
-  const acc = await col.findOne({ username }, { projection: { _id: 0 }, maxTimeMS: 10000 })
-  const now = new Date().toISOString()
+  try {
+    const db  = await vpDbs()
+    const col = db.md.collection<VpAccount>(VP_ACCOUNTS)
+    const acc = await col.findOne({ username }, { projection: { _id: 0 }, maxTimeMS: 10000 })
+    const now = new Date().toISOString()
 
-  if (!acc) {
-    await verifyVpPassword(password, DUMMY_HASH)
-    return NextResponse.json({ error: BAD }, { status: 401 })
+    if (!acc) {
+      await verifyVpPassword(password, DUMMY_HASH)
+      return NextResponse.json({ error: BAD }, { status: 401 })
+    }
+    if (vpIsLocked(acc, now)) return NextResponse.json({ error: LOCKED }, { status: 429 })
+
+    const ok = !acc.disabled && await verifyVpPassword(password, acc.passwordHash)
+    if (!ok) {
+      const upd = vpFailUpdate(acc, now)
+      await col.updateOne({ username }, { $set: upd })
+      return upd.lockedUntil
+        ? NextResponse.json({ error: LOCKED }, { status: 429 })
+        : NextResponse.json({ error: BAD }, { status: 401 })
+    }
+
+    await col.updateOne({ username }, { $set: { failedCount: 0, lockedUntil: null, lastLoginAt: now }, $inc: { loginCount: 1 } })
+    const token = await signVpSession({ sub: username, tv: acc.tokenVersion ?? 0 })
+    const res = NextResponse.json({ ok: true })
+    res.cookies.set(VP_COOKIE, token, vpCookieOptions())
+    return res
+  } catch (e) {
+    // ฐานข้อมูลล่ม/ช้า — ตอบ JSON ภาษาไทย ไม่ให้หน้าเว็บได้ 500 เปล่า ๆ
+    console.error("[vendor-portal/login]", e)
+    return NextResponse.json({ error: "เข้าสู่ระบบไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 })
   }
-  if (vpIsLocked(acc, now)) return NextResponse.json({ error: LOCKED }, { status: 429 })
-
-  const ok = !acc.disabled && await verifyVpPassword(password, acc.passwordHash)
-  if (!ok) {
-    const upd = vpFailUpdate(acc, now)
-    await col.updateOne({ username }, { $set: upd })
-    return upd.lockedUntil
-      ? NextResponse.json({ error: LOCKED }, { status: 429 })
-      : NextResponse.json({ error: BAD }, { status: 401 })
-  }
-
-  await col.updateOne({ username }, { $set: { failedCount: 0, lockedUntil: null, lastLoginAt: now }, $inc: { loginCount: 1 } })
-  const token = await signVpSession({ sub: username, tv: acc.tokenVersion ?? 0 })
-  const res = NextResponse.json({ ok: true })
-  res.cookies.set(VP_COOKIE, token, vpCookieOptions())
-  return res
 }

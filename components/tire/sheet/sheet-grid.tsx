@@ -106,10 +106,13 @@ export function SheetGrid({ kind, stage, size: sizeProp, sizeFilter = false, opt
   }
 
   const addRow = async () => {
+    // กดรัว ๆ ระหว่างรอ = ได้แถวว่างหลายแถว
+    if (busy === "add") return
+    setBusy("add")
     try {
       await api(`/api/tyre-sheet/${kind}`, { method: "POST", body: JSON.stringify({ rows: [{}] }) })
       await load()
-    } catch (e) { swalToast("error", (e as Error).message) }
+    } catch (e) { swalToast("error", (e as Error).message) } finally { setBusy("") }
   }
 
   const delRow = async (row: AnyRow) => {
@@ -119,6 +122,9 @@ export function SheetGrid({ kind, stage, size: sizeProp, sizeFilter = false, opt
     try {
       await api(`/api/tyre-sheet/${kind}/${row._id}`, { method: "DELETE" })
       setRows((rs) => rs.filter((r) => String(r._id) !== String(row._id)))
+      setTotal((t) => Math.max(0, t - 1))
+      // แถวที่ลบไปแล้วต้องหลุดจากที่ติ๊กไว้ด้วย ไม่งั้นปุ่ม "ส่งข้อมูล (n)" นับเกิน
+      setSelected((s) => { if (!s.has(String(row._id))) return s; const n = new Set(s); n.delete(String(row._id)); return n })
     } catch (e) { swalToast("error", (e as Error).message) }
   }
 
@@ -203,6 +209,7 @@ export function SheetGrid({ kind, stage, size: sizeProp, sizeFilter = false, opt
   }
 
   const sendSelected = async () => {
+    if (busy === "send") return
     const ids = [...selected]
     if (!ids.length) { swalToast("warning", "ติ๊กเลือกแถวที่จะส่งก่อน"); return }
     setBusy("send")
@@ -251,7 +258,7 @@ export function SheetGrid({ kind, stage, size: sizeProp, sizeFilter = false, opt
           <div className="relative">
             <Search className="w-4 h-4 absolute left-2 top-1/2 -translate-y-1/2 text-gray-400" />
             <input value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder={isRows ? "ค้นหา ทะเบียน / MR / เบอร์ยาง / พจส. / PR" : "ค้นหา"}
-              className="pl-7 pr-2 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 bg-white dark:bg-white/5 w-72" />
+              aria-label="ค้นหา" className="pl-7 pr-2 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 bg-white dark:bg-white/5 w-72 max-w-full" />
           </div>
         </form>
         {sizeFilter && (
@@ -271,19 +278,19 @@ export function SheetGrid({ kind, stage, size: sizeProp, sizeFilter = false, opt
               className="px-2 py-1 text-sm rounded-md border border-gray-300 dark:border-white/15 bg-white dark:bg-white/5" />
           </label>
         )}
-        <button onClick={load} className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 hover:bg-gray-50 dark:hover:bg-white/10">
+        <button onClick={load} disabled={loading} className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 hover:bg-gray-50 dark:hover:bg-white/10">
           <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} /> โหลดใหม่
         </button>
-        <button onClick={exportXlsx} className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 hover:bg-gray-50 dark:hover:bg-white/10">
+        <button onClick={exportXlsx} disabled={!rows.length} className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-50">
           <Download className="w-4 h-4" /> Excel (หน้านี้)
         </button>
         <div className="flex-1" />
         {isPrep && (
           <form className="flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); addFromMr() }}>
-            <input value={mrInput} onChange={(e) => setMrInput(e.target.value)} placeholder="SBMR26100329"
+            <input value={mrInput} onChange={(e) => setMrInput(e.target.value)} placeholder="SBMR26100329" aria-label="เลขใบแจ้งซ่อม (MR)"
               className="px-2 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 bg-white dark:bg-white/5 w-36 uppercase" />
-            <button type="submit" disabled={busy === "mr"} className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm rounded-md border border-blue-300 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/30 disabled:opacity-50">
-              <DatabaseZap className="w-4 h-4" /> เพิ่มแถวจาก MR (ATMS)
+            <button type="submit" disabled={busy === "mr" || !mrInput.trim()} className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm rounded-md border border-blue-300 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/30 disabled:opacity-50">
+              {busy === "mr" ? <RefreshCw className="w-4 h-4 animate-spin" /> : <DatabaseZap className="w-4 h-4" />} {busy === "mr" ? "กำลังดึง…" : "เพิ่มแถวจาก MR (ATMS)"}
             </button>
           </form>
         )}
@@ -294,14 +301,14 @@ export function SheetGrid({ kind, stage, size: sizeProp, sizeFilter = false, opt
           </button>
         )}
         {(isPrep || kind !== "rows") && (
-          <button onClick={addRow} className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 hover:bg-gray-50 dark:hover:bg-white/10">
+          <button onClick={addRow} disabled={busy === "add"} className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-50">
             <Plus className="w-4 h-4" /> เพิ่มแถวว่าง
           </button>
         )}
         {isPrep && (
           <button onClick={sendSelected} disabled={busy === "send" || !selected.size}
             className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">
-            <Send className="w-4 h-4" /> ส่งข้อมูล ({selected.size})
+            {busy === "send" ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} {busy === "send" ? "กำลังส่ง…" : `ส่งข้อมูล (${selected.size})`}
           </button>
         )}
       </div>
@@ -350,7 +357,7 @@ export function SheetGrid({ kind, stage, size: sizeProp, sizeFilter = false, opt
                           {busy === id ? "…" : "ATMS"}
                         </button>
                       )}
-                      <button onClick={() => delRow(r)} title="ลบแถว" className="p-0.5 rounded text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30">
+                      <button onClick={() => delRow(r)} title="ลบแถว" aria-label="ลบแถว" className="p-0.5 rounded text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30">
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -389,8 +396,11 @@ export function SheetGrid({ kind, stage, size: sizeProp, sizeFilter = false, opt
                 </tr>
               )
             })}
+            {!rows.length && loading && (
+              <tr><td colSpan={cols.length + 2} className="text-center text-gray-400 py-10">กำลังโหลด…</td></tr>
+            )}
             {!rows.length && !loading && (
-              <tr><td colSpan={cols.length + 2} className="text-center text-gray-400 py-10">ยังไม่มีข้อมูล</td></tr>
+              <tr><td colSpan={cols.length + 2} className="text-center text-gray-400 py-10">{q || month ? "ไม่เจอแถวที่ตรงกับที่ค้นหา" : "ยังไม่มีข้อมูล"}</td></tr>
             )}
           </tbody>
         </table>

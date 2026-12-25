@@ -10,8 +10,9 @@ import type { ApRow } from "@/components/ap-types"
 
 // ความหมายของ checkbox ต่างกันตามแท็บ: โหมด send = เลือกส่งบัญชีพร้อมกัน (ใบที่ส่งแล้ว/
 // ไม่ครบชุดถูกล็อก) · โหมด export (แท็บผ่าน) = เลือกใบไปออกใบปะหน้า สกท. — เลือกได้ทุกใบ
-type SelectMode = "send" | "export"
-function selectableReason(r: ApRow, mode: SelectMode): string {
+export type SelectMode = "send" | "export"
+// ใช้ร่วมกับปุ่ม "เลือกทั้งหน้า" ใน ap-tracking-page — กติกาต้องมาจากที่เดียว ไม่งั้นหัวตารางกับแถวเลือกได้ไม่ตรงกัน
+export function selectableReason(r: ApRow, mode: SelectMode): string {
   if (mode === "export") return ""
   if (r.sentDate) return "ส่งบัญชีไปแล้ว"
   if (apPaidConfirmed(r.paid)) return "จ่ายเงินแล้ว"
@@ -64,6 +65,7 @@ function ApDepositRow({
       <td className="px-3 py-3 align-top">
         <input type="checkbox" checked={selected} disabled={Boolean(why)}
           onChange={() => onToggle(r.depositCode)}
+          aria-label={`เลือก ${r.depositCode}`}
           title={why || (selectMode === "export" ? "เลือกเพื่อ export ใบปะหน้า" : "เลือกเพื่อส่งบัญชีพร้อมกัน")}
           className="h-4 w-4 accent-emerald-600 disabled:opacity-30" />
       </td>
@@ -231,6 +233,7 @@ export function ApTable({
               <th className="w-10 px-3 py-2.5">
                 <input type="checkbox" checked={allSelected} onChange={onToggleAll}
                   disabled={selectable.length === 0}
+                  aria-label="เลือกทุกใบในหน้านี้"
                   title={selectMode === "export" ? "เลือกทุกใบในหน้านี้เพื่อ export ใบปะหน้า" : "เลือกทุกใบที่ส่งบัญชีได้ในหน้านี้"}
                   className="h-4 w-4 accent-emerald-600" />
               </th>
@@ -296,7 +299,7 @@ export function ApTable({
           <span className="text-gray-500 dark:text-gray-400">
             แสดง {firstIdx.toLocaleString("th-TH")}–{lastIdx.toLocaleString("th-TH")} จาก {totalRows.toLocaleString("th-TH")} {unit}
           </span>
-          <select value={perPage} onChange={(e) => onPerPage(Number(e.target.value))}
+          <select value={perPage} onChange={(e) => onPerPage(Number(e.target.value))} aria-label="จำนวนต่อหน้า"
             className="rounded-lg border border-gray-200/80 bg-white px-2 py-1 text-xs dark:border-white/10 dark:bg-white/5">
             {perPageOptions.map((n) => <option key={n} value={n}>{n === 0 ? "ทั้งหมด" : `${n} ${unit}/หน้า`}</option>)}
           </select>

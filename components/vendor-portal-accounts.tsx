@@ -23,7 +23,9 @@ export async function postVpAccount(action: Action, atmsCode?: string): Promise<
   const res = await fetch("/api/ap-suppliers/portal-accounts", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, atmsCode }),
-  })
+  }).catch(() => null)
+  // เน็ตหลุด fetch จะโยน "Failed to fetch" — เปลี่ยนเป็นข้อความไทยก่อนถึง swalError
+  if (!res) throw new Error("เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่")
   const d = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(d?.error ?? "บันทึกไม่สำเร็จ")
   return d
@@ -85,6 +87,7 @@ export function VpAccountCell({ row, onIssued, onChanged }: {
         </div>
       )}
       <div className="flex flex-wrap gap-1">
+        {busy && <span className="text-[11px] text-gray-400">กำลังบันทึก…</span>}
         {!a && <button disabled={busy} onClick={() => run("create")} className={BTN}>สร้างบัญชี</button>}
         {a && row.eligible && <button disabled={busy} onClick={() => run("reset", "ออกรหัสผ่านใหม่?")} className={BTN}>รีเซ็ตรหัส</button>}
         {a && !a.disabled && <button disabled={busy} onClick={() => run("disable", "ปิดบัญชีนี้? เจ้าหนี้จะเข้าไม่ได้ทันที")} className={BTN}>ปิดบัญชี</button>}
@@ -116,7 +119,9 @@ export function VpIssuedDialog({ issued, onClose }: { issued: VpIssued[]; onClos
     ws["!cols"] = [{ wch: 14 }, { wch: 40 }, { wch: 14 }, { wch: 14 }, { wch: 40 }]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, "บัญชีเจ้าหนี้")
-    XLSX.writeFile(wb, `vendor-portal-accounts-${new Date().toISOString().slice(0, 10)}.xlsx`)
+    // วันที่ตามเวลาไทย (toISOString เป็น UTC — ก่อน 7 โมงเช้าจะได้วันก่อนหน้า)
+    const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
+    XLSX.writeFile(wb, `vendor-portal-accounts-${today}.xlsx`)
   }
 
   const close = async () => {

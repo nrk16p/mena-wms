@@ -27,7 +27,7 @@ type Params = { params: Promise<{ id: string }> }
 
 export async function POST(req: NextRequest, { params }: Params) {
   const { id } = await params
-  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 })
+  if (!ObjectId.isValid(id)) return NextResponse.json({ error: "รหัสรายการไม่ถูกต้อง" }, { status: 400 })
 
   const session = await getServerSession(authOptions)
   const email   = session?.user?.email ?? ""

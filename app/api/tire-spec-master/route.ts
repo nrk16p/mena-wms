@@ -39,7 +39,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
   const brand     = String(body.brand     ?? "").trim()
   const tireSize  = String(body.tireSize  ?? "").trim()
   const tireModel = String(body.tireModel ?? "").trim()

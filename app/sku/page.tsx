@@ -1,12 +1,12 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { useSession } from "next-auth/react"
 import Link from "next/link"
 import { PlusCircle, Search, Pencil, Trash2, ChevronLeft, ChevronRight, X, ChevronsUpDown, ArrowUp, ArrowDown, FilterX } from "lucide-react"
 import { WAREHOUSE, EXPENSE_TYPE, SYSTEM_L1, SUB_ASSEMBLY_L2 } from "@/lib/codes"
 import { COMPONENT_L3 } from "@/lib/codes-l3"
-import { swalDeleteConfirm, swalToast } from "@/lib/swal"
+import { swalDeleteConfirm, swalToast, swalError } from "@/lib/swal"
 import { isAdmin as isAdminEmail } from "@/lib/roles"
 import { ImageThumbs } from "@/components/image-thumbs"
 import type { SkuImage } from "@/lib/media"
@@ -150,8 +150,12 @@ export default function SkuListPage() {
   const [items, setItems]       = useState<SkuRow[]>([])
   const [total, setTotal]       = useState(0)
   const [page, setPage]         = useState(1)
-  const [loading, setLoading]   = useState(true)
+  // โหลดเสร็จของชุดตัวกรองไหนแล้ว — ถ้ายังไม่ตรงกับตัวกรองตอนนี้ = กำลังโหลด
+  const [loadedKey, setLoadedKey] = useState("")
+  const [loadError, setLoadError] = useState("")
   const [deleting, setDeleting] = useState<string | null>(null)
+  // พิมพ์ค้นหาเร็ว ๆ คำขอเก่าอาจตอบกลับทีหลังคำขอใหม่ — นับรอบไว้ เอาแต่ผลของรอบล่าสุด
+  const loadSeq = useRef(0)
   const [brandOptions, setBrandOptions] = useState<string[]>([])
 
   // filters
@@ -172,7 +176,7 @@ export default function SkuListPage() {
   const l2Options = l1 ? Object.entries(SUB_ASSEMBLY_L2[l1] ?? {}) : []
   const l3Options = l1 && l2 ? Object.entries((COMPONENT_L3[l1] ?? {})[l2] ?? {}) : []
 
-  const activeFilters = [wh, type, l1, l2, l3, brand, grade, vehicle].filter(Boolean).length
+  const activeFilters = [q, wh, type, l1, l2, l3, brand, grade, vehicle].filter(Boolean).length
 
   function resetFilters() {
     setWh(""); setType(""); setL1(""); setL2(""); setL3("")
@@ -206,8 +210,12 @@ export default function SkuListPage() {
     }).catch(() => {})
   }, [q, wh, type, l1, l2, l3, brand, grade])
 
+  const reqKey = JSON.stringify([page, q, wh, type, l1, l2, l3, brand, grade, vehicle])
+  const loading = loadedKey !== reqKey
+
   const load = useCallback(async () => {
-    setLoading(true)
+    const seq = ++loadSeq.current
+    const key = JSON.stringify([page, q, wh, type, l1, l2, l3, brand, grade, vehicle])
     const params = new URLSearchParams({ page: String(page), limit: String(limit), status: "approved" })
     if (q)       params.set("q", q)
     if (wh)      params.set("wh", wh)
@@ -219,23 +227,51 @@ export default function SkuListPage() {
     if (grade)   params.set("grade", grade)
     if (vehicle) params.set("vehicle", vehicle)
 
-    const res  = await window.fetch(`/api/sku?${params}`)
-    const data = await res.json()
-    setItems(data.items ?? [])
-    setTotal(data.total ?? 0)
-    setLoading(false)
+    try {
+      const res  = await window.fetch(`/api/sku?${params}`)
+      const data = await res.json().catch(() => null)
+      if (seq !== loadSeq.current) return
+      if (!res.ok || !data) {
+        setItems([]); setTotal(0)
+        setLoadError(data?.error ?? "โหลดรายการไม่สำเร็จ ลองรีเฟรชหน้าอีกครั้ง")
+        return
+      }
+      setLoadError("")
+      setItems(data.items ?? [])
+      setTotal(data.total ?? 0)
+      // ลบใบสุดท้ายของหน้าสุดท้าย → หน้านั้นหายไป ถอยกลับไปหน้าสุดท้ายที่ยังมีของ
+      const lastPage = Math.ceil((data.total ?? 0) / limit)
+      if (lastPage > 0 && page > lastPage) setPage(lastPage)
+    } catch {
+      if (seq !== loadSeq.current) return
+      setItems([]); setTotal(0)
+      setLoadError("เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่")
+    } finally {
+      if (seq === loadSeq.current) setLoadedKey(key)
+    }
   }, [page, q, wh, type, l1, l2, l3, brand, grade, vehicle])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดรายการเมื่อตัวกรองเปลี่ยน (ดึงข้อมูล ไม่ใช่ derived state)
   useEffect(() => { load() }, [load])
 
   async function handleDelete(sku: string) {
     const result = await swalDeleteConfirm(`ลบ SKU: ${sku}`)
     if (!result.isConfirmed) return
     setDeleting(sku)
-    await window.fetch(`/api/sku/${sku}`, { method: "DELETE" })
-    setDeleting(null)
-    swalToast("success", "ลบ SKU สำเร็จ")
-    load()
+    try {
+      const res = await window.fetch(`/api/sku/${encodeURIComponent(sku)}`, { method: "DELETE" })
+      if (!res.ok) {
+        const d = await res.json().catch(() => null)
+        swalError(d?.error ?? "ลบไม่สำเร็จ ลองใหม่อีกครั้ง")
+        return
+      }
+      swalToast("success", "ลบ SKU สำเร็จ")
+      load()
+    } catch {
+      swalError("เชื่อมต่อไม่ได้ ลบไม่สำเร็จ")
+    } finally {
+      setDeleting(null)
+    }
   }
 
   const totalPages = Math.ceil(total / limit)
@@ -282,7 +318,7 @@ export default function SkuListPage() {
       <div className="flex items-center justify-between mb-5">
         <div>
           <h1 className="text-[22px] text-[#14271C] dark:text-white" style={{ fontFamily: "'Mitr', sans-serif", fontWeight: 500 }}>รายการ SKU</h1>
-          <p className="text-[13px] text-[#6B7C72] mt-0.5" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>{total.toLocaleString()} รายการ</p>
+          <p className="text-[13px] text-[#6B7C72] mt-0.5" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>{total.toLocaleString("th-TH")} รายการ</p>
         </div>
         <Link
           href="/sku/new"
@@ -304,6 +340,7 @@ export default function SkuListPage() {
               value={q}
               onChange={(e) => { setQ(e.target.value); setPage(1) }}
               placeholder="ค้นหา SKU, ชื่ออะไหล่, เบอร์, ATMS..."
+              aria-label="ค้นหา SKU"
               className="w-full pl-9 pr-3 py-2 text-[13px] border border-[#EEF2F0] dark:border-white/10 rounded-[11px] bg-white dark:bg-[#151a10] text-[#14271C] dark:text-white placeholder-[#9AA8A0] focus:outline-none focus:ring-2 focus:ring-[#1B8C4B]/30"
               style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}
             />
@@ -325,6 +362,7 @@ export default function SkuListPage() {
             value={vehicle}
             onChange={(e) => { setVehicle(e.target.value); setPage(1) }}
             placeholder="รุ่นรถ / ทะเบียนรถ"
+            aria-label="กรองตามรุ่นรถหรือทะเบียนรถ"
             className="w-40 px-3 py-2 text-[13px] border border-[#EEF2F0] dark:border-white/10 rounded-[11px] bg-white dark:bg-[#151a10] text-[#14271C] dark:text-white placeholder-[#9AA8A0] focus:outline-none focus:ring-2 focus:ring-[#1B8C4B]/30"
             style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}
           />
@@ -384,6 +422,7 @@ export default function SkuListPage() {
           {/* Clear all */}
           {activeFilters > 0 && (
             <button
+              type="button"
               onClick={resetFilters}
               className="flex items-center gap-1.5 rounded-[11px] border border-red-200 dark:border-red-800/50 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 px-3 py-2 text-[12px] font-medium hover:bg-red-100 dark:hover:bg-red-950/50 transition-colors"
               style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}
@@ -458,8 +497,10 @@ export default function SkuListPage() {
             <tbody>
               {loading ? (
                 <tr><td colSpan={isAdmin ? 15 : 14} className="px-4 py-10 text-center text-gray-400 text-sm">กำลังโหลด...</td></tr>
+              ) : loadError ? (
+                <tr><td colSpan={isAdmin ? 15 : 14} className="px-4 py-10 text-center text-red-500 text-sm">{loadError}</td></tr>
               ) : displayItems.length === 0 ? (
-                <tr><td colSpan={isAdmin ? 15 : 14} className="px-4 py-10 text-center text-gray-400 text-sm">ไม่พบรายการ</td></tr>
+                <tr><td colSpan={isAdmin ? 15 : 14} className="px-4 py-10 text-center text-gray-400 text-sm">{activeFilters > 0 ? "ไม่พบ SKU ที่ตรงกับคำค้น/ตัวกรอง ลองล้างตัวกรองดู" : "ยังไม่มีรายการ"}</td></tr>
               ) : displayItems.map((row, i) => (
                 <tr key={row.SKU} className={`border-b border-[#F4F7F5] dark:border-white/5 hover:bg-[#F7FBF8] dark:hover:bg-white/3 transition-colors`}>
                   <td className="px-2.5 py-2 align-top font-mono text-xs text-gray-900 dark:text-white whitespace-nowrap">
@@ -483,14 +524,18 @@ export default function SkuListPage() {
                         : <span className="text-gray-300 dark:text-gray-700 text-xs">—</span>
                     })()}
                   </td>
-                  <td className="px-2.5 py-2 align-top text-right text-gray-900 dark:text-white whitespace-nowrap">{row.ราคาต่อหน่วย > 0 ? row.ราคาต่อหน่วย.toLocaleString() : "—"}</td>
+                  <td className="px-2.5 py-2 align-top text-right text-gray-900 dark:text-white whitespace-nowrap">{row.ราคาต่อหน่วย > 0 ? row.ราคาต่อหน่วย.toLocaleString("th-TH", { maximumFractionDigits: 2 }) : "—"}</td>
                   <td className="px-2.5 py-2 align-top text-gray-500 dark:text-gray-400">{row.หน่วย}</td>
                   <td className="px-2.5 py-2 align-top text-gray-500 dark:text-gray-400 whitespace-nowrap">{row.ยี่ห้อ || "—"}</td>
                   <td className="px-2.5 py-2 align-top text-gray-500 dark:text-gray-400 whitespace-nowrap text-xs max-w-50 truncate">
-                    {row.ทะเบียนหรือรุ่นรถ
-                      ? <span className="inline-block rounded px-1.5 py-0.5 bg-gray-100 dark:bg-white/8 text-gray-600 dark:text-gray-300 font-medium">{row.ทะเบียนหรือรุ่นรถ}</span>
-                      : <span className="text-gray-300 dark:text-gray-700">—</span>
-                    }
+                    {(() => {
+                      // เก็บเป็น array (หลายคัน) — เดิมแสดงตรง ๆ แล้วชื่อติดกันเป็นพรืด
+                      const v = row.ทะเบียนหรือรุ่นรถ as unknown
+                      const text = Array.isArray(v) ? v.filter(Boolean).join(", ") : String(v ?? "")
+                      return text
+                        ? <span title={text} className="inline-block rounded px-1.5 py-0.5 bg-gray-100 dark:bg-white/8 text-gray-600 dark:text-gray-300 font-medium">{text}</span>
+                        : <span className="text-gray-300 dark:text-gray-700">—</span>
+                    })()}
                   </td>
                   <td className="px-2.5 py-2 align-top whitespace-nowrap">
                     <span className="inline-block rounded px-1.5 py-0.5 text-[11px] font-medium bg-gray-100 dark:bg-white/8 text-gray-600 dark:text-gray-300">{row.Grade}</span>
@@ -526,10 +571,10 @@ export default function SkuListPage() {
                   {isAdmin && (
                     <td className="px-2.5 py-2 align-top whitespace-nowrap">
                       <div className="flex items-center gap-2">
-                        <Link href={`/sku/${row.SKU}`} className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
+                        <Link href={`/sku/${encodeURIComponent(row.SKU)}`} aria-label={`แก้ไข ${row.SKU}`} title="แก้ไข" className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
                           <Pencil size={13} />
                         </Link>
-                        <button onClick={() => handleDelete(row.SKU)} disabled={deleting === row.SKU} className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors disabled:opacity-50">
+                        <button type="button" onClick={() => handleDelete(row.SKU)} disabled={deleting === row.SKU} aria-label={`ลบ ${row.SKU}`} title="ลบ" className="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors disabled:opacity-50">
                           <Trash2 size={13} />
                         </button>
                       </div>
@@ -546,10 +591,10 @@ export default function SkuListPage() {
           <div className="flex items-center justify-between px-4 py-3 border-t border-[#EEF2F0] dark:border-white/8">
             <p className="text-[12px] text-[#6B7C72]" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>หน้า {page} / {totalPages}</p>
             <div className="flex gap-2">
-              <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1} className="flex items-center justify-center h-8 w-8 rounded-[10px] border border-[#EEF2F0] dark:border-white/10 disabled:opacity-40 hover:bg-[#F0FDF4] text-[#6B7C72] hover:text-[#1B8C4B] transition-colors">
+              <button type="button" aria-label="หน้าก่อน" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1} className="flex items-center justify-center h-8 w-8 rounded-[10px] border border-[#EEF2F0] dark:border-white/10 disabled:opacity-40 hover:bg-[#F0FDF4] text-[#6B7C72] hover:text-[#1B8C4B] transition-colors">
                 <ChevronLeft size={14} />
               </button>
-              <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages} className="flex items-center justify-center h-8 w-8 rounded-[10px] border border-[#EEF2F0] dark:border-white/10 disabled:opacity-40 hover:bg-[#F0FDF4] text-[#6B7C72] hover:text-[#1B8C4B] transition-colors">
+              <button type="button" aria-label="หน้าถัดไป" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page >= totalPages} className="flex items-center justify-center h-8 w-8 rounded-[10px] border border-[#EEF2F0] dark:border-white/10 disabled:opacity-40 hover:bg-[#F0FDF4] text-[#6B7C72] hover:text-[#1B8C4B] transition-colors">
                 <ChevronRight size={14} />
               </button>
             </div>

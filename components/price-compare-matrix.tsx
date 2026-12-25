@@ -1,5 +1,5 @@
 "use client"
-// components/price-compare-matrix.tsx — ตารางเทียบราคา รายการ × Supplier 1–4 + สรุปยอด (คำนวณสดจาก lib/price-compare)
+// components/price-compare-matrix.tsx — ตารางเทียบราคา รายการ × Supplier 1–5 + สรุปยอด (คำนวณสดจาก lib/price-compare)
 import { Fragment, useState } from "react"
 import { Plus, Trash2, ArrowUp, ArrowDown, ExternalLink, UserPlus, Link2, AlertTriangle, BadgeCheck } from "lucide-react"
 import { VendorCombobox } from "@/components/vendor-combobox"
@@ -20,7 +20,8 @@ import {
 
 type Props = {
   doc: PriceCompare
-  onChange: (patch: Partial<Pick<PriceCompare, "items" | "suppliers" | "lineSupplier">>) => void
+  // meta.removedSupplier = ลบคอลัมน์ไหน (0-based) — ฟอร์มใช้ state ล่าสุดตัดเอง เพราะ patch ที่สร้างหลัง swal อาจเก่า
+  onChange: (patch: Partial<Pick<PriceCompare, "items" | "suppliers" | "lineSupplier">>, meta?: { removedSupplier?: number }) => void
   readOnly?: boolean
 }
 
@@ -96,7 +97,12 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
   }
   // ลบทั้งรายการ (ทุกแถวเกรด) — รายการหลายเกรดถามก่อน เพราะราคาหลายช่องหายพร้อมกัน
   const removeGroup = async (g: PcGroup) => {
-    if (g.rows.length > 1) {
+    if (g.rows.length === 1 && suppliers.some((sp) => sp.prices[g.rows[0]] != null)) {
+      // แถวที่กรอกราคาไว้แล้ว — ถามก่อน กันกดถังขยะพลาด
+      const name = items[g.rows[0]].name
+      const ok = await swalConfirm(`ลบรายการ${name ? ` "${name}"` : ""}?`, "ราคาของทุกเจ้าในแถวนี้จะหายไปด้วย")
+      if (!ok.isConfirmed) return
+    } else if (g.rows.length > 1) {
       const name = items[g.rows[0]].name
       const ok = await swalConfirm(`ลบทั้งรายการ${name ? ` "${name}"` : ""}?`, `ราคาทั้ง ${g.rows.length} เกรดของทุกเจ้าจะถูกลบ`)
       if (!ok.isConfirmed) return
@@ -128,10 +134,18 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
   const addSupplier = () => suppliers.length < MAX_SUPPLIERS && onChange({ suppliers: [...suppliers, emptySupplier(items.length)] })
   // ลบคอลัมน์แล้วเลขลำดับของเจ้าที่อยู่ถัดไปเลื่อนขึ้น — การมอบหมายรายบรรทัดต้องเลื่อนตาม ไม่งั้นชี้ผิดเจ้าเงียบๆ
   // (selectedSupplier / committee[].pickedSupplier เลื่อนที่ onMatrixChange ในฟอร์ม เพราะไม่ได้อยู่ในพื้นที่ของตารางนี้)
-  const removeSupplier = (s: number) => onChange({
-    suppliers: suppliers.filter((_, i) => i !== s),
-    lineSupplier: lineSupplier.map((v) => renumberAfterRemoval(v, s)),
-  })
+  // มีข้อมูลแล้ว (ชื่อ / ราคา / ไฟล์แนบ) ถามก่อน — ลบคอลัมน์แล้วราคา เงื่อนไข และใบเสนอราคาของเจ้านี้หายหมด
+  const removeSupplier = async (s: number) => {
+    const sp = suppliers[s]
+    if (sp && (sp.name.trim() || sp.prices.some((p) => p != null) || sp.quotationFiles.length > 0)) {
+      const ok = await swalConfirm(`ลบ Supplier ${s + 1}${sp.name ? ` (${sp.name})` : ""}?`, "ราคา เงื่อนไข และใบเสนอราคาที่แนบของเจ้านี้จะหายไปด้วย")
+      if (!ok.isConfirmed) return
+    }
+    onChange({
+      suppliers: suppliers.filter((_, i) => i !== s),
+      lineSupplier: lineSupplier.map((v) => renumberAfterRemoval(v, s)),
+    }, { removedSupplier: s })
+  }
 
   // ---------- หมวด ----------
   // ชื่อหมวดถัดไป: อะไหล่ → ค่าแรง → หมวดใหม่ (ซ้ำก็ต่อเลข) — ชื่อซ้ำกับหมวดข้างบนจะรวมเป็นหมวดเดียวทันที จึงต้องไม่ซ้ำ
@@ -204,7 +218,7 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
             title={picked ? "กดซ้ำเพื่อล้างการเลือกของรายการนี้" : gradeMode && (groupOfRow[r]?.rows.length ?? 1) > 1 ? "ใช้เกรดนี้จาก supplier นี้ (เลือกได้ 1 ช่องต่อรายการ)" : "ใช้ supplier นี้สำหรับรายการนี้ (ผสมข้าม supplier)"}
             className="h-3.5 w-3.5 shrink-0 accent-[#1B8C4B]" />
           <span aria-hidden className={`w-2.5 shrink-0 text-center text-xs font-bold ${picked ? "text-emerald-700 dark:text-emerald-300" : "text-transparent"}`}>✓</span>
-          <DecimalInput ariaLabel="ราคาต่อหน่วย" value={p ?? null} disabled={readOnly} onValue={(n) => setPrice(s, r, n)} placeholder="—" className={cellInput} />
+          <DecimalInput ariaLabel={`ราคาต่อหน่วย S${s + 1} ${label.trim()}`} value={p ?? null} disabled={readOnly} onValue={(n) => setPrice(s, r, n)} placeholder="—" className={cellInput} />
           <span className={`w-24 shrink-0 text-right text-xs tabular-nums ${best ? "font-semibold text-emerald-700" : "text-gray-500"}`}>{p != null ? fmtMoney(lineTotal(it, p)) : ""}</span>
         </div>
       </td>
@@ -219,8 +233,8 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
         <span>{gi + 1}</span>
         {!readOnly && (
           <span className="hidden group-hover:flex flex-col">
-            <button type="button" onClick={() => moveGroup(gi, -1)} title={crossesSection(gi, -1) ? "ย้ายไปหมวดก่อนหน้า" : "เลื่อนขึ้น"} className="text-gray-300 hover:text-gray-600"><ArrowUp size={10} /></button>
-            <button type="button" onClick={() => moveGroup(gi, 1)} title={crossesSection(gi, 1) ? "ย้ายไปหมวดถัดไป" : "เลื่อนลง"} className="text-gray-300 hover:text-gray-600"><ArrowDown size={10} /></button>
+            <button type="button" onClick={() => moveGroup(gi, -1)} title={crossesSection(gi, -1) ? "ย้ายไปหมวดก่อนหน้า" : "เลื่อนขึ้น"} aria-label={`${crossesSection(gi, -1) ? "ย้ายไปหมวดก่อนหน้า" : "เลื่อนขึ้น"}: รายการ ${gi + 1}`} className="text-gray-300 hover:text-gray-600"><ArrowUp size={10} /></button>
+            <button type="button" onClick={() => moveGroup(gi, 1)} title={crossesSection(gi, 1) ? "ย้ายไปหมวดถัดไป" : "เลื่อนลง"} aria-label={`${crossesSection(gi, 1) ? "ย้ายไปหมวดถัดไป" : "เลื่อนลง"}: รายการ ${gi + 1}`} className="text-gray-300 hover:text-gray-600"><ArrowDown size={10} /></button>
           </span>
         )}
       </div>
@@ -280,7 +294,7 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
           {itemCells(g)}
           {priceCells(r, `pc-line-${r}`, `แถว ${gi + 1}`)}
           {!readOnly && (
-            <td className={`${td} text-center`}>{groups.length > 1 && <button type="button" onClick={() => void removeGroup(g)} title="ลบแถว" className="text-gray-300 hover:text-red-600"><Trash2 size={13} /></button>}</td>
+            <td className={`${td} text-center`}>{groups.length > 1 && <button type="button" onClick={() => void removeGroup(g)} title="ลบแถว" aria-label={`ลบรายการ ${gi + 1}`} className="text-gray-300 hover:text-red-600"><Trash2 size={13} /></button>}</td>
           )}
         </tr>
       )
@@ -300,7 +314,7 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
               : <span className="text-amber-700 dark:text-amber-400">{g.rows.length} เกรด — ยังไม่เลือกเกรด (เลือก 1 ช่อง: เกรด + เจ้า)</span>}
           </td>
           {!readOnly && (
-            <td className={`${td} text-center`}>{groups.length > 1 && <button type="button" onClick={() => void removeGroup(g)} title="ลบทั้งรายการ (ทุกเกรด)" className="text-gray-300 hover:text-red-600"><Trash2 size={13} /></button>}</td>
+            <td className={`${td} text-center`}>{groups.length > 1 && <button type="button" onClick={() => void removeGroup(g)} title="ลบทั้งรายการ (ทุกเกรด)" aria-label={`ลบรายการ ${gi + 1} ทุกเกรด`} className="text-gray-300 hover:text-red-600"><Trash2 size={13} /></button>}</td>
           )}
         </tr>
         {g.rows.map((r, k) => {
@@ -321,7 +335,7 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
               <td className={`${td} px-2 text-xs text-gray-400`}>{it.unit}</td>
               {priceCells(r, radioName, ` ${head.name || `รายการ ${gi + 1}`} เกรด ${gradeLabel}`)}
               {!readOnly && (
-                <td className={`${td} text-center`}><button type="button" onClick={() => removeGrade(g, r)} title="ลบเกรดนี้" className="text-gray-300 hover:text-red-600"><Trash2 size={13} /></button></td>
+                <td className={`${td} text-center`}><button type="button" onClick={() => removeGrade(g, r)} title="ลบเกรดนี้" aria-label={`ลบเกรด ${gradeLabel} ของรายการ ${gi + 1}`} className="text-gray-300 hover:text-red-600"><Trash2 size={13} /></button></td>
               )}
             </tr>
           )
@@ -339,8 +353,8 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
           <div className="flex items-center gap-1.5">
             {!readOnly && (
               <span className="flex flex-col">
-                <button type="button" disabled={si === 0} onClick={() => moveSection(si, -1)} title="เลื่อนหมวดขึ้น" className="text-gray-300 hover:text-gray-600 disabled:opacity-30"><ArrowUp size={10} /></button>
-                <button type="button" disabled={si === sections.length - 1} onClick={() => moveSection(si, 1)} title="เลื่อนหมวดลง" className="text-gray-300 hover:text-gray-600 disabled:opacity-30"><ArrowDown size={10} /></button>
+                <button type="button" disabled={si === 0} onClick={() => moveSection(si, -1)} title="เลื่อนหมวดขึ้น" aria-label={`เลื่อนหมวดที่ ${si + 1} ขึ้น`} className="text-gray-300 hover:text-gray-600 disabled:opacity-30"><ArrowUp size={10} /></button>
+                <button type="button" disabled={si === sections.length - 1} onClick={() => moveSection(si, 1)} title="เลื่อนหมวดลง" aria-label={`เลื่อนหมวดที่ ${si + 1} ลง`} className="text-gray-300 hover:text-gray-600 disabled:opacity-30"><ArrowDown size={10} /></button>
               </span>
             )}
             <span className="shrink-0 text-[11px] font-semibold text-[#B45309]">หมวด</span>
@@ -369,7 +383,7 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
         ))}
         {!readOnly && (
           <td className={`${hc} text-center`}>
-            {sections.length > 1 && <button type="button" onClick={() => void removeSection(sec)} title="ลบหมวดนี้ (รวมรายการในหมวด)" className="text-gray-300 hover:text-red-600"><Trash2 size={13} /></button>}
+            {sections.length > 1 && <button type="button" onClick={() => void removeSection(sec)} title="ลบหมวดนี้ (รวมรายการในหมวด)" aria-label={`ลบหมวด ${sec.name || si + 1}`} className="text-gray-300 hover:text-red-600"><Trash2 size={13} /></button>}
           </td>
         )}
       </tr>
@@ -485,7 +499,7 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
                     )}
                   </div>
                   {!readOnly && suppliers.length > 1 && (
-                    <button type="button" onClick={() => removeSupplier(s)} title="ลบ supplier" className="text-gray-400 hover:text-red-600"><Trash2 size={14} /></button>
+                    <button type="button" onClick={() => void removeSupplier(s)} title="ลบ supplier" aria-label={`ลบ Supplier ${s + 1}`} className="text-gray-400 hover:text-red-600"><Trash2 size={14} /></button>
                   )}
                 </div>
                 {/* ป้ายสถานะทะเบียนของเจ้ารายนี้ + ทางเข้าสร้างชื่อชั่วคราว (ช่องที่ยังว่าง) */}
@@ -520,7 +534,7 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
                   )}
                 </div>
                 <input value={sp.note} disabled={readOnly} onChange={(e) => patchSupplier(s, { note: e.target.value })} placeholder="หมายเหตุ เช่น ราคานี้เป็นราคาซ่อมของเดิม" className={`${textInput} mt-1 text-xs font-normal`} />
-                <select value={sp.vatMode} disabled={readOnly} onChange={(e) => patchSupplier(s, { vatMode: e.target.value as PcVatMode })} title="ฐานราคาที่เสนอ — ระบบ normalize ให้เทียบกันที่สุทธิ" className="mt-1 w-full rounded-md border border-[#E2E8E4] dark:border-white/10 bg-white dark:bg-[#0f1117] px-1.5 py-0.5 text-[11px] font-normal">
+                <select value={sp.vatMode} disabled={readOnly} onChange={(e) => patchSupplier(s, { vatMode: e.target.value as PcVatMode })} title="ฐานราคาที่เสนอ — เทียบกันที่ยอดสุทธิหลัง VAT" aria-label={`ฐานราคา VAT ของ Supplier ${s + 1}`} className="mt-1 w-full rounded-md border border-[#E2E8E4] dark:border-white/10 bg-white dark:bg-[#0f1117] px-1.5 py-0.5 text-[11px] font-normal">
                   {(Object.keys(VAT_MODE_LABEL) as PcVatMode[]).map((m) => <option key={m} value={m}>{VAT_MODE_LABEL[m]}</option>)}
                 </select>
               </th>
@@ -528,7 +542,7 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
             {!readOnly && (
               <th className={`${th} w-10`}>
                 {suppliers.length < MAX_SUPPLIERS && (
-                  <button type="button" onClick={addSupplier} title="เพิ่ม supplier" className="rounded-md border border-dashed border-[#1B8C4B] p-1 text-[#1B8C4B] hover:bg-[#1B8C4B]/10"><Plus size={14} /></button>
+                  <button type="button" onClick={addSupplier} title="เพิ่ม supplier" aria-label="เพิ่ม supplier" className="rounded-md border border-dashed border-[#1B8C4B] p-1 text-[#1B8C4B] hover:bg-[#1B8C4B]/10"><Plus size={14} /></button>
                 )}
               </th>
             )}
@@ -573,7 +587,7 @@ export function PriceCompareMatrix({ doc, onChange, readOnly }: Props) {
               {suppliers.map((sp, s) => (
                 <td key={s} colSpan={2} className={`${td} text-right tabular-nums ${key === "net" && s === lowNet ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20" : ""}`}>
                   {key === "discount" && !readOnly
-                    ? <DecimalInput ariaLabel="ส่วนลด" value={sp.discount || null} onValue={(n) => patchSupplier(s, { discount: n ?? 0 })} placeholder="0.00" className={cellInput} />
+                    ? <DecimalInput ariaLabel={`ส่วนลด S${s + 1}`} value={sp.discount || null} onValue={(n) => patchSupplier(s, { discount: n ?? 0 })} placeholder="0.00" className={cellInput} />
                     : key !== "discount" && !covers[s]
                     ? <span title="ยังคิดยอดตามเกรดที่เลือกไม่ได้ — ยังไม่เลือกเกรดครบทุกรายการ หรือเจ้านี้ไม่ได้เสนอราคาเกรดที่เลือก" className="px-2 text-xs font-normal text-amber-700 dark:text-amber-400">ไม่ครบ</span>
                     : key === "vat" && sp.vatMode !== "excl"

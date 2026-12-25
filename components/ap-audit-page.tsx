@@ -33,15 +33,21 @@ export function ApAuditPage() {
   const [loading, setLoading] = useState(true)
   const [running, setRunning] = useState(false)
 
-  const load = useCallback(async () => {
+  // silent = ใช้ตอนวนรอผลหลังกด "ตรวจเดี๋ยวนี้" — ล้มรอบไหนก็รอรอบถัดไป ไม่ต้องเด้ง error ทุก 5 วินาที
+  const load = useCallback(async (silent?: boolean) => {
     try {
       const res = await fetch("/api/ap-tracking/audit", { cache: "no-store" })
-      const d = await res.json()
-      if (!res.ok) throw new Error(d?.error ?? "โหลดผลตรวจไม่สำเร็จ")
-      setAudit(d.audit ?? null)
-      return d.audit as Audit | null
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d?.error ?? "โหลดผลตรวจไม่สำเร็จ ลองโหลดหน้าใหม่อีกครั้ง")
+      // เติมค่าว่างให้ส่วนที่ pipeline อาจไม่ได้เขียน — กันหน้าพังถ้าเอกสารผลตรวจไม่ครบ
+      const a: Audit | null = d.audit ? {
+        months: [], missing_items: [], missing_items_total: 0, ...d.audit,
+        totals: { atms: 0, mongo: 0, with_items: 0, diff: 0, unreadable_months: 0, ...d.audit.totals },
+      } : null
+      setAudit(a)
+      return a
     } catch (e) {
-      swalError(e instanceof Error ? e.message : "โหลดผลตรวจไม่สำเร็จ")
+      if (!silent) swalError(e instanceof Error ? e.message : "โหลดผลตรวจไม่สำเร็จ")
       return null
     } finally { setLoading(false) }
   }, [])
@@ -52,7 +58,7 @@ export function ApAuditPage() {
   useEffect(() => {
     if (started.current) return
     started.current = true
-    const t = setTimeout(load, 0)
+    const t = setTimeout(() => load(), 0)
     return () => clearTimeout(t)
   }, [load])
 
@@ -63,16 +69,18 @@ export function ApAuditPage() {
     const before = audit?.at ?? ""
     try {
       const res = await fetch("/api/ap-tracking/audit", { method: "POST" })
-      const d = await res.json()
-      if (res.status === 429) { swalToast("info", `เพิ่งตรวจไปเมื่อกี้ — ลองใหม่ในอีก ${d.retry_after_min} นาที`); return }
-      if (!res.ok) throw new Error(d?.detail ? JSON.stringify(d.detail) : (d?.error ?? "สั่งตรวจไม่สำเร็จ"))
-      swalToast("success", "สั่งตรวจแล้ว — กำลังรอผล")
+      const d = await res.json().catch(() => ({}))
+      if (res.status === 429) { swalToast("info", `เพิ่งตรวจไปเมื่อกี้ ลองใหม่ในอีก ${d.retry_after_min ?? 5} นาที`); return }
+      // 502 = ตัวตรวจฝั่ง api-ncac ไม่ตอบ — ไม่โชว์รายละเอียดดิบ (JSON) ให้ผู้ใช้
+      if (res.status === 502) throw new Error("สั่งตรวจไม่สำเร็จ ตัวตรวจยังไม่ตอบ ลองใหม่อีกสักครู่")
+      if (!res.ok) throw new Error(d?.error ?? "สั่งตรวจไม่สำเร็จ")
+      swalToast("success", d?.status === "already_running" ? "กำลังตรวจอยู่แล้ว รอผลสักครู่" : "สั่งตรวจแล้ว กำลังรอผล")
       for (let i = 0; i < 24; i++) {
         await new Promise((r) => setTimeout(r, 5000))
-        const fresh = await load()
+        const fresh = await load(true)
         if (fresh && fresh.at !== before) { swalToast("success", "ตรวจเสร็จแล้ว"); return }
       }
-      swalToast("info", "ยังไม่ได้ผลใหม่ — กดรีเฟรชอีกครั้งในอีกสักครู่")
+      swalToast("info", "ยังไม่ได้ผลใหม่ ลองโหลดหน้านี้ใหม่อีกสักครู่")
     } catch (e) {
       swalError(e instanceof Error ? e.message : "สั่งตรวจไม่สำเร็จ")
     } finally { setRunning(false) }
@@ -166,6 +174,9 @@ export function ApAuditPage() {
                 </tr>
               )
             })}
+            {!loading && audit && audit.months.length === 0 && (
+              <tr><td colSpan={5} className="px-3 py-16 text-center text-gray-400">ยังไม่มีรายการ</td></tr>
+            )}
             {!loading && !audit && (
               <tr><td colSpan={5} className="px-3 py-16 text-center text-gray-400">ยังไม่มีผลตรวจ — กด “ตรวจเดี๋ยวนี้”</td></tr>
             )}

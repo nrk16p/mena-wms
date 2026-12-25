@@ -10,7 +10,7 @@ import {
 import { BrandCombobox } from "@/components/brand-combobox"
 import { VehicleMultiSelect } from "@/components/vehicle-multi-select"
 import { ImageUpload } from "@/components/image-upload"
-import { swalError } from "@/lib/swal"
+import { swalError, swalToast } from "@/lib/swal"
 import type { SkuImage } from "@/lib/media"
 import PartsPage from "@/app/codes/parts/page"
 import { L1_FILTER } from "@/lib/sku-convert-core"
@@ -67,6 +67,7 @@ export default function NewSkuPage() {
 
   const [previewSku, setPreviewSku] = useState("")
   const [saving, setSaving]         = useState(false)
+  const savingRef                   = useRef(false)   // กันดับเบิลคลิกส่งซ้ำ → ได้ SKU ซ้ำสองใบ
   const [error, setError]           = useState("")
 
   // All fetched from MongoDB — static codes are fallback only
@@ -110,6 +111,7 @@ export default function NewSkuPage() {
   // Filter L1 options by expense type
   useEffect(() => {
     const allowed = L1_FILTER[type]
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ล้าง/รีเซ็ตตัวเลือกตามหมวดที่เปลี่ยน (โค้ดเดิม ยังไม่ได้รื้อ)
     if (!allowed) { setL1Options(allL1Options); return }
     const filtered = Object.fromEntries(
       Object.entries(allL1Options).filter(([code]) => allowed.includes(code))
@@ -122,6 +124,7 @@ export default function NewSkuPage() {
 
   // Load L2 from MongoDB when L1 or expense type changes
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ล้าง/รีเซ็ตตัวเลือกตามหมวดที่เปลี่ยน (โค้ดเดิม ยังไม่ได้รื้อ)
     if (!l1) { setL2Options({}); return }
     fetch(`/api/codes/SUB_ASSEMBLY_L2?parent=${l1}&expenseType=${type}`)
       .then((r) => r.json())
@@ -137,6 +140,7 @@ export default function NewSkuPage() {
 
   // Load L3 from MongoDB when L1+L2 or expense type changes
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ล้าง/รีเซ็ตตัวเลือกตามหมวดที่เปลี่ยน (โค้ดเดิม ยังไม่ได้รื้อ)
     if (!l1 || !l2) { setL3Options({}); setL3(""); return }
     fetch(`/api/codes/COMPONENT_L3?parent=${l1}:${l2}&expenseType=${type}`)
       .then((r) => r.json())
@@ -166,15 +170,23 @@ export default function NewSkuPage() {
   }, [type])
 
   // Reset downstream when L1 changes
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- ล้าง/รีเซ็ตตัวเลือกตามหมวดที่เปลี่ยน (โค้ดเดิม ยังไม่ได้รื้อ)
   useEffect(() => { setL2(""); setL3("") }, [l1])
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- ล้าง/รีเซ็ตตัวเลือกตามหมวดที่เปลี่ยน (โค้ดเดิม ยังไม่ได้รื้อ)
   useEffect(() => { setL3("") }, [l2])
 
   // Preview SKU
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ล้าง/รีเซ็ตตัวเลือกตามหมวดที่เปลี่ยน (โค้ดเดิม ยังไม่ได้รื้อ)
     if (!wh || !type || !l1 || !l2 || (l3Required && !l3)) { setPreviewSku(""); return }
-    fetch(`/api/sku/next-seq?wh=${wh}&type=${type}&l1=${l1}&l2=${l2}&l3=${l3}`)
-      .then((r) => r.json())
-      .then((d) => setPreviewSku(d.sku ?? ""))
+    // เปลี่ยนหมวดเร็ว ๆ คำตอบเก่าอาจมาถึงทีหลัง — ทิ้งผลของรอบที่ไม่ใช่ล่าสุด
+    let alive = true
+    const qs = new URLSearchParams({ wh, type, l1, l2, l3 })
+    fetch(`/api/sku/next-seq?${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (alive) setPreviewSku(d?.sku ?? "") })
+      .catch(() => { if (alive) setPreviewSku("") })
+    return () => { alive = false }
   }, [wh, type, l1, l2, l3])
 
   /** รหัส → ชื่อไทย ของช่องที่ตัวช่วยเสนอ ใช้แสดงให้คนอ่านรู้เรื่อง (เช่น BT → ล่าง) */
@@ -194,6 +206,7 @@ export default function NewSkuPage() {
 
   // Reset unit to DAY when switching to LAB and current unit is not valid
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ล้าง/รีเซ็ตตัวเลือกตามหมวดที่เปลี่ยน (โค้ดเดิม ยังไม่ได้รื้อ)
     if (type === "LAB" && !LAB_UNITS.includes(unit)) setUnit("DAY")
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type])
@@ -248,29 +261,39 @@ export default function NewSkuPage() {
     e.preventDefault()
     if (!l1 || !l2 || (l3Required && !l3)) { setError(l3Required ? "กรุณาเลือก L1, L2, L3" : "กรุณาเลือก L1, L2"); return }
     if (atmsCodes.length === 0) { setError("กรุณาระบุรหัส ATMS อย่างน้อย 1 รหัส"); return }
+    if (savingRef.current) return
+    savingRef.current = true
     setError("")
     setSaving(true)
 
-    const res = await fetch("/api/sku", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ wh, type, l1, l2, l3, nameTh, nameEn, partNo, positions, price: noPrice ? "0" : price, unit, brand, oemRef, compatRefs, vehicles, grade, atmsCodes, images }),
-    })
+    try {
+      const res = await fetch("/api/sku", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wh, type, l1, l2, l3, nameTh, nameEn, partNo, positions, price: noPrice ? "0" : price, unit, brand, oemRef, compatRefs, vehicles, grade, atmsCodes, images }),
+      })
+      const d = await res.json().catch(() => null)
 
-    setSaving(false)
-    if (!res.ok) {
-      const d = await res.json()
-      const msg = d.error ?? "เกิดข้อผิดพลาด"
+      if (!res.ok) {
+        const msg = d?.error ?? "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง"
+        setError(msg)
+        swalError(msg)
+        return
+      }
+
+      if (d?.status === "pending") {
+        router.push("/sku/pending-submitted")
+      } else {
+        await swalToast("success", d?.sku ? `สร้าง ${d.sku} แล้ว` : "สร้าง SKU แล้ว")
+        router.push(`/sku?highlight=${encodeURIComponent(d?.sku ?? "")}`)
+      }
+    } catch {
+      const msg = "เชื่อมต่อไม่ได้ ยังไม่ได้บันทึก ลองกดอีกครั้ง"
       setError(msg)
       swalError(msg)
-      return
-    }
-
-    const d = await res.json()
-    if (d.status === "pending") {
-      router.push("/sku/pending-submitted")
-    } else {
-      router.push(`/sku?highlight=${d.sku}`)
+    } finally {
+      savingRef.current = false
+      setSaving(false)
     }
   }
 
@@ -294,11 +317,11 @@ export default function NewSkuPage() {
     <div className="w-[600px] shrink-0">
       <div className="mb-6">
         <h1 className="text-[22px] text-[#14271C] dark:text-white" style={{ fontFamily: "'Mitr', sans-serif", fontWeight: 500 }}>เพิ่ม SKU ใหม่</h1>
-        <p className="text-[13px] text-[#6B7C72] mt-0.5" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>กรอกข้อมูลด้านล่าง ระบบจะสร้าง SKU ให้อัตโนมัติ</p>
+        <p className="text-[13px] text-[#6B7C72] mt-0.5" style={{ fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>กรอกข้อมูลด้านล่าง เลข SKU ออกให้เองตอนกดบันทึก</p>
         {!isAdmin && (
           <div className="mt-3 flex items-center gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 px-4 py-2.5 text-sm text-amber-700 dark:text-amber-400">
             <span className="shrink-0">⏳</span>
-            SKU ที่สร้างจะต้องรอ Admin อนุมัติก่อนจึงจะปรากฏในรายการ
+            SKU ที่สร้างต้องรอแอดมินอนุมัติก่อน ถึงจะขึ้นในรายการ SKU
           </div>
         )}
       </div>
@@ -354,7 +377,7 @@ export default function NewSkuPage() {
               )}
             </div>
           )}
-          <p className="text-[10px] text-blue-400 dark:text-blue-600 mt-1.5">รหัสอ้างอิงจากระบบ ATMS — เพิ่มได้หลายรหัส · เลือกแล้วระบบดึงข้อมูลมาช่วยกรอก</p>
+          <p className="text-[10px] text-blue-400 dark:text-blue-600 mt-1.5">รหัสอ้างอิงจาก ATMS — เพิ่มได้หลายรหัส · เลือกแล้วดึงข้อมูลจาก ATMS มาช่วยกรอก</p>
         </div>
       </div>
 
@@ -437,7 +460,7 @@ export default function NewSkuPage() {
               {positions.map((p) => (
                 <span key={p} className="inline-flex items-center gap-1 rounded bg-gray-100 dark:bg-white/10 text-gray-700 dark:text-gray-300 px-1.5 py-0.5 text-xs font-mono">
                   {p} — {posOptions[p]?.th ?? p}
-                  <button type="button" onClick={() => setPositions((prev) => prev.filter((x) => x !== p))} className="hover:text-red-500">×</button>
+                  <button type="button" aria-label={`เอาตำแหน่ง ${p} ออก`} onClick={() => setPositions((prev) => prev.filter((x) => x !== p))} className="hover:text-red-500">×</button>
                 </span>
               ))}
               <select
@@ -507,7 +530,7 @@ export default function NewSkuPage() {
               {compatRefs.map((c) => (
                 <span key={c} className="inline-flex items-center gap-1 rounded bg-gray-100 dark:bg-white/10 text-gray-700 dark:text-gray-300 px-1.5 py-0.5 text-xs font-mono">
                   {c}
-                  <button type="button" onClick={() => setCompatRefs((p) => p.filter((x) => x !== c))} className="hover:text-red-500">×</button>
+                  <button type="button" aria-label={`เอาเบอร์ ${c} ออก`} onClick={() => setCompatRefs((p) => p.filter((x) => x !== c))} className="hover:text-red-500">×</button>
                 </span>
               ))}
               <input
@@ -549,7 +572,8 @@ export default function NewSkuPage() {
         {error && <p className="text-sm text-red-500">{error}</p>}
 
         <div className="flex gap-3 pt-2">
-          <button type="submit" disabled={saving} className="flex-1 rounded-[13px] text-white py-3 text-[14px] font-medium hover:opacity-90 transition-opacity disabled:opacity-50" style={{ background: "#1B8C4B", boxShadow: "0 5px 12px -3px rgba(27,140,75,.5)", fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>
+          <button type="submit" disabled={saving} className="flex-1 inline-flex items-center justify-center gap-2 rounded-[13px] text-white py-3 text-[14px] font-medium hover:opacity-90 transition-opacity disabled:opacity-50" style={{ background: "#1B8C4B", boxShadow: "0 5px 12px -3px rgba(27,140,75,.5)", fontFamily: "'IBM Plex Sans Thai', sans-serif" }}>
+            {saving && <span className="h-3.5 w-3.5 rounded-full border-2 border-current border-t-transparent animate-spin" aria-hidden />}
             {saving ? "กำลังบันทึก..." : "บันทึก SKU"}
           </button>
           <button type="button" onClick={() => router.back()} className="rounded-lg border border-gray-200 dark:border-white/10 px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/8 transition-colors">

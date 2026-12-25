@@ -55,6 +55,7 @@ export function BrandCombobox({ options, value, onChange, className, onCreated }
   const [newEn, setNewEn]       = useState("")
   const [newCat, setNewCat]     = useState("other")
   const [addError, setAddError] = useState("")
+  const savingRef = useRef(false)   // กันกดซ้ำก่อน state saving ทันอัปเดต
 
   const filtered = query.trim()
     ? Object.entries(options).filter(([code, v]) =>
@@ -114,12 +115,14 @@ export function BrandCombobox({ options, value, onChange, className, onCreated }
   }
 
   async function createBrand() {
+    if (savingRef.current) return   // กด Enter ซ้ำระหว่างบันทึก — ไม่ยิงซ้ำ
     const code = toBrandCode(newCode)
     const th   = newTh.trim()
-    if (!code)        { setAddError("กรุณาระบุรหัสยี่ห้อ (A–Z, 0–9)"); return }
-    if (!th)          { setAddError("กรุณาระบุชื่อยี่ห้อ (ไทย)"); return }
+    if (!code)        { setAddError("ใส่รหัสยี่ห้อก่อน (A–Z, 0–9)"); return }
+    if (!th)          { setAddError("ใส่ชื่อยี่ห้อภาษาไทยก่อน"); return }
     if (options[code]) { setAddError(`รหัส ${code} มีอยู่แล้ว — ${options[code].th}`); return }
 
+    savingRef.current = true
     setSaving(true)
     setAddError("")
     const res = await fetch("/api/codes/BRAND", {
@@ -128,6 +131,7 @@ export function BrandCombobox({ options, value, onChange, className, onCreated }
       body: JSON.stringify({ code, th, en: newEn.trim(), meta: { category: newCat } }),
     }).catch(() => null)
 
+    savingRef.current = false
     setSaving(false)
 
     if (!res || !res.ok) {
@@ -189,7 +193,7 @@ export function BrandCombobox({ options, value, onChange, className, onCreated }
               <span className="flex-1 text-sm text-gray-400">— ไม่ระบุ —</span>
             )}
             {value && (
-              <button type="button" onClick={clear} className="shrink-0 text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors">
+              <button type="button" onClick={clear} aria-label="ล้างยี่ห้อ" title="ล้างยี่ห้อ" className="shrink-0 text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors">
                 <X size={13} />
               </button>
             )}
@@ -205,7 +209,7 @@ export function BrandCombobox({ options, value, onChange, className, onCreated }
             <div className="p-3 space-y-2" onClick={(e) => e.stopPropagation()}>
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-gray-900 dark:text-white">เพิ่มยี่ห้อใหม่</p>
-                <button type="button" onClick={closeAdd} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
+                <button type="button" onClick={closeAdd} aria-label="ปิดฟอร์มเพิ่มยี่ห้อ" className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
                   <X size={13} />
                 </button>
               </div>

@@ -2,7 +2,7 @@
 // หน้าเข้าสู่ระบบของเจ้าหนี้ — ชื่อผู้ใช้ = รหัสผู้ขาย · รหัสผ่านได้จากฝ่ายจัดซื้อ
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import { Eye, EyeOff } from "lucide-react"
+import { Eye, EyeOff, Loader2 } from "lucide-react"
 import { VP_FONT } from "@/components/vendor-portal/ui"
 import { COMPANY } from "@/lib/vendor-brand"
 
@@ -20,6 +20,7 @@ export default function VendorPortalLoginPage() {
     setError("")
     if (!username.trim() || !password) { setError("กรอกชื่อผู้ใช้และรหัสผ่านให้ครบ"); return }
     setBusy(true)
+    let ok = false
     try {
       const res = await fetch("/api/vendor-portal/login", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -27,11 +28,13 @@ export default function VendorPortalLoginPage() {
       })
       const d = await res.json().catch(() => ({}))
       if (!res.ok) { setError(d?.error ?? "เข้าสู่ระบบไม่สำเร็จ ลองใหม่อีกครั้ง"); return }
+      ok = true
       router.replace("/vendor-portal")
     } catch {
       setError("เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่")
     } finally {
-      setBusy(false)
+      // ผ่านแล้วล็อกปุ่มค้างไว้จนเปลี่ยนหน้า กันกดซ้ำ
+      if (!ok) setBusy(false)
     }
   }
 
@@ -68,7 +71,8 @@ export default function VendorPortalLoginPage() {
         </label>
         {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
         <button type="submit" disabled={busy}
-          className="h-12 w-full rounded-xl bg-[#046132] text-base font-semibold text-white transition hover:bg-[#023A1E] disabled:opacity-60">
+          className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#046132] text-base font-semibold text-white transition hover:bg-[#023A1E] disabled:opacity-60">
+          {busy && <Loader2 className="h-5 w-5 animate-spin" />}
           {busy ? "กำลังเข้าสู่ระบบ…" : "เข้าสู่ระบบ"}
         </button>
       </form>

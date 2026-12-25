@@ -24,11 +24,17 @@ export type LinkStatus = { linked: boolean; atmsUsername?: string; branch?: stri
 export const itemKey = (i: QItem) => (i.itemType === "return" && i.return ? `${i.no}:${i.return.rid}` : i.no)
 
 export async function api(url: string, init?: { method?: string; body?: unknown }) {
-  const r = await fetch(url, {
-    method: init?.method ?? "GET",
-    headers: init?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
-    body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
-  })
+  let r: Response
+  try {
+    r = await fetch(url, {
+      method: init?.method ?? "GET",
+      headers: init?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+    })
+  } catch {
+    // เน็ตหลุด/เซิร์ฟเวอร์ไม่ตอบ: fetch โยน TypeError ภาษาอังกฤษ ("Failed to fetch") — แปลงเป็นข้อความที่คนหน้างานอ่านรู้เรื่อง
+    throw Object.assign(new Error("เชื่อมต่อไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่"), { status: 0 })
+  }
   const j = await r.json().catch(() => ({}))
   if (!r.ok) throw Object.assign(new Error(j.error || "ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง"), { status: r.status })
   return j

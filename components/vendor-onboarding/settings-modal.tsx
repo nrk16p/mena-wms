@@ -7,7 +7,7 @@ import { ApiError, errMsg, getSettings, putSettings, type OnboardingSettings } f
 import { ModalShell, btn, inputCls } from "./admin-ui"
 
 const toList = (s: string) => s.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean)
-const emailOk = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
+const emailOk = (s: string) => s.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) // ตรงกับ server (validate.ts)
 
 export function SettingsModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const [form, setForm] = useState<{ passThreshold: string; reviewerEmails: string; approverEmails: string; linkDays: string } | null>(null)
@@ -26,11 +26,12 @@ export function SettingsModal({ onClose, onSaved }: { onClose: () => void; onSav
   const problems: string[] = []
   if (form) {
     const t = Number(form.passThreshold)
-    if (!Number.isInteger(t) || t < 1 || t > 50) problems.push("เกณฑ์ขั้นต่ำต้องเป็นเลข 1–50")
+    if (!Number.isInteger(t) || t < 1 || t > 21) problems.push("เกณฑ์ขั้นต่ำต้องเป็นเลข 1–21")
     const d = Number(form.linkDays)
     if (!Number.isInteger(d) || d < 1 || d > 90) problems.push("อายุลิงก์ต้องเป็นเลข 1–90 วัน")
     const bad = [...toList(form.reviewerEmails), ...toList(form.approverEmails)].filter((x) => !emailOk(x))
     if (bad.length) problems.push(`อีเมลไม่ถูก: ${bad.join(", ")}`)
+    if (new Set(toList(form.reviewerEmails)).size > 20 || new Set(toList(form.approverEmails)).size > 20) problems.push("ใส่อีเมลได้ช่องละไม่เกิน 20 คน")
   }
 
   async function save() {
@@ -78,18 +79,18 @@ export function SettingsModal({ onClose, onSaved }: { onClose: () => void; onSav
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="vo-set-thr" className={label}>เกณฑ์ผ่านขั้นต่ำ (ข้อ)</label>
-              <input id="vo-set-thr" inputMode="numeric" value={form.passThreshold} onChange={(e) => setForm({ ...form, passThreshold: e.target.value.replace(/\D/g, "") })} className={inputCls} />
-              <p className={help}>มีผลกับใบที่ส่งเข้ามาหลังบันทึก ใบเก่าใช้เกณฑ์เดิม</p>
+              <input id="vo-set-thr" inputMode="numeric" maxLength={2} value={form.passThreshold} onChange={(e) => setForm({ ...form, passThreshold: e.target.value.replace(/\D/g, "") })} className={inputCls} />
+              <p className={help}>สูงสุด 21 ข้อ · มีผลกับใบที่ส่งเข้ามาหลังบันทึก ใบเก่าใช้เกณฑ์เดิม</p>
             </div>
             <div>
               <label htmlFor="vo-set-days" className={label}>ลิงก์ขอเอกสารใช้ได้ (วัน)</label>
-              <input id="vo-set-days" inputMode="numeric" value={form.linkDays} onChange={(e) => setForm({ ...form, linkDays: e.target.value.replace(/\D/g, "") })} className={inputCls} />
+              <input id="vo-set-days" inputMode="numeric" maxLength={2} value={form.linkDays} onChange={(e) => setForm({ ...form, linkDays: e.target.value.replace(/\D/g, "") })} className={inputCls} />
             </div>
           </div>
           <div>
             <label htmlFor="vo-set-rev" className={label}>อีเมลผู้รีวิว</label>
             <textarea id="vo-set-rev" rows={3} value={form.reviewerEmails} onChange={(e) => setForm({ ...form, reviewerEmails: e.target.value })} className={`${inputCls} font-mono text-[12.5px]`} />
-            <p className={help}>บรรทัดละหนึ่งอีเมล</p>
+            <p className={help}>บรรทัดละหนึ่งอีเมล ไม่เกิน 20 คน</p>
           </div>
           <div>
             <label htmlFor="vo-set-app" className={label}>อีเมลผู้อนุมัติ</label>

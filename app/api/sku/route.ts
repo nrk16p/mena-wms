@@ -8,6 +8,9 @@ import { isAdmin } from "@/lib/roles"
 const DB   = process.env.MONGO_DB ?? "master_data"
 const COLL = "master_sku"
 
+// คำค้นเป็นข้อความธรรมดา — เบอร์อะไหล่มักมี ( ) + . ซึ่งถ้าส่งเป็น regex ตรง ๆ จะค้นผิดหรือพังเป็น 500
+const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 // GET /api/sku  — list with optional filters
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl
@@ -16,14 +19,14 @@ export async function GET(req: NextRequest) {
   const l1        = searchParams.get("l1")        ?? ""
   const l2        = searchParams.get("l2")        ?? ""
   const l3        = searchParams.get("l3")        ?? ""
-  const brand     = searchParams.get("brand")     ?? ""
+  const brand     = esc(searchParams.get("brand") ?? "")
   const grade     = searchParams.get("grade")     ?? ""
-  const vehicle   = searchParams.get("vehicle")   ?? ""
+  const vehicle   = esc((searchParams.get("vehicle") ?? "").trim())
   const status    = searchParams.get("status")    ?? ""
   const createdBy = searchParams.get("createdBy") ?? ""
-  const q         = searchParams.get("q")         ?? ""
-  const page    = Math.max(1, parseInt(searchParams.get("page") ?? "1"))
-  const limit   = Math.min(200, parseInt(searchParams.get("limit") ?? "50"))
+  const q         = esc((searchParams.get("q") ?? "").trim())
+  const page    = Math.max(1, parseInt(searchParams.get("page") ?? "1") || 1)
+  const limit   = Math.min(200, Math.max(1, parseInt(searchParams.get("limit") ?? "50") || 50))
 
   const filter: Record<string, unknown> = {}
   if (wh)      filter["คลังสินค้า"]        = wh
@@ -104,25 +107,30 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
   if (!session?.user?.email) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    return NextResponse.json({ error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 })
   }
 
-  const body = await req.json()
-  const { wh, type, l1, l2, l3, ...rest } = body
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "ข้อมูลที่ส่งมาอ่านไม่ได้ ลองกดบันทึกใหม่" }, { status: 400 })
+  }
+  const { wh, type, l1, l2, l3 = "", ...rest } = body
 
   const l3Required = !["LAB", "SVC", "CLN", "TRP"].includes(type)
   if (!wh || !type || !l1 || !l2 || (l3Required && !l3)) {
-    return NextResponse.json({ error: "Missing required fields: wh, type, l1, l2" + (l3Required ? ", l3" : "") }, { status: 400 })
+    return NextResponse.json({ error: "ข้อมูลไม่ครบ ต้องเลือกคลัง ประเภท L1 L2" + (l3Required ? " และ L3" : "") }, { status: 400 })
   }
 
   const client = await clientPromise
   const col    = client.db(DB).collection(COLL)
 
   // Auto-increment SEQ per wh+type+l1+l2+l3 (include pending in count so SKU is reserved)
-  const prefix = `${wh}-${type}-${l1}-${l2}-${l3}-`
+  // prefix ต้องตรงกับที่ buildSku สร้าง — ประเภทที่ไม่มี L3 (LAB/SVC/CLN/TRP) ไม่มีช่อง L3 ในรหัส
+  // เดิมใช้ "...-L2--" ซึ่งไม่เคยเจอ SKU ไหนเลย → ได้เลข 0001 ทุกครั้งแล้วชน unique index
+  const prefix = l3 ? `${wh}-${type}-${l1}-${l2}-${l3}-` : `${wh}-${type}-${l1}-${l2}-`
   async function nextSeq() {
     const last = await col
-      .find({ SKU: { $regex: `^${prefix}` } })
+      .find({ SKU: { $regex: `^${esc(prefix)}\\d+$` } })
       .sort({ SKU: -1 })
       .limit(1)
       .toArray()

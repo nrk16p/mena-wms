@@ -56,7 +56,8 @@ function Workspace({ id }: { id: string }) {
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const handleSave = useCallback(async (andNext: boolean) => {
-    if (saving || readOnly) return
+    // ยังโหลดไม่เสร็จ = ยังไม่มีการ์ดให้บันทึก (Ctrl+S ตอนนี้จะส่งรายการว่างไปทับของเดิม)
+    if (saving || readOnly || c.loading || !item) return
     const r = await save(andNext)
     if (!r.ok) return
     if (andNext) {
@@ -66,7 +67,7 @@ function Workspace({ id }: { id: string }) {
     setFlash("บันทึกแล้ว")
     if (flashTimer.current) clearTimeout(flashTimer.current)
     flashTimer.current = setTimeout(() => setFlash(""), 3000)
-  }, [saving, readOnly, save, router, c.next])
+  }, [saving, readOnly, c.loading, item, save, router, c.next])
 
   // Ctrl/Cmd+S saves (stays on the row)
   useEffect(() => {
@@ -95,6 +96,12 @@ function Workspace({ id }: { id: string }) {
       if (!r.isConfirmed) return
     }
     router.push(listHref())
+  }
+
+  async function removeEntry(i: number) {
+    const r = await swalConfirm(`ลบรหัสใหม่ #${i + 1}?`, "ข้อมูลที่กรอกในการ์ดนี้จะหายไป")
+    if (!r.isConfirmed) return
+    setEntries((prev) => prev.filter((_, j) => j !== i))
   }
 
   if (c.loading) return <LoadingView />
@@ -159,9 +166,11 @@ function Workspace({ id }: { id: string }) {
           <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[22px] border border-[#ffd9ae] bg-[#fff6ea] p-4 text-sm text-[#7a3b08] shadow-[var(--v2-shadow-card)]">
             <Lock aria-hidden className="h-5 w-5 shrink-0 text-[#ff8a3d]" />
             <p className="min-w-0 flex-1">
-              {holder ? <><b>{holder.name || holder.email}</b> กำลังแก้ไขรหัสนี้อยู่</> : "รหัสนี้เปิดดูได้อย่างเดียว"} — หน้านี้แก้ไขไม่ได้จนกว่าเขาจะบันทึกหรือออก
+              {holder
+                ? <><b>{holder.name || holder.email}</b> กำลังแก้ไขรหัสนี้อยู่ — แก้ไม่ได้จนกว่าเขาจะบันทึกหรือออกจากหน้า</>
+                : "รหัสนี้เปิดดูได้อย่างเดียว ตอนนี้แก้ไขไม่ได้"}
             </p>
-            <button type="button" className="v2-btn-soft" onClick={c.retake}><RefreshCw className="h-4 w-4" />ลองรับรหัสนี้อีกครั้ง</button>
+            <button type="button" className="v2-btn-soft" onClick={c.retake}><RefreshCw className="h-4 w-4" />ลองเปิดแก้อีกครั้ง</button>
           </div>
         )}
         {c.error && !readOnly && (
@@ -211,7 +220,7 @@ function Workspace({ id }: { id: string }) {
                 readOnly={readOnly}
                 autoFocus={i === 0 && !readOnly}
                 onChange={(patch) => setEntries((prev) => prev.map((x, j) => (j === i ? { ...x, ...patch } : x)))}
-                onRemove={entries.length > 1 ? () => setEntries((prev) => prev.filter((_, j) => j !== i)) : undefined}
+                onRemove={entries.length > 1 ? () => void removeEntry(i) : undefined}
               />
             ))}
 

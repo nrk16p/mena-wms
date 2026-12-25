@@ -59,23 +59,46 @@ export default function OeSearchPage() {
   const [items,   setItems]   = useState<MatchedItem[]>([])
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
+  const [error,   setError]   = useState("")
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // พิมพ์ต่อเนื่อง คำตอบของคำค้นเก่าอาจมาถึงทีหลัง — เอาแต่ผลของรอบล่าสุด
+  const seqRef = useRef(0)
 
   function doSearch(val: string) {
     if (debounce.current) clearTimeout(debounce.current)
-    if (!val.trim()) { setItems([]); setSearched(false); return }
+    const seq = ++seqRef.current
+    if (!val.trim()) { setItems([]); setSearched(false); setLoading(false); setError(""); return }
     debounce.current = setTimeout(async () => {
       setLoading(true)
+      setError("")
       setQ(val.trim())
-      const res  = await fetch(`/api/sku/oe-search?q=${encodeURIComponent(val.trim())}`)
-      const data = await res.json()
-      setItems(data.items ?? [])
-      setSearched(true)
-      setLoading(false)
+      try {
+        const res  = await fetch(`/api/sku/oe-search?q=${encodeURIComponent(val.trim())}`)
+        const data = await res.json().catch(() => null)
+        if (seq !== seqRef.current) return
+        if (!res.ok || !data) {
+          setItems([])
+          setError(data?.error ?? "ค้นหาไม่สำเร็จ ลองใหม่อีกครั้ง")
+        } else {
+          setItems(data.items ?? [])
+        }
+        setSearched(true)
+      } catch {
+        if (seq !== seqRef.current) return
+        setItems([])
+        setError("เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่")
+        setSearched(true)
+      } finally {
+        if (seq === seqRef.current) setLoading(false)
+      }
     }, 350)
   }
 
-  function clear() { setInput(""); setQ(""); setItems([]); setSearched(false) }
+  function clear() {
+    if (debounce.current) clearTimeout(debounce.current)   // ไม่งั้นผลของคำที่พิมพ์ค้างไว้จะเด้งกลับมา
+    seqRef.current++
+    setInput(""); setQ(""); setItems([]); setSearched(false); setLoading(false); setError("")
+  }
 
   const exactMatches  = items.filter((i) => i.isExact)
   const partialMatches = items.filter((i) => !i.isExact)
@@ -84,9 +107,9 @@ export default function OeSearchPage() {
     <div>
       {/* Header */}
       <div className="mb-6">
-        <h1 className="text-xl font-semibold text-gray-900 dark:text-white">OE Cross-Reference Search</h1>
+        <h1 className="text-xl font-semibold text-gray-900 dark:text-white">ค้นหาเบอร์ OE</h1>
         <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-          ค้นหาอะไหล่จากเบอร์อะไหล่, เบอร์แท้อ้างอิง (OEM), หรือเบอร์เทียบ — ระบบจะหา SKU ที่มีเบอร์เดียวกัน
+          พิมพ์เบอร์อะไหล่ เบอร์แท้ (OEM) หรือเบอร์เทียบ แล้วดูว่ามี SKU ไหนใช้เบอร์นี้อยู่แล้ว
         </p>
       </div>
 
@@ -98,10 +121,11 @@ export default function OeSearchPage() {
           value={input}
           onChange={(e) => { setInput(e.target.value); doSearch(e.target.value) }}
           placeholder="พิมพ์เบอร์อะไหล่ เช่น 23401-E0300, 16010-E0170 ..."
+          aria-label="ค้นหาเบอร์อะไหล่"
           className="w-full pl-10 pr-10 py-2.5 text-sm border border-gray-200 dark:border-white/10 rounded-xl bg-white dark:bg-[#0f1117] text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-900 dark:focus:ring-white/30 shadow-sm"
         />
         {input && (
-          <button onClick={clear} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-white">
+          <button type="button" onClick={clear} aria-label="ล้างคำค้น" title="ล้างคำค้น" className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-white">
             <X size={14} />
           </button>
         )}
@@ -122,10 +146,16 @@ export default function OeSearchPage() {
         <div className="text-sm text-gray-400 py-8 text-center">กำลังค้นหา...</div>
       )}
 
-      {!loading && searched && items.length === 0 && (
+      {!loading && error && (
+        <div className="rounded-xl border border-red-200 dark:border-red-800/50 bg-red-50 dark:bg-red-950/30 px-6 py-6 text-center text-sm text-red-600 dark:text-red-400">
+          {error}
+        </div>
+      )}
+
+      {!loading && !error && searched && items.length === 0 && (
         <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] px-6 py-16 text-center">
           <p className="text-sm text-gray-500 dark:text-gray-400">ไม่พบ SKU ที่มีเบอร์ <span className="font-mono font-semibold text-gray-900 dark:text-white">{q}</span></p>
-          <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">ลองค้นด้วยเบอร์บางส่วน เช่น "E0300" แทน "23401-E0300"</p>
+          <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">ลองค้นด้วยเบอร์บางส่วน เช่น “E0300” แทน “23401-E0300”</p>
         </div>
       )}
 
@@ -140,6 +170,10 @@ export default function OeSearchPage() {
               <span className="text-xs text-emerald-600 dark:text-emerald-400">({exactMatches.length} ตรงเป๊ะ)</span>
             )}
           </div>
+          {/* API ส่งมาไม่เกิน 100 รายการ — บอกให้รู้ว่าอาจมีมากกว่านี้ */}
+          {items.length >= 100 && (
+            <p className="text-xs text-amber-600 dark:text-amber-400 -mt-4">แสดงแค่ 100 รายการแรก พิมพ์เบอร์ให้ยาวขึ้นเพื่อให้เจอตรงกว่านี้</p>
+          )}
 
           {/* Exact matches */}
           {exactMatches.length > 0 && (
@@ -168,12 +202,12 @@ export default function OeSearchPage() {
       )}
 
       {/* Empty state — before search */}
-      {!loading && !searched && (
+      {!loading && !searched && !error && (
         <div className="rounded-xl border border-dashed border-gray-200 dark:border-white/8 px-6 py-16 text-center">
           <Layers size={36} className="mx-auto mb-3 text-gray-300 dark:text-gray-700" />
           <p className="text-sm font-medium text-gray-500 dark:text-gray-400">พิมพ์เบอร์อะไหล่เพื่อค้นหา Cross-Reference</p>
           <p className="text-xs text-gray-400 dark:text-gray-600 mt-1">
-            ระบบจะค้นหาจาก เบอร์อะไหล่ · เบอร์แท้อ้างอิง · เบอร์เทียบ
+            ค้นจาก เบอร์อะไหล่ · เบอร์แท้อ้างอิง · เบอร์เทียบ (เฉพาะ SKU ที่อนุมัติแล้ว)
           </p>
         </div>
       )}
@@ -187,8 +221,8 @@ function ResultTable({ items, q }: { items: MatchedItem[]; q: string }) {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-gray-200 dark:border-white/8 bg-gray-50 dark:bg-white/3">
-            {["SKU", "ชื่ออะไหล่", "เบอร์อะไหล่", "เบอร์แท้", "เบอร์เทียบ", "ประเภท", "ยี่ห้อ", "ราคา", "จับคู่จาก", ""].map((h) => (
-              <th key={h} className="px-3 py-2.5 text-left text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-600 whitespace-nowrap">{h}</th>
+            {["SKU", "ชื่ออะไหล่", "เบอร์อะไหล่", "เบอร์แท้", "เบอร์เทียบ", "ประเภท", "ยี่ห้อ", "ราคา", "จับคู่จาก", ""].map((h, i) => (
+              <th key={h || i} className="px-3 py-2.5 text-left text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-600 whitespace-nowrap">{h}</th>
             ))}
           </tr>
         </thead>
@@ -200,7 +234,7 @@ function ResultTable({ items, q }: { items: MatchedItem[]; q: string }) {
                 <td className="px-3 py-2.5 font-mono text-xs text-gray-900 dark:text-white whitespace-nowrap">{row.SKU}</td>
                 <td className="px-3 py-2.5 text-gray-900 dark:text-white max-w-[180px] truncate">{row.ชื่ออะไหล่_TH}</td>
                 <td className="px-3 py-2.5 font-mono text-xs text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                  {highlight(row.เบอร์อะไหล่ ?? "—", q)}
+                  {row.เบอร์อะไหล่ ? highlight(row.เบอร์อะไหล่, q) : <span className="text-gray-300 dark:text-gray-700">—</span>}
                 </td>
                 <td className="px-3 py-2.5 font-mono text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
                   {row.เบอร์แท้อ้างอิง ? highlight(row.เบอร์แท้อ้างอิง, q) : <span className="text-gray-300 dark:text-gray-700">—</span>}
@@ -215,11 +249,11 @@ function ResultTable({ items, q }: { items: MatchedItem[]; q: string }) {
                 </td>
                 <td className="px-3 py-2.5 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">{row.ยี่ห้อ || "—"}</td>
                 <td className="px-3 py-2.5 text-right text-xs text-gray-900 dark:text-white whitespace-nowrap">
-                  {row.ราคาต่อหน่วย > 0 ? row.ราคาต่อหน่วย.toLocaleString() : "—"}
+                  {row.ราคาต่อหน่วย > 0 ? row.ราคาต่อหน่วย.toLocaleString("th-TH", { maximumFractionDigits: 2 }) : "—"}
                 </td>
                 <td className="px-3 py-2.5 whitespace-nowrap">
                   <div className="flex flex-wrap gap-1">
-                    {row.matchedFields.map((f) => {
+                    {(row.matchedFields ?? []).map((f) => {
                       const cfg = FIELD_LABEL[f]
                       return cfg ? (
                         <span key={f} className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${cfg.color}`}>
@@ -230,7 +264,7 @@ function ResultTable({ items, q }: { items: MatchedItem[]; q: string }) {
                   </div>
                 </td>
                 <td className="px-3 py-2.5">
-                  <Link href={`/sku/${row.SKU}`} className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
+                  <Link href={`/sku/${encodeURIComponent(row.SKU)}`} aria-label={`เปิด ${row.SKU}`} title="เปิดดู SKU" className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
                     <ExternalLink size={13} />
                   </Link>
                 </td>

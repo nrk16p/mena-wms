@@ -3,7 +3,7 @@ import { listAttachments, countAttachments, type AttachItem } from "./attachment
 import { verifyEntries, type ChainResult } from "./chain"
 import { WORK_TYPE_LABEL, workTypeFromKind } from "./core"
 import { HttpError } from "./http"
-import { NotFoundError, swCol, swLogCol, type LogDoc } from "./db"
+import { NotFoundError, stampBkk, swCol, swLogCol, type LogDoc } from "./db"
 import type { SwRequest, SwWorkType } from "./types"
 
 export const AUDIT_MAX_ROWS = 400
@@ -180,20 +180,20 @@ export async function buildAuditWorkbook(from: unknown, to: unknown, f: AuditFil
   const wb = new ExcelJS.Workbook()
   const s1 = wb.addWorksheet("ใบเบิก")
   s1.columns = [
-    { header: "เลขที่ใบ", key: "no", width: 16 }, { header: "วันที่ยื่น", key: "at", width: 20 }, { header: "ประเภทงาน", key: "wt", width: 12 },
+    { header: "เลขที่ใบ", key: "no", width: 16 }, { header: "วันที่ยื่น (เวลาไทย)", key: "at", width: 20 }, { header: "ประเภทงาน", key: "wt", width: 12 },
     { header: "สถานะ", key: "st", width: 14 }, { header: "ผู้ขอ", key: "rq", width: 24 }, { header: "ทะเบียน", key: "pl", width: 12 },
     { header: "MR", key: "mr", width: 16 }, { header: "รายการ", key: "ln", width: 60 }, { header: "WD", key: "wd", width: 24 },
     { header: "DD", key: "dd", width: 24 }, { header: "จำนวนเหตุการณ์", key: "ev", width: 12 }, { header: "ไฟล์แนบ", key: "ap", width: 10 },
     { header: "โซ่ log", key: "ch", width: 16 },
   ]
-  for (const r of rows) s1.addRow({ no: r.no, at: r.createdAt.toISOString(), wt: r.workTypeLabel, st: r.status, rq: r.requester, pl: r.plate, mr: r.mr ?? "", ln: r.lines, wd: r.wd.join(", "), dd: r.dd.join(", "), ev: r.events, ap: r.attachments, ch: r.chainOk ? "ครบ ไม่ถูกแก้" : "พบความผิดปกติ" })
+  for (const r of rows) s1.addRow({ no: r.no, at: stampBkk(r.createdAt), wt: r.workTypeLabel, st: r.status, rq: r.requester, pl: r.plate, mr: r.mr ?? "", ln: r.lines, wd: r.wd.join(", "), dd: r.dd.join(", "), ev: r.events, ap: r.attachments, ch: r.chainOk ? "ครบ ไม่ถูกแก้" : "พบความผิดปกติ" })
   const s2 = wb.addWorksheet("เหตุการณ์")
   s2.columns = [
-    { header: "เลขที่ใบ", key: "no", width: 16 }, { header: "ลำดับ", key: "seq", width: 8 }, { header: "เวลา", key: "at", width: 22 },
+    { header: "เลขที่ใบ", key: "no", width: 16 }, { header: "ลำดับ", key: "seq", width: 8 }, { header: "เวลา (เวลาไทย)", key: "at", width: 22 },
     { header: "เหตุการณ์", key: "ac", width: 18 }, { header: "จาก", key: "fr", width: 14 }, { header: "เป็น", key: "to", width: 14 },
     { header: "ผู้ทำ", key: "ac2", width: 26 }, { header: "ช่องทาง", key: "via", width: 8 }, { header: "หมายเหตุ", key: "nt", width: 60 },
   ]
-  for (const l of logs) s2.addRow({ no: l.no, seq: l.seq ?? "", at: l.at.toISOString(), ac: l.action, fr: l.from ?? "", to: l.to ?? "", ac2: l.actor.name || l.actor.email, via: l.actor.via, nt: l.note ?? "" })
+  for (const l of logs) s2.addRow({ no: l.no, seq: l.seq ?? "", at: stampBkk(l.at), ac: l.action, fr: l.from ?? "", to: l.to ?? "", ac2: l.actor.name || l.actor.email, via: l.actor.via, nt: l.note ?? "" })
   const s3 = wb.addWorksheet("หลักฐานแนบ")
   s3.columns = [
     { header: "เลขที่ใบ", key: "no", width: 16 }, { header: "หัวข้อ", key: "cx", width: 10 }, { header: "ชื่อไฟล์", key: "fn", width: 36 },
@@ -201,7 +201,7 @@ export async function buildAuditWorkbook(from: unknown, to: unknown, f: AuditFil
     { header: "ยืนยันเมื่อ", key: "cf", width: 22 }, { header: "ผูกกับ", key: "lk", width: 16 }, { header: "ลิงก์ (หมดอายุเร็ว)", key: "url", width: 60 },
   ]
   for (const no of nos) for (const a of att.get(no) ?? []) {
-    s3.addRow({ no, cx: a.context, fn: a.filename, sz: a.size, sh: a.sha256 ?? "", by: a.by.name || a.by.email, cf: a.confirmedAt.toISOString(), lk: a.linkedTo ? `${a.linkedTo.type}${a.linkedTo.rid ? " " + a.linkedTo.rid : ""}` : "", url: a.url })
+    s3.addRow({ no, cx: a.context, fn: a.filename, sz: a.size, sh: a.sha256 ?? "", by: a.by.name || a.by.email, cf: stampBkk(new Date(a.confirmedAt)), lk: a.linkedTo ? `${a.linkedTo.type}${a.linkedTo.rid ? " " + a.linkedTo.rid : ""}` : "", url: a.url })
   }
   for (const ws of [s1, s2, s3]) ws.getRow(1).font = { bold: true }
   const buffer = Buffer.from(await wb.xlsx.writeBuffer())

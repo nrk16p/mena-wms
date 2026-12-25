@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
   const atmsId = Number(body.atmsId) || 0
   if (!name || !atmsId) return NextResponse.json({ ok: false, error: "ต้องระบุชื่อเดิมและอู่ ATMS" }, { status: 400 })
   const targets = Array.isArray(body.targets)
-    ? body.targets.filter((t: { coll?: string; id?: string }) => (t?.coll === "repair" || t?.coll === "plan") && t.id)
+    ? body.targets.filter((t: { coll?: string; id?: unknown }) => (t?.coll === "repair" || t?.coll === "plan") && typeof t.id === "string" && t.id)
     : undefined
   if (targets && !targets.length) return NextResponse.json({ ok: false, error: "ไม่ได้เลือกใบงาน" }, { status: 400 })
   try {

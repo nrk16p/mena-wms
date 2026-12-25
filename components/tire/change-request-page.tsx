@@ -126,8 +126,13 @@ export function TireChangeRequestPage({ branch, branchLabel }: { branch: string;
     // endpoint เดียวจบ — ประวัติยาง + ข้อมูลรถ + สต๊อก + สถานะคำขอ + ค่าคำนวณทุกคอลัมน์
     const odo = Number(odometer.replace(/,/g, "")) || 0
     const qs = new URLSearchParams({ branch, plate: plate.trim(), odometer: String(odo) })
-    const res = await fetch(`/api/tire-change-request/lookup?${qs}`)
-    const d   = await res.json().catch(() => ({}))
+    const res = await fetch(`/api/tire-change-request/lookup?${qs}`).catch(() => null)
+    const d   = res ? await res.json().catch(() => ({})) : {}
+    if (!res?.ok) {
+      setLoading(false)
+      swalError(d.error ?? (res ? "ค้นหาประวัติยางไม่สำเร็จ ลองใหม่อีกครั้ง" : "เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่"))
+      return
+    }
 
     const vInfo: VehicleInfo | null = d.vehicle ?? null
     setVehicleInfo(vInfo)
@@ -175,9 +180,9 @@ export function TireChangeRequestPage({ branch, branchLabel }: { branch: string;
 
   async function handleItemSave(e: React.FormEvent) {
     e.preventDefault()
-    if (!modalTire) return
+    if (!modalTire || savingItem) return
     setSavingItem(true)
-
+    try {
     // create the parent request on the first tire item (not on search)
     let rid = requestId
     if (!rid) {
@@ -237,6 +242,10 @@ export function TireChangeRequestPage({ branch, branchLabel }: { branch: string;
     swalToast("success", `ส่งคำขอเปลี่ยนยาง ${modalTire.positionCode || modalTire.serialNo} สำเร็จ`)
 
     setModalTire(null)
+    } catch {
+      setSavingItem(false)
+      swalError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่")
+    }
   }
 
   // ตำแหน่งที่มีคำว่า "หาง" = ยางหางพ่วง ที่เหลือ = ยางหัวรถ
@@ -320,7 +329,7 @@ export function TireChangeRequestPage({ branch, branchLabel }: { branch: string;
               <div className="relative">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={odometerPhoto} alt="รูปเลขไมล์รถ" className="h-24 w-36 rounded-lg object-cover bg-gray-50 dark:bg-white/5" />
-                <button type="button" onClick={() => setOdometerPhoto(null)}
+                <button type="button" aria-label="ลบรูปเลขไมล์" onClick={() => setOdometerPhoto(null)}
                   className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80">
                   <X size={12} />
                 </button>
@@ -557,7 +566,7 @@ export function TireChangeRequestPage({ branch, branchLabel }: { branch: string;
                   {" · "}<span className="font-mono">{modalTire.serialNo}</span>
                 </p>
               </div>
-              <button type="button" onClick={() => setModalTire(null)} disabled={savingItem}
+              <button type="button" aria-label="ปิด" onClick={() => setModalTire(null)} disabled={savingItem}
                 className="text-gray-400 hover:text-gray-700 dark:hover:text-white transition-colors">
                 <X size={16} />
               </button>
@@ -573,7 +582,7 @@ export function TireChangeRequestPage({ branch, branchLabel }: { branch: string;
                   <div key={pi} className="relative">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={p} alt={`รูปยาง ${pi + 1}`} className="h-28 w-full rounded-lg object-cover bg-gray-50 dark:bg-white/5" />
-                    <button type="button" onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== pi))}
+                    <button type="button" aria-label="ลบรูป" onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== pi))}
                       className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80">
                       <X size={12} />
                     </button>

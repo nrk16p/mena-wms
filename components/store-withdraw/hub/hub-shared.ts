@@ -13,6 +13,8 @@ export const thead = "bg-[#F6F8F7] text-xs text-gray-500 dark:bg-white/5"
 export const tr = "border-t border-[#EEF2F0] dark:border-white/10"
 
 export const num = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 3 })
+/** ช่องตัวเลขที่คนพิมพ์ "1,200" ก็รับได้ · ว่าง = null · พิมพ์ผิด = NaN */
+export const parseNum = (s: string) => (s.trim() === "" ? null : Number(s.replace(/[,\s]/g, "")))
 
 /** เรียก API Hub แล้วคืน JSON · ไม่ ok = throw ข้อความจากเซิร์ฟเวอร์ (409 ก็ผ่านทางนี้) */
 export async function hubFetch<T = Record<string, unknown>>(url: string, init?: { method?: string; body?: unknown }): Promise<T> {

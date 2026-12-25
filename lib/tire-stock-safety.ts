@@ -20,5 +20,6 @@ export const TIRE_GROUP = "ยาง"
 export const TIRE_UNIT  = "เส้น"
 
 export function isTireRow(r: Pick<SnapshotRow, "group" | "unit">): boolean {
-  return r.group.trim() === TIRE_GROUP && r.unit.trim() === TIRE_UNIT
+  // snapshot เก่าบางแถวไม่มี group/unit — กันไว้ ไม่ให้ทั้งหน้าพังเพราะแถวเดียว
+  return String(r.group ?? "").trim() === TIRE_GROUP && String(r.unit ?? "").trim() === TIRE_UNIT
 }

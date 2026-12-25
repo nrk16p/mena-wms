@@ -39,41 +39,52 @@ export function VehicleMultiSelect({ values, onChange, className }: VehicleMulti
   const [groups,   setGroups]   = useState<VehicleGroup[]>([])
   const [selected, setSelected] = useState<VehicleItem[]>([])  // rich data for plate chips
   const [loading,  setLoading]  = useState(false)
+  // ชิปทะเบียนวาดจาก values เสมอ — หน้าแม่เอาทะเบียนออกเอง (เช่นล้างฟอร์ม) ชิปต้องหายตาม
+  // (เดิมเก็บแยกใน selected แล้วไม่ตัดออก จึงโชว์คันที่ไม่ได้เลือกแล้ว)
+  const chips = selected.filter((s) => values.includes(s.plate))
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef     = useRef<HTMLInputElement>(null)
 
   // Load rich info for already-selected plates on mount/change
   useEffect(() => {
     const plateValues = values.filter((v) => !isTypeGroup(v))
-    if (plateValues.length === 0) { setSelected([]); return }
+    if (plateValues.length === 0) return
     const missing = plateValues.filter((p) => !selected.find((s) => s.plate === p))
     if (missing.length === 0) return
+    const blank = (p: string): VehicleItem => ({ plate: p, fleetNo: "", vehicleType: "", brand: "", model: "", fuelType: "", year: "", engineNo: "", chassisNo: "" })
     fetch(`/api/vehicles?plates=${encodeURIComponent(plateValues.join(","))}`)
-      .then((r) => r.json())
-      .then((fetched: VehicleItem[]) => {
-        setSelected(plateValues.map((p) => fetched.find((v) => v.plate === p) ?? { plate: p, fleetNo: "", vehicleType: "", brand: "", model: "", fuelType: "", year: "", engineNo: "", chassisNo: "" }))
-      }).catch(() => {})
+      .then((r) => (r.ok ? r.json() : []))
+      .then((fetched: unknown) => {
+        const list = Array.isArray(fetched) ? (fetched as VehicleItem[]) : []
+        setSelected(plateValues.map((p) => list.find((v) => v.plate === p) ?? blank(p)))
+      })
+      // โหลดรายละเอียดไม่ได้ ก็ยังต้องเห็นชิปทะเบียนที่เลือกไว้ (เดิมชิปหายทั้งแถว)
+      .catch(() => setSelected(plateValues.map(blank)))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [values])
 
+  const searchIdRef = useRef(0)
   const search = useCallback(async (q: string) => {
+    const myId = ++searchIdRef.current
     setLoading(true)
     try {
       const [vehiclesRes, groupsRes] = await Promise.all([
         fetch(`/api/vehicles?q=${encodeURIComponent(q)}&limit=50`),
         fetch(`/api/vehicles?groups=true&q=${encodeURIComponent(q)}`),
       ])
-      const vehicleData: VehicleItem[] = await vehiclesRes.json()
-      const groupData: VehicleGroup[]  = await groupsRes.json()
+      const vehicleData: VehicleItem[] = await vehiclesRes.json().catch(() => [])
+      const groupData: VehicleGroup[]  = await groupsRes.json().catch(() => [])
+      if (myId !== searchIdRef.current) return   // ผลของคำค้นเก่าที่มาช้า — ทิ้ง ไม่ให้ทับผลล่าสุด
 
       const selectedTypeKeys = new Set(values.filter(isTypeGroup))
       setResults(Array.isArray(vehicleData) ? vehicleData.filter((v) => !values.includes(v.plate)) : [])
       setGroups(Array.isArray(groupData) ? groupData.filter((g) => !selectedTypeKeys.has(typeGroupKey(g.vehicleType))) : [])
     } catch {
+      if (myId !== searchIdRef.current) return
       setResults([])
       setGroups([])
     }
-    setLoading(false)
+    if (myId === searchIdRef.current) setLoading(false)
   }, [values])
 
   useEffect(() => {
@@ -99,7 +110,7 @@ export function VehicleMultiSelect({ values, onChange, className }: VehicleMulti
 
   function addPlate(v: VehicleItem) {
     onChange([...values, v.plate])
-    setSelected((p) => [...p, v])
+    setSelected((p) => [...p.filter((x) => x.plate !== v.plate), v])
     setQuery("")
     inputRef.current?.focus()
   }
@@ -145,6 +156,7 @@ export function VehicleMultiSelect({ values, onChange, className }: VehicleMulti
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); remove(v) }}
+              aria-label={`เอากลุ่ม ${typeGroupLabel(v)} ออก`}
               className="hover:opacity-70 transition-opacity ml-0.5"
             >
               <X size={10} />
@@ -153,7 +165,7 @@ export function VehicleMultiSelect({ values, onChange, className }: VehicleMulti
         ))}
 
         {/* Individual plate chips */}
-        {selected.map((v) => (
+        {chips.map((v) => (
           <span
             key={v.plate}
             className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium ${typeColor(v.vehicleType)}`}
@@ -169,6 +181,7 @@ export function VehicleMultiSelect({ values, onChange, className }: VehicleMulti
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); remove(v.plate) }}
+              aria-label={`เอาทะเบียน ${v.plate} ออก`}
               className="hover:opacity-70 transition-opacity ml-0.5"
             >
               <X size={10} />
@@ -202,6 +215,7 @@ export function VehicleMultiSelect({ values, onChange, className }: VehicleMulti
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); openDropdown() }}
+            aria-label="ค้นหารถเพิ่ม"
             className="ml-auto text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
           >
             <Search size={13} />

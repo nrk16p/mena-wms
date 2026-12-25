@@ -23,8 +23,14 @@ export function TourHighlight() {
       measure()
     }
     window.addEventListener("mena:show-tour", onShow)
-    window.addEventListener("resize", () => { if (rect) measure() })
     return () => window.removeEventListener("mena:show-tour", onShow)
+  }, [measure])
+
+  // วัดตำแหน่งใหม่ตอนย่อ/ขยายจอ เฉพาะตอนที่ไฮไลต์โชว์อยู่ (เดิมผูก listener ใหม่ทุกครั้งแต่ไม่เคยถอด)
+  useEffect(() => {
+    if (!rect) return
+    window.addEventListener("resize", measure)
+    return () => window.removeEventListener("resize", measure)
   }, [measure, rect])
 
   function dismiss() {
@@ -119,6 +125,7 @@ export function TourHighlight() {
 
         <button
           onClick={dismiss}
+          aria-label="ปิด"
           className="absolute top-2.5 right-2.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
         >
           <X size={12} />

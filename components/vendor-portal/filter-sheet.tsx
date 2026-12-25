@@ -34,6 +34,7 @@ export function FilterSheet({ bills, months, value, onApply, onClose }: {
   }
   const countBy = (s: VpStatus) => vpFilterBills(bills, { ...f, statuses: [s] }).length
   const result = vpFilterBills(bills, f).length
+  const badRange = Boolean(f.from && f.to && f.from > f.to)
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="กรองรายการ">
@@ -52,7 +53,7 @@ export function FilterSheet({ bills, months, value, onApply, onClose }: {
           <div className="mb-2 text-[13px] font-semibold text-slate-700">สถานะ <span className="font-normal text-slate-400">เลือกได้หลายอัน</span></div>
           <div className="flex flex-wrap gap-2">
             {STATUSES.map((s) => (
-              <button key={s} onClick={() => setF({ ...f, statuses: toggle(f.statuses, s) })} className={`${OPT} ${on(Boolean(f.statuses?.includes(s)))}`}>
+              <button key={s} onClick={() => setF({ ...f, statuses: toggle(f.statuses, s) })} aria-pressed={Boolean(f.statuses?.includes(s))} className={`${OPT} ${on(Boolean(f.statuses?.includes(s)))}`}>
                 {VP_STATUS_LABEL[s]} <span className="text-xs font-normal text-slate-400">{countBy(s)}</span>
               </button>
             ))}
@@ -63,7 +64,7 @@ export function FilterSheet({ bills, months, value, onApply, onClose }: {
           <div className="mb-2 text-[13px] font-semibold text-slate-700">เดือนที่รับของ</div>
           <div className="flex flex-wrap gap-2">
             {months.map((m) => (
-              <button key={m} onClick={() => setF({ ...f, months: toggle(f.months, m) })} className={`${OPT} ${on(Boolean(f.months?.includes(m)))}`}>
+              <button key={m} onClick={() => setF({ ...f, months: toggle(f.months, m) })} aria-pressed={Boolean(f.months?.includes(m))} className={`${OPT} ${on(Boolean(f.months?.includes(m)))}`}>
                 {vpMonthLabel(m)}
               </button>
             ))}
@@ -78,20 +79,21 @@ export function FilterSheet({ bills, months, value, onApply, onClose }: {
                 className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-2 text-sm text-slate-900" />
             </label>
           </div>
+          {badRange && <p className="mt-1.5 text-xs text-rose-600">วันที่ &quot;ตั้งแต่&quot; ต้องไม่หลังวันที่ &quot;ถึง&quot;</p>}
         </section>
 
         <section className="mt-4">
           <div className="mb-2 text-[13px] font-semibold text-slate-700">เรียงตาม</div>
           <div className="flex flex-wrap gap-2">
             {SORTS.map((x) => (
-              <button key={x.k} onClick={() => setF({ ...f, sort: x.k })} className={`${OPT} ${on((f.sort ?? "recent") === x.k)}`}>{x.label}</button>
+              <button key={x.k} onClick={() => setF({ ...f, sort: x.k })} aria-pressed={(f.sort ?? "recent") === x.k} className={`${OPT} ${on((f.sort ?? "recent") === x.k)}`}>{x.label}</button>
             ))}
           </div>
         </section>
 
         <div className="sticky bottom-0 mt-5 flex gap-2 bg-white pt-2">
           <button onClick={onClose} className="h-12 flex-1 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700">ยกเลิก</button>
-          <button onClick={() => onApply(f)} className="h-12 flex-[2] rounded-xl bg-[#046132] text-sm font-semibold text-white">ดูผล {result} ใบ</button>
+          <button onClick={() => onApply(f)} disabled={badRange} className="h-12 flex-[2] rounded-xl bg-[#046132] text-sm font-semibold text-white disabled:opacity-50">ดูผล {result} ใบ</button>
         </div>
       </div>
     </div>

@@ -7,7 +7,8 @@ const COLL = "tire_spec_master"
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
   const brand     = String(body.brand     ?? "").trim()
   const tireSize  = String(body.tireSize  ?? "").trim()
   const tireModel = String(body.tireModel ?? "").trim()
@@ -17,7 +18,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const branch        = String(body.branch ?? "").trim()
 
   if (!brand || !tireSize || !tireModel || (distance <= 0 && distanceFront <= 0 && distanceRear <= 0))
-    return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 })
+    return NextResponse.json({ error: "กรอกยี่ห้อ ขนาด รุ่น และระยะทางให้ครบก่อนบันทึก" }, { status: 400 })
 
   let oid: ObjectId
   try { oid = new ObjectId(id) } catch { return NextResponse.json({ error: "invalid id" }, { status: 400 }) }
@@ -36,7 +37,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     updatedAt: new Date(),
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await col.updateOne({ _id: oid } as any, { $set: update })
+  const r = await col.updateOne({ _id: oid } as any, { $set: update })
+  if (r.matchedCount === 0) return NextResponse.json({ error: "ไม่พบสเปคนี้ (อาจถูกลบไปแล้ว)" }, { status: 404 })
   return NextResponse.json({ _id: id, ...update })
 }
 

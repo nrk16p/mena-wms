@@ -2,7 +2,7 @@
 // หน้าหลักของเจ้าหนี้ — รอบโอนถัดไป · ค้น DD/เบอร์รถ/ทะเบียน · กรอง · คัดลอกเลข DD
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Check, Copy, Download, Search, SlidersHorizontal, X } from "lucide-react"
+import { AlertCircle, Check, Copy, Download, Loader2, Search, SlidersHorizontal, X } from "lucide-react"
 import {
   VP_STATUS_LABEL, vpBillMonths, vpFilterBills, vpMonthLabel, vpThaiDate,
   type VpBill, type VpFilter, type VpStatus,
@@ -32,6 +32,7 @@ export function VendorPortalPage() {
   const [filter, setFilter] = useState<VpFilter>({ sort: "recent" })
   const [sheet, setSheet] = useState(false)
   const [toast, setToast] = useState("")
+  const [toastOk, setToastOk] = useState(true)
   const [exporting, setExporting] = useState(false)
   const [tab, setTab] = useState<"bills" | "hub">("bills")
   const [hub, setHub] = useState<{ enabled: boolean; rows: HubRow[] } | null>(null)
@@ -73,13 +74,14 @@ export function VendorPortalPage() {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load() }, [load])
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, ok = true) => {
     setToast(msg)
+    setToastOk(ok)
     window.setTimeout(() => setToast((t) => (t === msg ? "" : t)), 1800)
   }, [])
   const onCopy = useCallback(async (text: string, label: string) => {
     const ok = await copyText(text)
-    showToast(ok ? label : "คัดลอกไม่สำเร็จ")
+    showToast(ok ? label : "คัดลอกไม่สำเร็จ", ok)
     return ok
   }, [showToast])
 
@@ -100,9 +102,9 @@ export function VendorPortalPage() {
       const r = await downloadVpExcel(shown, data.vendor.username, data.today)
       if (r.ok) showToast(`ดาวน์โหลด Excel ${shown.length} ใบแล้ว`)
       else if (r.unauthorized) toLogin()
-      else showToast(r.error)
+      else showToast(r.error, false)
     } catch {
-      showToast("ดาวน์โหลดไม่สำเร็จ ลองใหม่อีกครั้ง")
+      showToast("ดาวน์โหลดไม่สำเร็จ ลองใหม่อีกครั้ง", false)
     } finally {
       setExporting(false)
     }
@@ -141,7 +143,7 @@ export function VendorPortalPage() {
           {hubOn && (
             <div className="flex bg-white text-[13px] font-semibold">
               {([["bills", "บิลการจ่ายเงิน"], ["hub", "สต๊อกฝากขาย"]] as const).map(([k, label]) => (
-                <button key={k} onClick={() => setTab(k)} className={`h-11 flex-1 border-b-2 ${tab === k ? "border-[#046132] text-[#046132]" : "border-transparent text-slate-500"}`}>{label}</button>
+                <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k} className={`h-11 flex-1 border-b-2 ${tab === k ? "border-[#046132] text-[#046132]" : "border-transparent text-slate-500"}`}>{label}</button>
               ))}
             </div>
           )}
@@ -166,7 +168,7 @@ export function VendorPortalPage() {
           </div>
         )}
 
-        {!data && !error && (
+        {!data && !error && !onHub && (
           <div className="space-y-2 px-3 pt-3">{[0, 1, 2, 3].map((i) => <div key={i} className="h-24 animate-pulse rounded-xl bg-white" />)}</div>
         )}
 
@@ -186,7 +188,7 @@ export function VendorPortalPage() {
 
             <div className="flex gap-1.5 overflow-x-auto px-3 pb-1 pt-2.5 [scrollbar-width:none]">
               {QUICK.map((s) => (
-                <button key={s} onClick={() => setFilter({ ...filter, statuses: s === "all" ? [] : [s] })}
+                <button key={s} onClick={() => setFilter({ ...filter, statuses: s === "all" ? [] : [s] })} aria-pressed={quick === s}
                   className={`h-[34px] whitespace-nowrap rounded-full border px-3 text-[12.5px] font-medium ${quick === s ? "border-[#046132] bg-[#046132] text-white" : "border-slate-300 bg-white text-slate-700"}`}>
                   {s === "all" ? "ทั้งหมด" : VP_STATUS_LABEL[s]} {countOf(s)}
                 </button>
@@ -203,7 +205,7 @@ export function VendorPortalPage() {
                   </button>
                   <button onClick={exportExcel} disabled={exporting}
                     className="inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-[#046132] px-2.5 text-xs font-semibold text-white disabled:opacity-60">
-                    <Download className="h-[15px] w-[15px]" />{exporting ? "กำลังเตรียม…" : "Excel"}
+                    {exporting ? <Loader2 className="h-[15px] w-[15px] animate-spin" /> : <Download className="h-[15px] w-[15px]" />}{exporting ? "กำลังเตรียม…" : "Excel"}
                   </button>
                 </div>
               )}
@@ -248,7 +250,7 @@ export function VendorPortalPage() {
 
       <div role="status" aria-live="polite"
         className={`pointer-events-none fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-medium text-white shadow-lg transition-opacity duration-200 ${toast ? "opacity-100" : "opacity-0"}`}>
-        <Check className="h-4 w-4 text-emerald-400" />{toast}
+        {toastOk ? <Check className="h-4 w-4 text-emerald-400" /> : <AlertCircle className="h-4 w-4 text-rose-400" />}{toast}
       </div>
     </div>
   )

@@ -37,6 +37,8 @@ export function ImageGallery({ images, start = 0, onClose }: { images: GalleryIm
     if (!cur?.url) return
     try {
       const res  = await fetch(cur.url)
+      // 404/403 ต้องไม่ถูกเซฟเป็นไฟล์รูป (ได้ไฟล์ error ที่เปิดไม่ขึ้น) — ไปเปิดแท็บใหม่แทน
+      if (!res.ok) throw new Error(String(res.status))
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
       const a = document.createElement("a")
@@ -57,16 +59,16 @@ export function ImageGallery({ images, start = 0, onClose }: { images: GalleryIm
       <div className="flex items-center justify-between p-3" onClick={(e) => e.stopPropagation()}>
         <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white">{i + 1} / {n}</span>
         <div className="flex items-center gap-1.5">
-          <button type="button" onClick={download} title="ดาวน์โหลดรูปนี้" className={iconBtn}><Download size={16} /></button>
-          <button type="button" onClick={() => window.open(cur.url, "_blank", "noopener")} title="เปิดในแท็บใหม่" className={iconBtn}><ExternalLink size={16} /></button>
-          <button type="button" onClick={onClose} title="ปิด (Esc)" className={iconBtn}><X size={18} /></button>
+          <button type="button" onClick={download} title="ดาวน์โหลดรูปนี้" aria-label="ดาวน์โหลดรูปนี้" className={iconBtn}><Download size={16} /></button>
+          <button type="button" onClick={() => window.open(cur.url, "_blank", "noopener")} title="เปิดในแท็บใหม่" aria-label="เปิดรูปในแท็บใหม่" className={iconBtn}><ExternalLink size={16} /></button>
+          <button type="button" onClick={onClose} title="ปิด (Esc)" aria-label="ปิด" className={iconBtn}><X size={18} /></button>
         </div>
       </div>
 
       {/* รูป + ลูกศร */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 sm:px-16">
         {n > 1 && (
-          <button type="button" onClick={(e) => { e.stopPropagation(); prev() }} title="รูปก่อนหน้า (←)"
+          <button type="button" onClick={(e) => { e.stopPropagation(); prev() }} title="รูปก่อนหน้า (←)" aria-label="รูปก่อนหน้า"
             className="absolute left-2 sm:left-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/25">
             <ChevronLeft size={24} />
           </button>
@@ -75,7 +77,7 @@ export function ImageGallery({ images, start = 0, onClose }: { images: GalleryIm
         <img src={cur.url || cur.thumb} alt={cur.filename ?? ""} onClick={(e) => e.stopPropagation()}
           className="max-h-full max-w-full select-none rounded-lg object-contain shadow-2xl" />
         {n > 1 && (
-          <button type="button" onClick={(e) => { e.stopPropagation(); next() }} title="รูปถัดไป (→)"
+          <button type="button" onClick={(e) => { e.stopPropagation(); next() }} title="รูปถัดไป (→)" aria-label="รูปถัดไป"
             className="absolute right-2 sm:right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/25">
             <ChevronRight size={24} />
           </button>
@@ -88,7 +90,7 @@ export function ImageGallery({ images, start = 0, onClose }: { images: GalleryIm
         {n > 1 && (
           <div className="flex justify-center gap-1.5 overflow-x-auto pb-1">
             {pics.map((im, ii) => (
-              <button key={ii} type="button" onClick={() => setI(ii)}
+              <button key={ii} type="button" onClick={() => setI(ii)} aria-label={`รูปที่ ${ii + 1}`} aria-current={ii === i ? "true" : undefined}
                 className={`shrink-0 overflow-hidden rounded-lg border-2 transition ${ii === i ? "border-white" : "border-transparent opacity-50 hover:opacity-90"}`}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={im.thumb || im.url} alt="" className="h-12 w-12 object-cover" />

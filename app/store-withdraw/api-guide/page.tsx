@@ -46,7 +46,7 @@ export default function Page() {
 { "inventories": [ { "id": 4, "name": "ลาดกระบัง" } ],
   "pickTos":     [ { "id": 7, "name": "ซ่อมรถ" } ] }`}</CodeBlock>
           <p><code>inventoryId</code> และ <code>pickToId</code> ตอนยื่นคำขอต้องมาจากรายการนี้</p>
-          <Ep verb="GET" path="/api/store-withdraw/lookup/{mr|mrv|sku|serial|wd|po|dd}?q=&limit=&inv=&sku_id=" />
+          <Ep verb="GET" path="/api/store-withdraw/lookup/{mr|mrv|sku|serial|wd|po|dd|pr}?q=&limit=&inv=&sku_id=" />
           <CodeBlock>{`curl ${HDR} "${API}/lookup/sku?q=น้ำมันเครื่อง&inv=4&limit=10"
 
 { "results": [ { "skuId": 501, "skuCode": "OIL-001", "skuName": "น้ำมันเครื่อง", "stockQty": 12, "raw": { ... } } ] }`}</CodeBlock>
@@ -56,7 +56,7 @@ export default function Page() {
             <Param name="inv">รหัสคลัง — ใช้กรองสต๊อกของ <code>kind=sku</code> (<code>stockQty</code> เป็น <code>null</code> ถ้าไม่มีข้อมูล)</Param>
             <Param name="sku_id">ใช้กับ <code>kind=serial</code> เพื่อจำกัดเฉพาะ SKU นั้น</Param>
           </ul>
-          <p>เอา <code>skuId / skuCode / skuName</code> จากผลค้น SKU ไปใส่ในบรรทัดของคำขอ · <code>kind</code> ที่ไม่ใช่ mr, sku, serial, wd, po, dd ตอบ 400</p>
+          <p>เอา <code>skuId / skuCode / skuName</code> จากผลค้น SKU ไปใส่ในบรรทัดของคำขอ · <code>kind</code> ที่ไม่ใช่ mr, mrv, sku, serial, wd, po, dd, pr ตอบ 400</p>
         </Section>
 
         <Section icon={Search} title="อ้างอิงใบ PR / PO / DD และดึงรายการมาใส่คำขอ">

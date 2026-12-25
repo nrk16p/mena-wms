@@ -2,7 +2,7 @@
 
 /** แท็บนำเข้าจากชีต — ใช้ช่วงทำคู่กับ Google Sheet: ดาวน์โหลด .xlsx จากชีต แล้วอัปโหลดที่นี่ */
 import { useState } from "react"
-import { Upload } from "lucide-react"
+import { Upload, Loader2 } from "lucide-react"
 import { swalToast, swalConfirm } from "@/lib/swal"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -11,11 +11,11 @@ type Preview = Record<string, any>
 export function SheetImport({ onDone }: { onDone: () => void }) {
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<"" | "preview" | "apply">("")
 
   const run = async (mode: "preview" | "apply") => {
-    if (!file) return
-    setBusy(true)
+    if (!file || busy) return
+    setBusy(mode)
     try {
       const fd = new FormData()
       fd.append("file", file)
@@ -27,7 +27,7 @@ export function SheetImport({ onDone }: { onDone: () => void }) {
       if (mode === "apply") { swalToast("success", `นำเข้าแล้ว ${d.willInsertRows} แถว`); onDone() }
     } catch (e) {
       swalToast("error", (e as Error).message)
-    } finally { setBusy(false) }
+    } finally { setBusy("") }
   }
 
   const apply = async () => {
@@ -44,14 +44,14 @@ export function SheetImport({ onDone }: { onDone: () => void }) {
         <p>ค่าที่กรอกในชีตนำเข้าตามนั้น ยกเว้นวันที่ที่ชีตสลับวัน/เดือนเอง กับปี 2027 ที่พิมพ์ผิดในบันทึกการจัดเก็บ ระบบแก้ให้ และแถวที่ซ้ำกันทุกช่องจะเก็บไว้แถวเดียว</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <input type="file" accept=".xlsx" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPreview(null) }} className="text-sm" />
-        <button onClick={() => run("preview")} disabled={!file || busy}
+        <input type="file" accept=".xlsx" aria-label="เลือกไฟล์ .xlsx จากชีต" disabled={!!busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPreview(null) }} className="text-sm" />
+        <button onClick={() => run("preview")} disabled={!file || !!busy}
           className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-white/15 hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-40">
-          ตรวจไฟล์ก่อน
+          {busy === "preview" ? <Loader2 className="w-4 h-4 animate-spin" /> : null}{busy === "preview" ? "กำลังตรวจไฟล์…" : "ตรวจไฟล์ก่อน"}
         </button>
-        <button onClick={apply} disabled={!file || busy || !preview}
+        <button onClick={apply} disabled={!file || !!busy || !preview}
           className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">
-          <Upload className="w-4 h-4" /> นำเข้า
+          {busy === "apply" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />} {busy === "apply" ? "กำลังนำเข้า…" : "นำเข้า"}
         </button>
       </div>
       {preview && s && (

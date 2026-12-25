@@ -4,13 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSession } from "next-auth/react"
 import { swalConfirm, swalError, swalToast } from "@/lib/swal"
 import {
-  AP_GO_LIVE, apStage, monthFromCode, docNosText, groupByDate, ictDate, inDateRange, isDocSetComplete, monthInApScope,
+  AP_GO_LIVE, apStage, monthFromCode, docNosText, groupByDate, ictDate, inDateRange, monthInApScope,
   overdueDays, payThursday, thaiDate, thaiMonthLabel, todayICT,
   type ApDocs, type ApStage, type ApStatus,
 } from "@/lib/ap-tracking"
 import { CARD, NUM, baht, mitr } from "@/components/ap-style"
 import { ApHeader } from "@/components/ap-summary"
-import { ApTable } from "@/components/ap-table"
+import { ApTable, selectableReason } from "@/components/ap-table"
 import { ApSupplierTable } from "@/components/ap-supplier-table"
 import { ApSupplierYearPanel } from "@/components/ap-supplier-year"
 import { ApDdSummaryPanel } from "@/components/ap-dd-summary"
@@ -60,8 +60,19 @@ function SendDialog({
 }: {
   row: ApRow
   onClose: () => void
-  onSent: (row: ApRow, type: "" | "นอกรอบ" | "ตามรอบ", date: string) => void
+  onSent: (row: ApRow, type: "" | "นอกรอบ" | "ตามรอบ", date: string) => Promise<void>
 }) {
+  // กันกดซ้ำระหว่างรอบันทึก — กดรัวแล้วยิง PATCH หลายรอบ ข้อความแจ้งก็เด้งซ้อน
+  const [saving, setSaving] = useState(false)
+  const send = async (type: "" | "นอกรอบ" | "ตามรอบ", date: string) => {
+    if (saving) return
+    setSaving(true)
+    try { await onSent(row, type, date) } finally { setSaving(false) }
+  }
+  const cancelSend = async () => {
+    const r = await swalConfirm("ยกเลิกการส่งบัญชี?", `${row.depositCode} จะกลับไปเป็นยังไม่ส่ง`)
+    if (r.isConfirmed) await send("", "")
+  }
   // ตามรอบ = ครบกำหนดตามเครดิตเทอมนับจากวันที่ทำ DD — ถอยไปใช้วันนี้เมื่อยังไม่ได้ตั้งเครดิต
   const [roundDate, setRoundDate] = useState(() => row.dueDate || todayICT())
   const thu = payThursday(todayICT())
@@ -70,19 +81,20 @@ function SendDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className={`${CARD} w-full max-w-sm space-y-3 p-4`} onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={`ส่งบัญชี ${row.depositCode}`}
+        className={`${CARD} w-full max-w-sm space-y-3 p-4`} onClick={(e) => e.stopPropagation()}>
         <div className="font-bold" style={mitr}>ส่งบัญชี · {row.depositCode}</div>
         <div className="text-xs text-gray-500">{row.supplier} · <span className={NUM}>{baht(row.netAmount)}</span> บาท</div>
 
         <div className="space-y-2">
           <div className="text-sm font-medium">💸 นอกรอบ — โอนทุกวันพฤหัส (ปิดรอบอังคาร → จ่ายพฤหัสสัปดาห์ถัดไป)</div>
           <div className="flex gap-2">
-            <button onClick={() => onSent(row, "นอกรอบ", thu)}
-              className="flex-1 rounded-lg border border-gray-200/80 px-2 py-1.5 text-xs hover:bg-emerald-50 dark:border-white/10 dark:hover:bg-emerald-900/20">
+            <button onClick={() => void send("นอกรอบ", thu)} disabled={saving}
+              className="flex-1 rounded-lg border border-gray-200/80 px-2 py-1.5 text-xs hover:bg-emerald-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-emerald-900/20">
               รอบนี้ {thaiDate(thu)}
             </button>
-            <button onClick={() => onSent(row, "นอกรอบ", nextThu)}
-              className="flex-1 rounded-lg border border-gray-200/80 px-2 py-1.5 text-xs hover:bg-emerald-50 dark:border-white/10 dark:hover:bg-emerald-900/20">
+            <button onClick={() => void send("นอกรอบ", nextThu)} disabled={saving}
+              className="flex-1 rounded-lg border border-gray-200/80 px-2 py-1.5 text-xs hover:bg-emerald-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-emerald-900/20">
               รอบหน้า {thaiDate(nextThu)}
             </button>
           </div>
@@ -91,18 +103,19 @@ function SendDialog({
             📋 ตามรอบ {row.creditTerm ? `— เครดิต ${row.creditTerm} ครบกำหนด ${thaiDate(row.dueDate)}` : "— ยังไม่ตั้งเครดิตเทอม"}
           </div>
           <div className="flex gap-2">
-            <input type="date" value={roundDate} onChange={(e) => setRoundDate(e.target.value)}
+            <input type="date" value={roundDate} onChange={(e) => setRoundDate(e.target.value)} aria-label="วันที่จ่ายตามรอบ"
               className="flex-1 rounded-lg border border-gray-200/80 bg-white px-2 py-1.5 text-sm dark:border-white/10 dark:bg-white/5" />
-            <button onClick={() => roundDate && onSent(row, "ตามรอบ", roundDate)}
-              className="rounded-lg border border-gray-200/80 px-3 py-1.5 text-sm hover:bg-emerald-50 dark:border-white/10 dark:hover:bg-emerald-900/20">
-              บันทึก
+            <button onClick={() => roundDate && void send("ตามรอบ", roundDate)} disabled={saving || !roundDate}
+              title={roundDate ? undefined : "เลือกวันที่ก่อน"}
+              className="rounded-lg border border-gray-200/80 px-3 py-1.5 text-sm hover:bg-emerald-50 disabled:opacity-50 dark:border-white/10 dark:hover:bg-emerald-900/20">
+              {saving ? "กำลังบันทึก…" : "บันทึก"}
             </button>
           </div>
         </div>
 
         <div className="flex justify-between pt-2">
           {row.sentDate && (
-            <button onClick={() => onSent(row, "", "")} className="text-xs text-rose-600 hover:underline">ยกเลิกการส่งบัญชี</button>
+            <button onClick={() => void cancelSend()} disabled={saving} className="text-xs text-rose-600 hover:underline disabled:opacity-50">ยกเลิกการส่งบัญชี</button>
           )}
           <button onClick={onClose} className="ml-auto rounded-lg border border-gray-200/80 px-3 py-1.5 text-sm dark:border-white/10">ปิด</button>
         </div>
@@ -127,6 +140,9 @@ export function ApTrackingPage() {
   const [warehouse, setWarehouse] = useState("")
   const [tab, setTab]         = useState<ApTab>("")
   const [q, setQ]             = useState("")
+  // คำค้นที่ใช้กรองจริง — ตัดช่องว่างหัวท้ายให้ตรงกับ API (เลขที่ก๊อปจาก Excel/ไลน์มักติดช่องว่างท้าย
+  // เดิม API ตัดแต่ตารางไม่ตัด เซิร์ฟเวอร์เจอใบแต่ตารางกรองทิ้งหมดจนขึ้นว่าไม่มีใบ)
+  const qTrim = q.trim()
   // ช่วง "วันที่จัดซื้อกดส่งบัญชี" (YYYY-MM-DD, ว่าง = ไม่จำกัดด้านนั้น) + มุมมองจัดกลุ่มรายวัน
   const [sentFrom, setSentFrom] = useState("")
   const [sentTo, setSentTo]     = useState("")
@@ -199,7 +215,7 @@ export function ApTrackingPage() {
       // (ไม่ส่ง status — ชิปสถานะเป็นตัวกรองของตารางฝั่ง client ถ้าส่งไปชิปอื่นจะกลายเป็น 0)
       const params = new URLSearchParams({ month })
       if (warehouse) params.set("warehouse", warehouse)
-      if (q)         params.set("q", q)
+      if (qTrim)     params.set("q", qTrim)
       // ตั้งช่วงวันที่กดส่งเมื่อไหร่ = ให้เซิร์ฟเวอร์ค้นข้ามทุกเดือนให้ (เดือนที่เลือกถูกมองข้าม)
       // เดิมกรองในหน่วยความจำจากแถวของเดือนที่โหลดมาเท่านั้น ใบที่รับของคนละเดือนกับวันกดส่งจึงหาไม่เจอ
       if (apiSentFrom) params.set("sentFrom", apiSentFrom)
@@ -207,14 +223,15 @@ export function ApTrackingPage() {
       if (apiPassedFrom) params.set("passedFrom", apiPassedFrom)
       if (apiPassedTo)   params.set("passedTo", apiPassedTo)
       const res  = await fetch(`/api/ap-tracking?${params.toString()}`, { signal: ac.signal })
-      const data = await res.json()
+      // ตอบกลับไม่ใช่ JSON (เช่นหน้า error ของ Vercel ตอน timeout) — อย่าโยนข้อความ "Unexpected token" ใส่ผู้ใช้
+      const data = await res.json().catch(() => null)
       if (seq !== loadSeq.current) return
-      if (!res.ok) throw new Error(data?.error ?? "โหลดข้อมูลไม่สำเร็จ")
-      setRows(data.rows); setSummary(data.summary)
+      if (!res.ok || !data) throw new Error(data?.error ?? (res.status >= 500 ? "เซิร์ฟเวอร์ตอบช้าหรือขัดข้อง ลองกดรีเฟรชอีกครั้ง" : `HTTP ${res.status}`))
+      setRows(data.rows ?? []); setSummary(data.summary ?? null)
       // ตัวเลือก "คลัง" เก็บไว้เฉพาะตอนผลลัพธ์ยังไม่ถูกกรองด้วยคลัง/คำค้น — ไม่งั้นพอเลือกคลังหนึ่ง
       // dropdown จะเหลือตัวเดียวจนสลับกลับไม่ได้
-      if (!warehouse && !q) {
-        setWarehouses([...new Set((data.rows as ApRow[]).map((r) => r.warehouse).filter(Boolean))].sort())
+      if (!warehouse && !qTrim) {
+        setWarehouses([...new Set(((data.rows ?? []) as ApRow[]).map((r) => r.warehouse).filter(Boolean))].sort())
       }
     } catch (e) {
       // ถูกยกเลิกเพราะมีคำขอใหม่มาแทน ไม่ใช่ความผิดพลาด — ห้ามเด้ง error ใส่ผู้ใช้
@@ -225,7 +242,7 @@ export function ApTrackingPage() {
     } finally {
       if (seq === loadSeq.current) { setLoading(false); setPending(false) }
     }
-  }, [month, warehouse, q, apiSentFrom, apiSentTo, apiPassedFrom, apiPassedTo])
+  }, [month, warehouse, qTrim, apiSentFrom, apiSentTo, apiPassedFrom, apiPassedTo])
 
   // โหลดครั้งแรกทันที · เปลี่ยนเดือน/คลัง/คำค้นหลังจากนั้นหน่วง 400ms (กดรัว ๆ = ยิงคิวรีหนักทุกครั้ง)
   const firstLoad = useRef(true)
@@ -247,12 +264,12 @@ export function ApTrackingPage() {
     if (viewBy !== "supplier") return []
     let out = rows
     if (warehouse) out = out.filter((r) => r.warehouse === warehouse)
-    if (q) {
-      const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+    if (qTrim) {
+      const rx = new RegExp(qTrim.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
       out = out.filter((r) => matchQ(r, rx))
     }
     return out
-  }, [viewBy, rows, warehouse, q])
+  }, [viewBy, rows, warehouse, qTrim])
 
   // เลือกเจ้าจากตารางสรุป → กลับมุมมองรายใบพร้อมกรองชื่อเจ้านั้นให้เลย
   const pickSupplier = (name: string) => applyFilter(() => { setViewBy("invoice"); setQ(name) })
@@ -269,12 +286,12 @@ export function ApTrackingPage() {
     // ("suppliers"/"ddsummary" ไม่ใช่ขั้น — สองแท็บนั้นไม่ใช้ตารางรายใบ แต่กันไว้ไม่ให้กรองจนว่างเวลากลับมา)
     if (tab && tab !== "suppliers" && tab !== "ddsummary") out = out.filter((r) => apStage(r) === tab)
     if (warehouse) out = out.filter((r) => r.warehouse === warehouse)
-    if (q) {
-      const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+    if (qTrim) {
+      const rx = new RegExp(qTrim.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
       out = out.filter((r) => matchQ(r, rx))
     }
     return out
-  }, [rows, tab, warehouse, q])
+  }, [rows, tab, warehouse, qTrim])
 
   // กรองด้วยวันที่กดส่งเฉพาะตอนที่แถบนั้นโชว์อยู่ — สลับไปแท็บอื่นแล้วค่าเดิมต้องไม่แอบกรองต่อ
   const rangeOn = sentView && Boolean(sentFrom || sentTo)
@@ -311,7 +328,16 @@ export function ApTrackingPage() {
   // ส่งออกแถวที่กรองอยู่เป็น Excel — โหลด xlsx ตอนกดเท่านั้น (ก้อนใหญ่ ~400KB ไม่ควรถ่วงตอนเปิดหน้า)
   // แท็บ "ผ่าน" ออกเป็น "ใบปะหน้าส่งเข้า สกท." ตามฟอร์มจริงของบัญชี (รายชิ้นสินค้า + หัวฟอร์ม
   // + ท้ายลายเซ็น) — ผู้ใช้สั่ง 20/08/2026 · แท็บอื่นยังเป็นตารางแบนเหมือนเดิม
+  // กันกดซ้ำ — แท็บผ่านต้องรอดึงรายการสินค้าจากเซิร์ฟเวอร์ กดรัวแล้วได้ไฟล์ซ้ำหลายไฟล์
+  const [exporting, setExporting] = useState(false)
   const exportExcel = async () => {
+    if (exporting) return
+    setExporting(true)
+    try { await exportExcelNow() }
+    catch { swalError("สร้างไฟล์ Excel ไม่สำเร็จ ลองใหม่อีกครั้ง") }
+    finally { setExporting(false) }
+  }
+  const exportExcelNow = async () => {
     const XLSX = await import("xlsx")
     if (tab === "passed") {
       // ติ๊กเลือกไว้ = ออกเฉพาะที่เลือก · ไม่ติ๊กเลย = ออกทั้งหมดที่กรองอยู่
@@ -322,8 +348,8 @@ export function ApTrackingPage() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ codes: exportRows.map((r) => r.depositCode) }),
       })
-      const d = await res.json()
-      if (!res.ok) { swalError("ดึงรายการสินค้าไม่สำเร็จ"); return }
+      const d = await res.json().catch(() => null)
+      if (!res.ok || !d) { swalError("ดึงรายการสินค้าไม่สำเร็จ"); return }
       const { apCoverSheetAoa } = await import("@/lib/ap-tracking")
       const aoa = apCoverSheetAoa((d.rows ?? []) as ApCoverRow[], today)
       const ws = XLSX.utils.aoa_to_sheet(aoa)
@@ -353,7 +379,9 @@ export function ApTrackingPage() {
     const wb = XLSX.utils.book_new()
     const label = tab === "sent" ? "ส่งบัญชีแล้ว" : tab === "paid" ? "จ่ายแล้ว" : "ผ่าน"
     XLSX.utils.book_append_sheet(wb, ws, label)
-    XLSX.writeFile(wb, `เจ้าหนี้${label}_${month}${payTypeFilter ? `_${payTypeFilter}` : ""}.xlsx`)
+    // ตั้งช่วงวันที่กดส่งอยู่ = แถวมาจากทุกเดือน ชื่อไฟล์ต้องบอกช่วงนั้น ไม่ใช่เดือนที่เลือกค้างไว้
+    const period = crossMonth ? `กดส่ง_${sentFrom || "แรกสุด"}_ถึง_${sentTo || today}` : month
+    XLSX.writeFile(wb, `เจ้าหนี้${label}_${period}${payTypeFilter ? `_${payTypeFilter}` : ""}.xlsx`)
   }
 
   /** วันที่ใช้ตัดเดือนของแต่ละแท็บ — แท็บ "ผ่าน" ใช้วันที่บัญชีกดผ่าน
@@ -364,6 +392,14 @@ export function ApTrackingPage() {
   /** Excel แตกชีตตามเดือน — เดิมต้องกรองทีละเดือนแล้วกด export ทีละไฟล์
    *  ที่นี่ออกทีเดียวครบทุกเดือนที่มีในชุดที่กรองอยู่ + ชีต "รวม" ไว้ข้างหน้า
    *  ใช้ตารางแบนเสมอ ไม่ใช่ฟอร์มใบปะหน้า เพราะไฟล์นี้มีไว้เอาไปวิเคราะห์ต่อ */
+  // ใช้ธง exporting ตัวเดียวกับปุ่ม Excel — กดรัวแล้วได้ไฟล์ซ้ำหลายไฟล์
+  const exportMonthlySafe = async () => {
+    if (exporting) return
+    setExporting(true)
+    try { await exportMonthly() }
+    catch { swalError("สร้างไฟล์ Excel ไม่สำเร็จ ลองใหม่อีกครั้ง") }
+    finally { setExporting(false) }
+  }
   async function exportMonthly() {
     const XLSX = await import("xlsx")
     const addSheet = (wb: ReturnType<typeof XLSX.utils.book_new>, rowsIn: ApRow[], name: string) => {
@@ -440,7 +476,10 @@ export function ApTrackingPage() {
     })
 
   const toggleAll = () => {
-    const usable = paged.filter((r) => !r.sentDate && isDocSetComplete(r.docs)).map((r) => r.depositCode)
+    // กติกาเดียวกับ checkbox รายแถว — แท็บผ่าน (โหมด export) เลือกได้ทุกใบ · เดิมกรอง !sentDate
+    // ทำให้ "เลือกทั้งหน้า" ในแท็บผ่านไม่เลือกอะไรเลย และในแท็บอื่นไปติ๊กใบที่จ่ายแล้วซึ่งแถวล็อกไว้
+    const mode = tab === "passed" ? "export" : "send"
+    const usable = paged.filter((r) => !selectableReason(r, mode)).map((r) => r.depositCode)
     setSelected((prev) => {
       const allOn = usable.length > 0 && usable.every((c) => prev.has(c))
       const next = new Set(prev)
@@ -498,8 +537,8 @@ export function ApTrackingPage() {
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sentType: type, sentDate: date }),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data?.error ?? "บันทึกไม่สำเร็จ")
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data) throw new Error(data?.error ?? (res.status >= 500 ? "เซิร์ฟเวอร์ขัดข้อง" : `HTTP ${res.status}`))
       setRows((rs) => rs.map((r) => r.depositCode === row.depositCode
         ? { ...r, sentType: data.sentType, sentDate: data.sentDate, status: data.status,
             overdue: data.sentDate ? 0 : overdueDays(r.dueDate, todayICT()) } : r))
@@ -522,7 +561,10 @@ export function ApTrackingPage() {
       const baseFinished = base?.last_run?.finished_at ?? null
       const res = await fetch("/api/pr/refresh", { method: "POST" })
       const d = await res.json().catch(() => ({}))
-      if (res.status === 429) { swalError(`เพิ่งดึงข้อมูลไป · ดึงใหม่ได้อีกใน ${d.retry_after_min} นาที`); return }
+      if (res.status === 429) {
+        swalError(d.retry_after_min ? `เพิ่งดึงข้อมูลไป · ดึงใหม่ได้อีกใน ${d.retry_after_min} นาที` : "เพิ่งดึงข้อมูลไป · รอสักพักแล้วค่อยดึงใหม่")
+        return
+      }
       if (!res.ok && d.status !== "already_running") { swalError("สั่งดึงข้อมูลไม่สำเร็จ"); return }
 
       const eta = (d.eta_sec || 720) * 1000
@@ -539,6 +581,9 @@ export function ApTrackingPage() {
       setPullProgress(100)
       await load()
       swalToast("success", done ? "ดึงข้อมูล ATMS แล้ว" : "กำลังดึงอยู่ — รีเฟรชอีกครั้งภายหลัง")
+    } catch {
+      // เน็ตหลุดระหว่างสั่งดึง — เดิมเงียบหาย ปุ่มกลับมาเหมือนไม่ได้กด
+      swalError("ติดต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง")
     } finally {
       setTimeout(() => { setPulling(false); setPullProgress(0) }, 800)
     }
@@ -546,7 +591,6 @@ export function ApTrackingPage() {
 
   // ค้นข้ามเดือน — ยิงเฉพาะตอน "พิมพ์คำค้นแล้วเดือนนี้ไม่เจอสักใบ" (ไม่เจอ = สัญญาณว่า
   // ของอาจอยู่เดือนอื่น) · debounce 350ms กันยิงระหว่างพิมพ์ · ยกเลิกคำขอเก่าเมื่อพิมพ์ต่อ
-  const qTrim = q.trim()
   const qHasLocalHit = useMemo(() => {
     if (!qTrim) return true
     const rx = new RegExp(qTrim.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
@@ -562,8 +606,10 @@ export function ApTrackingPage() {
     const t = setTimeout(async () => {
       try {
         const res = await fetch(`/api/ap-tracking/search?q=${encodeURIComponent(qTrim)}`, { signal: ac.signal })
-        const d = await res.json()
-        if (!ac.signal.aborted && res.ok) setCrossHits((d.hits ?? []) as ApCrossHit[])
+        const d = await res.json().catch(() => null)
+        if (ac.signal.aborted) return
+        // ค้นไม่สำเร็จ = ไม่โชว์กล่อง — ไม่ปล่อยผลของคำค้นก่อนหน้าค้างไว้ราวกับเป็นของคำค้นนี้
+        setCrossHits(res.ok && d ? ((d.hits ?? []) as ApCrossHit[]) : null)
       } catch { /* ถูกยกเลิกหรือเน็ตพัง — เงียบไว้ ช่องค้นหลักยังทำงานปกติ */ }
     }, 350)
     return () => { clearTimeout(t); ac.abort() }
@@ -629,7 +675,7 @@ export function ApTrackingPage() {
         pulling={pulling} pullProgress={pullProgress} onPull={pullAtms}
         canImportPaid={canImportPaid} onImportPaid={() => setPaidRoundOpen(true)}
         canImportVoucher={canImportVoucher} onImportVoucher={() => setVoucherOpen(true)}
-        crossHits={crossHits} onGotoHit={gotoHit} onDdSynced={onDdSynced}
+        crossHits={crossHits} onGotoHit={gotoHit} onDdSynced={onDdSynced} onCloseHits={() => setCrossHits(null)}
         payTypeFilter={payTypeFilter} onPayTypeFilter={(v) => applyFilter(() => setPayTypeFilter(v))}
         passedFrom={passedFrom} passedTo={passedTo}
         onPassedRange={(f, t) => applyFilter(() => {
@@ -637,8 +683,8 @@ export function ApTrackingPage() {
           setPassedFrom(f); setPassedTo(t); setPending(true)
         })}
         terms={terms} onTerms={(v) => applyFilter(() => setTerms(v))}
-        onExport={exportExcel} exportSelected={tab === "passed" ? selectedRows.length : 0}
-        onExportMonthly={() => void exportMonthly()}
+        onExport={exportExcel} exporting={exporting} exportSelected={tab === "passed" ? selectedRows.length : 0}
+        onExportMonthly={() => void exportMonthlySafe()}
         monthlyBasis={tab === "passed" ? "วันที่ผ่าน" : "วันที่กดส่ง"}
       />
 
@@ -664,9 +710,9 @@ export function ApTrackingPage() {
           </span>
           {/* แท็บผ่าน: การเลือกคือ "เลือกใบไป export ใบปะหน้า" ไม่ใช่ส่งนอกรอบ (ส่งไปแล้วทุกใบ) */}
           {tab === "passed" ? (
-            <button onClick={exportExcel}
-              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700">
-              📄 Export ใบปะหน้า ({selectedRows.length} ใบ)
+            <button onClick={exportExcel} disabled={exporting}
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+              {exporting ? "กำลังสร้างไฟล์…" : `📄 Export ใบปะหน้า (${selectedRows.length} ใบ)`}
             </button>
           ) : (
           <button onClick={bulkSend} disabled={bulkRunning}
@@ -691,7 +737,7 @@ export function ApTrackingPage() {
       {tab === "suppliers" ? (
         // สรุปทั้งปีแถวละเจ้า — โหลดแยกจากเดือนที่เลือก (ดูเหตุผลใน component) · กดชื่อเจ้า = กลับแท็บทั้งหมด
         // พร้อมกรองชื่อเจ้านั้นในเดือนที่เปิดอยู่ · คลัง+คำค้นใช้ร่วมกับหน้าหลัก
-        <ApSupplierYearPanel warehouse={warehouse} q={q}
+        <ApSupplierYearPanel warehouse={warehouse} q={qTrim}
           onPick={(name) => applyFilter(() => { setTab(""); setViewBy("invoice"); setQ(name) })} />
       ) : tab === "ddsummary" ? (
         // สรุป DD สำหรับเจ้าหนี้ — โหลดเองจากเลขที่วาง (ไม่ใช้แถวของเดือนที่เปิดอยู่)
@@ -723,8 +769,10 @@ export function ApTrackingPage() {
             </div>
             <div className="text-xs">ใบรับของก่อนวันดังกล่าวจัดการในไฟล์ Excel ของกระบวนการเดิม จึงไม่ถูกดึงเข้ามา</div>
           </div>
-        ) : crossMonth ? "ไม่มีใบที่กดส่งบัญชีในช่วงวันที่นี้ (ค้นจากทุกเดือนแล้ว)"
-          : (tab || q ? "ไม่มีใบในขั้นนี้" : "ยังไม่มีใบรับของในเดือนนี้")}
+        ) : crossMonth ? (apiPassedFrom || apiPassedTo
+            ? "ไม่มีใบที่ผ่านในช่วงวันที่นี้ (ค้นจากทุกเดือนแล้ว)"
+            : "ไม่มีใบที่กดส่งบัญชีในช่วงวันที่นี้ (ค้นจากทุกเดือนแล้ว)")
+          : (qTrim ? "ไม่พบใบที่ตรงกับคำค้น" : tab ? "ไม่มีใบในขั้นนี้" : "ยังไม่มีใบรับของในเดือนนี้")}
       />
       )}
 

@@ -45,8 +45,10 @@ export async function POST(req: NextRequest) {
     if (!name) return NextResponse.json({ error: "ใส่ชื่ออู่ก่อน" }, { status: 400 })
 
     // lat/lng แยกช่อง (ฟอร์มใหม่) หรือลิงก์/พิกัดช่องเดียว (ฟอร์มเก่า)
+    // ช่องว่าง/null ต้องไม่กลายเป็น 0,0 แล้วไปทับลิงก์ในช่อง at
+    const filled = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== ""
     const latN = Number(b.lat), lngN = Number(b.lng)
-    let p = b.lat !== undefined && Number.isFinite(latN) && Number.isFinite(lngN) ? { lat: latN, lng: lngN } : parseLatLng(input)
+    let p = filled(b.lat) && filled(b.lng) && Number.isFinite(latN) && Number.isFinite(lngN) ? { lat: latN, lng: lngN } : parseLatLng(input)
     if (!p && isShortMapLink(input)) {
       try { p = parseLatLng(await resolveShortLink(input)) } catch { /* แจ้งด้านล่าง */ }
     }

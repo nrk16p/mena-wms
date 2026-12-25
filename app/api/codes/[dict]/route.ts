@@ -37,6 +37,9 @@ export async function GET(req: NextRequest, { params }: Params) {
 // dict อื่น (คลัง · ประเภทค่าใช้จ่าย · L1/L2/L3 ฯลฯ) กระทบโครงรหัส SKU จึงยังจำกัดไว้ที่แอดมิน
 const USER_WRITABLE_DICTS = new Set(["BRAND"])
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v)
+
 // POST /api/codes/[dict]
 export async function POST(req: NextRequest, { params }: Params) {
   const { dict } = await params
@@ -50,27 +53,43 @@ export async function POST(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: `เพิ่มรหัสในชุด ${dict} ได้เฉพาะแอดมิน` }, { status: 403 })
   }
 
-  const body = await req.json() as { code: string; th: string; en?: string; parent?: string; meta?: Record<string, unknown> }
+  let body: { code?: string; th?: string; en?: string; parent?: string; meta?: Record<string, unknown> }
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
+  }
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 })
+  }
 
-  if (!body.code || !body.th) {
-    return NextResponse.json({ error: "code and th are required" }, { status: 400 })
+  // ตัดช่องว่าง + ตัวใหญ่ก่อนสร้าง _id — เดิมใช้รหัสตามที่พิมพ์ ทำให้ "abc" กับ "ABC" กลายเป็น 2 รายการ
+  const code   = String(body.code ?? "").trim().toUpperCase()
+  const th     = String(body.th ?? "").trim()
+  const parent = String(body.parent ?? "").trim() || undefined
+  if (!code || !th) {
+    return NextResponse.json({ error: "ต้องกรอกรหัสและชื่อไทย" }, { status: 400 })
+  }
+  // ":" ใช้คั่นพ่อแม่ใน _id · "/" ทำให้ลิงก์แก้/ลบเพี้ยน
+  if (/[:/\s]/.test(code)) {
+    return NextResponse.json({ error: "รหัสห้ามมีช่องว่าง : หรือ /" }, { status: 400 })
   }
 
   const client = await clientPromise
   const col    = client.db(DB).collection(COLL)
 
-  const parentKey = body.parent ? `${body.parent}:` : ""
-  const docId     = `${dict}:${parentKey}${body.code}`
+  const parentKey = parent ? `${parent}:` : ""
+  const docId     = `${dict}:${parentKey}${code}`
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const existing = await col.findOne({ _id: docId as any })
   if (existing) {
-    return NextResponse.json({ error: `Code ${body.code} already exists in ${dict}` }, { status: 409 })
+    return NextResponse.json({ error: `รหัส ${code} มีอยู่แล้วในชุดนี้` }, { status: 409 })
   }
 
   const lastOrder = await col
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .find({ dict, parent: body.parent ?? null } as any)
+    .find({ dict, parent: parent ?? null } as any)
     .sort({ order: -1 })
     .limit(1)
     .toArray()
@@ -79,15 +98,23 @@ export async function POST(req: NextRequest, { params }: Params) {
   const doc = {
     _id:    docId,
     dict,
-    code:   body.code.toUpperCase(),
-    th:     body.th,
-    en:     body.en ?? "",
-    parent: body.parent ?? null,
+    code,
+    th,
+    en:     String(body.en ?? "").trim(),
+    parent: parent ?? null,
     order,
-    meta:   { ...(body.meta ?? {}), createdBy: email, createdAt: new Date() },
+    meta:   { ...(isPlainObject(body.meta) ? body.meta : {}), createdBy: email, createdAt: new Date() },
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await col.insertOne(doc as any)
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await col.insertOne(doc as any)
+  } catch (e) {
+    // กดบันทึกซ้อนกัน 2 ครั้ง → ครั้งที่สองชน _id เดิม
+    if ((e as { code?: number })?.code === 11000) {
+      return NextResponse.json({ error: `รหัส ${code} มีอยู่แล้วในชุดนี้` }, { status: 409 })
+    }
+    throw e
+  }
   return NextResponse.json(doc, { status: 201 })
 }

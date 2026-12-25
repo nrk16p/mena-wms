@@ -39,6 +39,7 @@ export function GarageCombobox({
   const [text, setText]     = useState("")
   const [adding, setAdding] = useState(false)
   const [pos, setPos]       = useState<DropPos | null>(null)
+  const addingRef = useRef(false)
   const boxRef  = useRef<HTMLDivElement>(null)
   const dropRef = useRef<HTMLDivElement>(null)
 
@@ -82,7 +83,8 @@ export function GarageCombobox({
 
   async function createGarage() {
     const name = text.trim()
-    if (!name) return
+    if (!name || addingRef.current) return   // กด Enter รัว ๆ ไม่ให้ยิงซ้ำ
+    addingRef.current = true
     setAdding(true)
     try {
       const res = await fetch("/api/garage-master", {
@@ -90,7 +92,9 @@ export function GarageCombobox({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
       })
-      const g = await res.json()
+      const g = await res.json().catch(() => ({}))
+      // เดิมไม่เช็กสถานะ — API ตอบ error (เช่น 410 ปิดการเพิ่มอู่เอง) ก็ยังเอาชื่อที่พิมพ์ไปใส่ช่อง เหมือนเพิ่มสำเร็จ
+      if (!res.ok) { swalError(g?.error || "เพิ่มอู่ไม่สำเร็จ"); return }
       if (g?._id) onCreated?.(g)
       onChange(g?.name ?? name)
       setText("")
@@ -98,6 +102,7 @@ export function GarageCombobox({
     } catch {
       swalError("เพิ่มอู่ไม่สำเร็จ")
     } finally {
+      addingRef.current = false
       setAdding(false)
     }
   }

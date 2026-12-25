@@ -55,6 +55,8 @@ export type ListResponse = {
   counts: OnboardingCounts
   roles: ActorRole[]
   settings: { passThreshold: number }
+  /** true = มีใบเกินจำนวนที่ดึงมา (ตารางแสดงเฉพาะใบล่าสุด) */
+  capped?: boolean
 }
 
 /** เอกสารแบบเก่า (ใบลงทะเบียนสั้น) — ดู lib/vendor-register.ts */

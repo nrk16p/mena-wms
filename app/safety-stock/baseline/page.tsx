@@ -109,13 +109,19 @@ function FormulaStep({ no, title, formula, plain, plug, result, note }: {
 export default function SafetyStockBaselinePage() {
   const [data, setData] = useState<SafetyStockPayload | null>(null)
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     fetch(`/api/safety-stock?inventory=${INVENTORY_ID}`)
-      .then((r) => r.json())
-      .then((d) => { if (!cancelled) setData(d) })
-      .catch(() => {})
+      // ตอบ 500 มาเป็น { error } ไม่มี rows — เดิม setData ทั้งก้อนแล้วหน้าพังตอน data.rows.length
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((d: SafetyStockPayload) => {
+        if (cancelled) return
+        if (Array.isArray(d?.rows)) setData(d)
+        else setFailed(true)
+      })
+      .catch(() => { if (!cancelled) setFailed(true) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [])
@@ -255,6 +261,11 @@ export default function SafetyStockBaselinePage() {
         </p>
 
         {loading && !example && <p className="text-sm text-gray-400 pl-[42px]">กำลังดึงตัวอย่างจากข้อมูลจริง...</p>}
+        {!loading && !example && (
+          <p className="text-sm text-gray-400 pl-[42px]">
+            {failed ? "ดึงตัวอย่างจากข้อมูลจริงไม่สำเร็จ ลองรีเฟรชหน้านี้อีกครั้ง" : "ยังไม่มีรายการให้ใช้เป็นตัวอย่าง"}
+          </p>
+        )}
 
         {example && (
           <>

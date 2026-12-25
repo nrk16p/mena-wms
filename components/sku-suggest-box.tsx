@@ -47,10 +47,17 @@ export function SkuSuggestBox({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name, group, type, brand, atmsUnit, l1Hint }),
       })
-      setRes(await r.json().catch(() => ({ error: "อ่านคำตอบไม่ได้" })) as Result)
-    } catch (e) {
+      const d = await r.json().catch(() => null) as Partial<Result> | null
+      // 401 ตอบเป็นอังกฤษ ("unauthorized") · 500 อาจไม่ใช่ JSON — แปลเป็นข้อความที่คนอ่านรู้เรื่อง
+      const error = r.status === 401 ? "หลุดจากระบบ รีเฟรชหน้าแล้วลองใหม่"
+        : !d ? "ตัวช่วยตอบไม่ได้ตอนนี้ ลองใหม่อีกครั้ง"
+        : !r.ok ? (d.error || "ตัวช่วยตอบไม่ได้ตอนนี้ ลองใหม่อีกครั้ง")
+        : d.error
+      // กันคำตอบไม่ครบช่อง (ไม่มี options) ทำหน้าพัง
+      setRes({ engine: "lexical", nameTh: "", nameEn: "", note: "", ...d, options: Array.isArray(d?.options) ? d.options : [], error })
+    } catch {
       setRes({ engine: "lexical", options: [], nameTh: "", nameEn: "", note: "",
-               error: `เรียกไม่สำเร็จ: ${e instanceof Error ? e.message : e}` })
+               error: "ต่อเซิร์ฟเวอร์ไม่ได้ เช็กเน็ตแล้วลองใหม่" })
     } finally {
       setLoading(false)
     }

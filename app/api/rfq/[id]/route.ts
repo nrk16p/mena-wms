@@ -16,10 +16,12 @@ async function me() {
 export async function GET(_req: NextRequest, { params }: Params) {
   if (!(await me())) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const { id } = await params
-  const invite = await getInvite(id)
-  if (!invite) return NextResponse.json({ error: "not found" }, { status: 404 })
-  const cat = await getCatalog(invite.catalogVersion)
-  return NextResponse.json({ invite, jobs: jobsForInvite(invite, cat.jobs), parts: partsForInvite(invite, cat.parts) })
+  try {
+    const invite = await getInvite(id)
+    if (!invite) return NextResponse.json({ error: "ไม่พบใบขอราคานี้" }, { status: 404 })
+    const cat = await getCatalog(invite.catalogVersion)
+    return NextResponse.json({ invite, jobs: jobsForInvite(invite, cat.jobs), parts: partsForInvite(invite, cat.parts) })
+  } catch (e) { console.error("[rfq] GET id", e); return NextResponse.json({ error: "โหลดใบขอราคาไม่สำเร็จ ลองโหลดใหม่อีกครั้ง" }, { status: 500 }) }
 }
 
 export async function PATCH(req: NextRequest, { params }: Params) {

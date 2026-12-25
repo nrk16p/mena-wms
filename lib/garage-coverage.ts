@@ -34,6 +34,8 @@ export type CoverageRow = {
   list?: CoverageGarage[]
 }
 
+const SOURCE_ORDER: GarageSource[] = ["avl", "fleet", "manual", "pin"]
+
 function emptyRow(province: string, district?: string): CoverageRow {
   return { province, district, trucks: 0, plants: [], garages: 0, bySource: { avl: 0, fleet: 0, pin: 0, manual: 0 }, withPhone: 0, works: COVERAGE_WORKS.map(() => 0), per100: null, trucksPerGarage: null }
 }
@@ -92,7 +94,8 @@ export async function getCoverage() {
   for (const d of dist.values()) (rowOf(d.province).districts ??= []).push(d)
   for (const r of prov.values()) {
     r.districts?.sort((a, b) => b.trucks - a.trucks || b.garages - a.garages)
-    r.list?.sort((a, b) => ["avl", "fleet", "pin"].indexOf(a.source) - ["avl", "fleet", "pin"].indexOf(b.source) || a.name.localeCompare(b.name, "th"))
+    // manual (เพิ่มเองในแผนที่) ต่อจากชีตยานยนต์ — เดิมไม่อยู่ในลิสต์เลยได้ -1 ขึ้นก่อนอู่ AVL
+    r.list?.sort((a, b) => SOURCE_ORDER.indexOf(a.source) - SOURCE_ORDER.indexOf(b.source) || a.name.localeCompare(b.name, "th"))
   }
 
   // เรียง: จังหวัดที่มีรถแต่ไม่มีอู่ก่อน → รถต่ออู่มากไปน้อย → ที่เหลือตามจำนวนอู่

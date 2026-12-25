@@ -14,7 +14,7 @@ const COLL = "repair_external"
 // การจัดกลุ่มต่ออู่/นับสถานะทำฝั่ง client เพราะข้อมูลแค่หลักร้อยแถว และหน้าเว็บต้องกรอง/เรียงได้สด
 export async function GET() {
   const session = await getServerSession(authOptions)
-  if (!session) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 })
+  if (!session) return NextResponse.json({ ok: false, error: "กรุณาเข้าสู่ระบบ" }, { status: 401 })
 
   try {
     // ใบงานอู่นอกที่ยังไม่ปิดใน WMS — ไว้บอกว่างานฝั่ง Mena-Next มีคู่ในระบบเราหรือยัง
@@ -64,6 +64,6 @@ export async function GET() {
 
     return NextResponse.json({ ok: true, fetchedAt: board.fetchedAt, jobs })
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 502 })
+    return NextResponse.json({ ok: false, error: `ดึงข้อมูลจาก Mena-Next ไม่สำเร็จ ลองใหม่อีกครั้ง (${e instanceof Error ? e.message : String(e)})` }, { status: 502 })
   }
 }

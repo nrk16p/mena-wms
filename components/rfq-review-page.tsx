@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { useSession } from "next-auth/react"
-import { Download } from "lucide-react"
+import { Download, Loader2 } from "lucide-react"
 import { swalError, swalToast } from "@/lib/swal"
 import { canApproveVendor } from "@/lib/roles"
 import { bkkToday } from "@/lib/bkk-time"
-import { STATUS_META, SHEET_ORDER, addMonths, partKey, progress, effectiveStatus, mapsLink, vendorLabel, isCustomJob, isAnswered, jobCost, LUMP_TIERS, type RfqInvite, type RfqJob, type RfqPart, type RfqLogEntry } from "@/lib/rfq-core"
+import { STATUS_META, SHEET_ORDER, addMonths, partKey, progress, effectiveStatus, canVendorWrite, mapsLink, vendorLabel, isCustomJob, isAnswered, jobCost, LUMP_TIERS, type RfqInvite, type RfqJob, type RfqPart, type RfqLogEntry } from "@/lib/rfq-core"
 import { mitr } from "@/components/vendor-shared"
 import { thDate, thDateTime } from "@/components/rfq-vendor-shared"
 import { RfqExcelBox } from "@/components/rfq-excel-box"
@@ -24,33 +24,56 @@ export function RfqReviewPage({ id }: { id: string }) {
   const [tab, setTab] = useState<"labour" | "parts">("labour")
   const [log, setLog] = useState<(Omit<RfqLogEntry, "at"> & { at: string })[] | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [loadErr, setLoadErr] = useState("")
+  const [busy, setBusy] = useState(false)       // กันกดส่งกลับแก้/ยืนยันซ้ำระหว่างรอ
+  const [logBusy, setLogBusy] = useState(false)
   const fetchData = useCallback(async (): Promise<Data> => {
-    const r = await fetch(`/api/rfq/${id}`, { cache: "no-store" }); const d = await r.json()
-    if (!r.ok) throw new Error(d?.error ?? "โหลดไม่สำเร็จ")
+    const r = await fetch(`/api/rfq/${id}`, { cache: "no-store" }); const d = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(d?.error ?? "โหลดใบขอราคาไม่สำเร็จ")
     return d
   }, [id])
   const apply = useCallback((d: Data) => {
-    setData(d); setTab(d.invite.sections.includes("labour") ? "labour" : "parts")
+    // โหลดซ้ำ (หลังยืนยัน/อัปโหลด Excel) ให้อยู่แท็บเดิม · เปลี่ยนเฉพาะตอนแท็บเดิมไม่มีในใบนี้
+    setData(d); setTab((t) => d.invite.sections.includes(t) ? t : d.invite.sections.includes("labour") ? "labour" : "parts")
   }, [])
   // โหลดครั้งแรกใน callback หลัง await เท่านั้น (กัน cascading render)
   useEffect(() => {
     let cancelled = false
     fetchData()
       .then((d) => { if (!cancelled) apply(d) })
-      .catch((e) => { if (!cancelled) swalError(e instanceof Error ? e.message : String(e)) })
+      .catch((e) => { if (!cancelled) setLoadErr(e instanceof Error ? e.message : String(e)) })
     return () => { cancelled = true }
   }, [fetchData, apply])
   const load = useCallback(async () => {
     try { apply(await fetchData()) } catch (e) { swalError(e instanceof Error ? e.message : String(e)) }
   }, [fetchData, apply])
   async function act(body: Record<string, unknown>) {
-    const r = await fetch(`/api/rfq/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-    const d = await r.json().catch(() => ({}))
-    if (!r.ok) { swalError(d?.error ?? "ไม่สำเร็จ"); return false }
-    swalToast("success", "บันทึกแล้ว"); void load(); setLog(null); return true
+    if (busy) return false
+    setBusy(true)
+    try {
+      const r = await fetch(`/api/rfq/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok) { swalError(d?.error ?? "บันทึกไม่สำเร็จ ลองอีกครั้ง"); return false }
+      swalToast("success", body.action === "return" ? "ส่งกลับให้อู่แก้แล้ว" : "ยืนยันแล้ว"); void load(); setLog(null); return true
+    } catch { swalError("ต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง"); return false }
+    finally { setBusy(false) }
   }
-  async function openLog() { const r = await fetch(`/api/rfq/${id}/log`); const d = await r.json(); setLog(d.log ?? []) }
-  if (!data) return <div style={{ ...mitr, color: "#9AA8A0" }}>กำลังโหลด…</div>
+  async function openLog() {
+    if (log) { setLog(null); return }   // กดซ้ำ = ซ่อน
+    setLogBusy(true)
+    try {
+      const r = await fetch(`/api/rfq/${id}/log`, { cache: "no-store" }); const d = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(d?.error ?? "โหลดประวัติไม่สำเร็จ")
+      setLog(d.log ?? [])
+    } catch (e) { swalError(e instanceof Error ? e.message : String(e)) }
+    finally { setLogBusy(false) }
+  }
+  if (!data) return loadErr
+    ? <div style={{ ...mitr, fontSize: 13.5 }}>
+        <div style={{ color: "#B91C1C", marginBottom: 8 }}>{loadErr}</div>
+        <Link href="/rfq" style={{ color: "#0E7490" }}>‹ กลับไปหน้าใบขอราคาอู่</Link>
+      </div>
+    : <div style={{ ...mitr, color: "#9AA8A0" }}>กำลังโหลด…</div>
   const { invite: inv, jobs, parts } = data
   const eff = effectiveStatus(inv, bkkToday()); const m = STATUS_META[eff]
   const pg = progress(inv, jobs, parts)
@@ -64,7 +87,7 @@ export function RfqReviewPage({ id }: { id: string }) {
         <span style={{ fontSize: 12.5, color: "#6B7C72" }}>{inv.title} · ปิดรับ {thDate(inv.deadline)} · ชีต {sheets.join(" ")}</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
           <a href={`/api/rfq/${id}/xlsx`} style={{ ...mitr, display: "inline-flex", gap: 6, alignItems: "center", padding: "7px 12px", borderRadius: 8, border: "1px solid #E5E7EB", background: "#fff", fontSize: 13, textDecoration: "none", color: "#14271C" }}><Download size={14} /> Excel</a>
-          <button onClick={() => void openLog()} style={{ ...mitr, padding: "7px 12px", borderRadius: 8, border: "1px solid #E5E7EB", background: "#fff", fontSize: 13, cursor: "pointer" }}>ประวัติ</button>
+          <button onClick={() => void openLog()} disabled={logBusy} style={{ ...mitr, padding: "7px 12px", borderRadius: 8, border: "1px solid #E5E7EB", background: log ? "#F6FAF7" : "#fff", fontSize: 13, cursor: logBusy ? "wait" : "pointer", opacity: logBusy ? .6 : 1 }}>{logBusy ? "กำลังโหลด…" : log ? "ซ่อนประวัติ" : "ประวัติ"}</button>
         </div>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10, marginBottom: 12 }}>
@@ -84,20 +107,29 @@ export function RfqReviewPage({ id }: { id: string }) {
       </div>
       {inv.status === "ส่งแล้ว" && (
         <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-          {approver && <button onClick={() => setConfirmOpen(true)} style={{ ...mitr, padding: "9px 16px", borderRadius: 8, border: "none", background: "#1B8C4B", color: "#fff", fontWeight: 600, cursor: "pointer" }}>ยืนยันการเสนอราคา</button>}
-          <button onClick={() => { const n = prompt("เหตุผลที่ส่งกลับให้อู่แก้ (อู่จะเห็นข้อความนี้)"); if (n?.trim()) void act({ action: "return", note: n }) }} style={{ ...mitr, padding: "9px 16px", borderRadius: 8, border: "1px solid #C2410C", background: "#fff", color: "#C2410C", fontWeight: 600, cursor: "pointer" }}>ส่งกลับแก้</button>
+          {approver && <button disabled={busy} onClick={() => setConfirmOpen(true)} style={{ ...mitr, padding: "9px 16px", borderRadius: 8, border: "none", background: "#1B8C4B", color: "#fff", fontWeight: 600, cursor: busy ? "wait" : "pointer", opacity: busy ? .6 : 1 }}>ยืนยันการเสนอราคา</button>}
+          <button disabled={busy} onClick={() => { const n = prompt("เหตุผลที่ส่งกลับให้อู่แก้ (อู่จะเห็นข้อความนี้)"); if (n === null) return; if (!n.trim()) { swalError("กรุณาพิมพ์เหตุผลที่ส่งกลับ"); return } void act({ action: "return", note: n }) }} style={{ ...mitr, padding: "9px 16px", borderRadius: 8, border: "1px solid #C2410C", background: "#fff", color: "#C2410C", fontWeight: 600, cursor: busy ? "wait" : "pointer", opacity: busy ? .6 : 1 }}>{busy && !confirmOpen ? "กำลังบันทึก…" : "ส่งกลับแก้"}</button>
           {!approver && <span style={{ fontSize: 12, color: "#9AA8A0", alignSelf: "center" }}>ยืนยันได้เฉพาะแอดมินและผู้อนุมัติอู่</span>}
         </div>
       )}
       {/* อู่ส่งไฟล์มาทางไลน์/อีเมล — จัดซื้ออัปโหลดแทนได้ (log บันทึกชื่อเจ้าหน้าที่) */}
       <div style={{ background: "#fff", border: "1px solid #E5E7EB", borderRadius: 12, padding: 14, marginBottom: 12 }}>
-        <RfqExcelBox templateHref={`/api/q/${inv.token}/template`} importHref={`/api/rfq/${id}/import`} onSaved={() => void fetchData().then(apply)}
-          title="กรอกผ่าน Excel (อัปโหลดแทนอู่)" hint="โหลดเทมเพลตของใบนี้ส่งให้อู่ หรืออัปโหลดไฟล์ที่อู่ส่งกลับมา · ช่องที่เว้นว่างในไฟล์จะไม่ถูกแก้" />
+        {/* ฝั่ง server บันทึกได้เฉพาะใบที่ยังเปิดรับและอู่กรอกผู้ติดต่อแล้ว — ซ่อนปุ่มอัปโหลดไว้ก่อน ไม่ให้ตรวจไฟล์ผ่านแล้วไปล้มตอนบันทึก */}
+        <RfqExcelBox templateHref={`/api/q/${inv.token}/template`} importHref={`/api/rfq/${id}/import`} onSaved={() => void load()}
+          disabled={!canVendorWrite(inv, bkkToday()) || !inv.contact}
+          title="กรอกผ่าน Excel (อัปโหลดแทนอู่)"
+          hint={!canVendorWrite(inv, bkkToday())
+            ? `ใบนี้อยู่ในสถานะ "${eff}" อัปโหลดแทนไม่ได้ · ถ้าต้องให้อู่แก้ ให้กด ส่งกลับแก้ หรือต่ออายุจากหน้ารายการก่อน`
+            : !inv.contact
+              ? "อู่ยังไม่ได้เปิดลิงก์กรอกผู้ติดต่อ · โหลดเทมเพลตส่งให้อู่ได้ แต่อัปโหลดแทนได้หลังอู่กรอกผู้ติดต่อแล้ว"
+              : "โหลดเทมเพลตของใบนี้ส่งให้อู่ หรืออัปโหลดไฟล์ที่อู่ส่งกลับมา · ช่องที่เว้นว่างในไฟล์จะไม่ถูกแก้"} />
       </div>
       <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
         {inv.sections.includes("labour") && <Tab on={tab === "labour"} onClick={() => setTab("labour")} label={`ค่าแรง ${pg.labour.done}/${pg.labour.total} · อัตรา ${pg.rates.done}/${pg.rates.total}`} color="#1B8C4B" />}
         {inv.sections.includes("parts") && <Tab on={tab === "parts"} onClick={() => setTab("parts")} label={`อะไหล่ ${pg.parts.done}/${pg.parts.total}`} color="#1D4ED8" />}
       </div>
+      {tab === "labour" && !pg.labour.total && <div style={{ fontSize: 13, color: "#9AA8A0", padding: "12px 0" }}>ใบนี้ไม่มีงานค่าแรงให้เสนอ</div>}
+      {tab === "parts" && !pg.parts.total && <div style={{ fontSize: 13, color: "#9AA8A0", padding: "12px 0" }}>ใบนี้ไม่มีรายการอะไหล่ให้เสนอ</div>}
       {tab === "labour" && sheets.map((s) => {
         const list = jobs.filter((j) => j.sheet === s); if (!list.length) return null
         const rate = inv.rates?.[s]
@@ -154,7 +186,7 @@ export function RfqReviewPage({ id }: { id: string }) {
       {log && (
         <div style={{ background: "#fff", border: "1px solid #E5E7EB", borderRadius: 12, padding: 12, marginTop: 12 }}>
           <div style={{ fontWeight: 600, marginBottom: 6 }}>ประวัติ</div>
-          {!log.length && <div style={{ color: "#9AA8A0", fontSize: 12.5 }}>ไม่มี</div>}
+          {!log.length && <div style={{ color: "#9AA8A0", fontSize: 12.5 }}>ยังไม่มีประวัติ</div>}
           {log.map((e, i) => <div key={i} style={{ fontSize: 12.5, padding: "4px 0", borderTop: i ? "1px solid #F3F4F6" : "none" }}><span style={{ color: "#6B7C72" }}>{thDateTime(e.at)}</span> · <b>{e.action}</b>{e.from && ` ${e.from} → ${e.to}`} · {e.by}{e.note && <span style={{ color: "#6B7C72" }}> · {e.note}</span>}</div>)}
         </div>
       )}
@@ -172,17 +204,26 @@ function Tab({ on, onClick, label, color }: { on: boolean; onClick: () => void; 
 function ConfirmModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (v: { validFrom: string; validTo: string; note: string }) => Promise<void> }) {
   const today = bkkToday()
   const [from, setFrom] = useState(today); const [to, setTo] = useState(addMonths(today, 12)); const [note, setNote] = useState("")
+  const [saving, setSaving] = useState(false)
+  const bad = !from || !to ? "กรุณาเลือกวันที่ให้ครบ" : to < from ? "วันสิ้นสุดต้องไม่ก่อนวันเริ่ม" : ""
+  async function submit() {
+    if (saving || bad) return
+    setSaving(true)
+    try { await onSubmit({ validFrom: from, validTo: to, note }) } finally { setSaving(false) }
+  }
+  const close = () => { if (!saving) onClose() }
   const inp = { ...mitr, width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13, boxSizing: "border-box" as const }
   return (
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.35)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ ...mitr, background: "#fff", borderRadius: 14, padding: 18, width: "100%", maxWidth: 420 }}>
+    <div onClick={close} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.35)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div role="dialog" aria-modal="true" aria-label="ยืนยันการเสนอราคา" onClick={(e) => e.stopPropagation()} style={{ ...mitr, background: "#fff", borderRadius: 14, padding: 18, width: "100%", maxWidth: 420 }}>
         <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 10 }}>ยืนยันการเสนอราคา</div>
         <label style={{ fontSize: 12.5, fontWeight: 600 }}>ราคามีผลตั้งแต่</label><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={inp} />
-        <label style={{ fontSize: 12.5, fontWeight: 600, marginTop: 8, display: "block" }}>ถึง</label><input type="date" value={to} onChange={(e) => setTo(e.target.value)} style={inp} />
-        <label style={{ fontSize: 12.5, fontWeight: 600, marginTop: 8, display: "block" }}>หมายเหตุ</label><input value={note} onChange={(e) => setNote(e.target.value)} style={inp} maxLength={500} />
+        <label style={{ fontSize: 12.5, fontWeight: 600, marginTop: 8, display: "block" }}>ถึง</label><input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} style={inp} />
+        {bad && <div style={{ fontSize: 12, color: "#B91C1C", marginTop: 4 }}>{bad}</div>}
+        <label style={{ fontSize: 12.5, fontWeight: 600, marginTop: 8, display: "block" }}>หมายเหตุ</label><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="ไม่บังคับ" style={inp} maxLength={500} />
         <div style={{ display: "flex", gap: 8, marginTop: 14, justifyContent: "flex-end" }}>
-          <button onClick={onClose} style={{ ...mitr, padding: "8px 14px", borderRadius: 8, border: "1px solid #E5E7EB", background: "#fff", cursor: "pointer" }}>ยกเลิก</button>
-          <button onClick={() => void onSubmit({ validFrom: from, validTo: to, note })} style={{ ...mitr, padding: "8px 14px", borderRadius: 8, border: "none", background: "#1B8C4B", color: "#fff", fontWeight: 600, cursor: "pointer" }}>ยืนยัน</button>
+          <button onClick={close} disabled={saving} style={{ ...mitr, padding: "8px 14px", borderRadius: 8, border: "1px solid #E5E7EB", background: "#fff", cursor: saving ? "not-allowed" : "pointer" }}>ยกเลิก</button>
+          <button onClick={() => void submit()} disabled={saving || !!bad} style={{ ...mitr, display: "inline-flex", gap: 6, alignItems: "center", padding: "8px 14px", borderRadius: 8, border: "none", background: "#1B8C4B", color: "#fff", fontWeight: 600, cursor: saving ? "wait" : bad ? "not-allowed" : "pointer", opacity: saving || bad ? .6 : 1 }}>{saving && <Loader2 size={14} className="animate-spin" />}{saving ? "กำลังบันทึก…" : "ยืนยัน"}</button>
         </div>
       </div>
     </div>

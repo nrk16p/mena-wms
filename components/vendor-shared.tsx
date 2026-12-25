@@ -81,6 +81,35 @@ export function ServiceChips({ types, max = 4 }: { types: { serviceType: Service
   )
 }
 
+/** อ่าน JSON จากคำตอบ — เซิร์ฟเวอร์ล่ม/หมดเวลามักตอบเป็นหน้า HTML ถ้า r.json() ตรง ๆ
+ *  คนจะเห็น "Unexpected token <" แทนข้อความไทย จึงคืน null แทนการโยน error */
+export async function readJson<T = Record<string, unknown>>(r: Response): Promise<(T & { error?: string }) | null> {
+  return r.json().catch(() => null)
+}
+
+/** ข้อความ error ภาษาไทยจากคำตอบที่ไม่ ok — ใช้ข้อความจาก API ก่อน ไม่มีค่อยเดาจากรหัส */
+export function httpError(status: number, msg: unknown, fallback: string): string {
+  if (typeof msg === "string" && msg) return msg
+  if (status === 401) return "หมดเวลาเข้าระบบ ล็อกอินใหม่แล้วลองอีกครั้ง"
+  if (status === 403) return "บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้"
+  return `${fallback} (${status}) ลองใหม่อีกครั้ง`
+}
+
+/** แปลง error ที่จับได้เป็นข้อความให้คนอ่าน — fetch ล้ม (เน็ตหลุด) จะได้ไม่เห็น "Failed to fetch" */
+export function errText(e: unknown): string {
+  if (e instanceof TypeError) return "เชื่อมต่อไม่ได้ ลองเช็กอินเทอร์เน็ตแล้วกดใหม่"
+  if (e instanceof Error && e.message) return e.message
+  return String(e)
+}
+
+async function fetchVendors(refresh: boolean): Promise<VendorPayload> {
+  const r = await fetch(`/api/vendors${refresh ? "?refresh=1" : ""}`)
+  const d = await readJson<VendorPayload>(r)
+  if (!r.ok) throw new Error(httpError(r.status, d?.error, "ดึงข้อมูลไม่สำเร็จ"))
+  if (!d || !Array.isArray(d.vendors)) throw new Error("ข้อมูลที่ได้กลับมาอ่านไม่ได้ ลองกดรีเฟรชอีกครั้ง")
+  return d
+}
+
 export function useVendors() {
   const [data, setData]       = useState<VendorPayload | null>(null)
   const [loading, setLoading] = useState(true)
@@ -90,12 +119,9 @@ export function useVendors() {
     setLoading(true)
     setError("")
     try {
-      const r = await fetch(`/api/vendors${refresh ? "?refresh=1" : ""}`)
-      const d = await r.json()
-      if (!r.ok) throw new Error(d?.error ?? "ดึงข้อมูลไม่สำเร็จ")
-      setData(d)
+      setData(await fetchVendors(refresh))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errText(e))
     } finally {
       setLoading(false)
     }
@@ -105,14 +131,9 @@ export function useVendors() {
   // และเช็ค cancelled กันเซ็ต state หลังผู้ใช้ออกจากหน้าไปแล้ว
   useEffect(() => {
     let cancelled = false
-    fetch("/api/vendors")
-      .then(async (r) => {
-        const d = await r.json()
-        if (!r.ok) throw new Error(d?.error ?? "ดึงข้อมูลไม่สำเร็จ")
-        return d as VendorPayload
-      })
+    fetchVendors(false)
       .then((d) => { if (!cancelled) setData(d) })
-      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)) })
+      .catch((e) => { if (!cancelled) setError(errText(e)) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [])
@@ -176,11 +197,12 @@ export function VendorShell({
       )}
 
       {error && (
-        <div style={{
+        <div role="alert" style={{
           display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", marginBottom: 14,
           background: "#FEF2F2", color: "#B91C1C", border: "1px solid #FECACA", borderRadius: 10, fontSize: 13,
         }}>
-          <TriangleAlert size={16} /> {error}
+          <TriangleAlert size={16} style={{ flexShrink: 0 }} />
+          <span>{error}{data ? " · ตอนนี้ยังแสดงข้อมูลชุดเดิมอยู่" : ""}</span>
         </div>
       )}
 

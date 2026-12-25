@@ -94,6 +94,13 @@ const reasonChipCls = (reason?: string | null) =>
     ? "text-amber-800 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/25"
     : "dark:bg-white/5 dark:text-gray-300 dark:ring-white/10"
 
+/** ค่าที่คนขับ/แอปกรอกมา (ทะเบียน ชื่อ Serial) ต้อง escape ก่อนใส่ใน html ของ SweetAlert */
+const esc = (v?: string | number | null) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
+
+/** ข้อความตอนเน็ตหลุด/เซิร์ฟเวอร์ไม่ตอบ — ใช้ร่วมทุกปุ่ม */
+const NET_ERR = "ติดต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง"
+
 // ── ตัวช่วยเรื่องวัน ────────────────────────────────────────────────────────
 
 const DAY_MS = 86_400_000
@@ -425,6 +432,8 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
   const [requests, setRequests] = useState<TireRequest[]>([])
   const [serverTotal, setServerTotal] = useState(0)
   const [loading, setLoading] = useState(true)
+  /** โหลดไม่ขึ้นสักสาขา — โชว์ข้อความ + ปุ่มลองใหม่ ไม่ใช่ "ยังไม่มีคำขอ" หลอกตา */
+  const [loadError, setLoadError] = useState(false)
   const [acting, setActing] = useState(false)
 
   const [q, setQ] = useState("")
@@ -456,25 +465,35 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
   // จองเปลี่ยนยางฝั่งแอดมิน — ข้ามขั้นอนุมัติ ขึ้น "รอเปลี่ยน" ทันที
   const [bookingOpen, setBookingOpen] = useState(false)
 
+  // สลับสาขาเร็ว ๆ แล้วผลรอบเก่ากลับมาทีหลัง ต้องไม่ทับผลรอบใหม่
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     setLoading(true)
     const results = await Promise.all(
       branchesFor(branchFilter).map((b) => {
         const qs = new URLSearchParams({ branch: b, limit: String(FETCH_LIMIT) })
         return fetch(`/api/tire-change-request?${qs}`)
-          .then((res) => res.json())
+          .then((res) => {
+            if (!res.ok) throw new Error(String(res.status))
+            return res.json()
+          })
           .then((d) => ({
             items: (Array.isArray(d.items) ? d.items : []) as TireRequest[],
             total: Number(d.total) || 0,
+            failed: false,
           }))
-          .catch(() => ({ items: [] as TireRequest[], total: 0 }))
+          .catch(() => ({ items: [] as TireRequest[], total: 0, failed: true }))
       })
     )
+    if (seq !== loadSeq.current) return
     setRequests(results.flatMap((r) => r.items))
     setServerTotal(results.reduce((a, r) => a + r.total, 0))
+    setLoadError(results.some((r) => r.failed))
     setLoading(false)
   }, [branchFilter])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- ดึงข้อมูลจาก API ตอนเปิดแท็บ/เปลี่ยนสาขา (ไม่ใช่ derived state)
   useEffect(() => { load() }, [load])
 
   const allRows = useMemo(() => toRows(requests), [requests])
@@ -725,19 +744,25 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
 
   async function itemPatch(row: TxRow, body: Record<string, unknown>, msg: string) {
     setActing(true)
-    const res = await fetch(`/api/tire-change-request/${row.request._id}/items/${row.item._id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    })
-    setActing(false)
+    let res: Response
+    try {
+      res = await fetch(`/api/tire-change-request/${row.request._id}/items/${row.item._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    } catch {
+      swalError(NET_ERR); return
+    } finally {
+      setActing(false)
+    }
     if (!res.ok) { const d = await res.json().catch(() => ({})); swalError(d.error ?? "ดำเนินการไม่สำเร็จ"); return }
     swalToast("success", msg)
     load(); onChanged()
   }
 
   const tireLabel = (row: TxRow) =>
-    `${row.item.positionCode} ${row.item.positionName}${row.item.serialNo ? ` · ${row.item.serialNo}` : ""}`
+    `${row.item.positionCode ?? ""} ${row.item.positionName ?? ""}${row.item.serialNo ? ` · ${row.item.serialNo}` : ""}`.trim()
 
   /** ดึงสถานะ MR ล่าสุดของทะเบียนหนึ่ง แล้วเก็บลง cache ให้ชิปในตารางอัปเดตตาม */
   async function reloadMr(branch: string, plate: string): Promise<MrSummary | null> {
@@ -760,7 +785,7 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
     const creating = !mr
     const { value, isConfirmed } = await Swal.fire<string>({
       title: creating ? "โน๊ต MR" : next === "in_progress" ? "เริ่มดำเนินการซ่อม" : "ปิด MR — ซ่อมเสร็จแล้ว",
-      html: `<div style="font-size:0.85rem;margin-bottom:6px">ทะเบียน <b>${row.plate}</b> · สาเหตุ <b>รถกินยาง</b>`
+      html: `<div style="font-size:0.85rem;margin-bottom:6px">ทะเบียน <b>${esc(row.plate)}</b> · สาเหตุ <b>รถกินยาง</b>`
         + (creating ? "" : `<br>${MR_LABEL[mr!.status as MrStatus] ?? mr!.status} → <b>${MR_LABEL[next!]}</b>`)
         + `</div>`,
       input: "textarea",
@@ -774,18 +799,24 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
     if (!isConfirmed) return
 
     setActing(true)
-    const res = creating
-      ? await fetch("/api/tire-mr", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ branch: row.branch, plate: row.plate, requestId: row.request._id, note: value ?? "" }),
-        })
-      : await fetch(`/api/tire-mr/${mr!.mrId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: next, note: value ?? "" }),
-        })
-    setActing(false)
+    let res: Response
+    try {
+      res = creating
+        ? await fetch("/api/tire-mr", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ branch: row.branch, plate: row.plate, requestId: row.request._id, note: value ?? "" }),
+          })
+        : await fetch(`/api/tire-mr/${mr!.mrId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: next, note: value ?? "" }),
+          })
+    } catch {
+      swalError(NET_ERR); return
+    } finally {
+      setActing(false)
+    }
 
     const data = await res.json().catch(() => ({}))
     if (!res.ok) {
@@ -809,7 +840,7 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
           icon: "warning",
           title: "รอ MR ซ่อมเสร็จก่อน",
           html: `ยางเส้นนี้สาเหตุ <b>รถกินยาง</b><br>ต้องปิด MR ก่อนจึงจะอนุมัติได้`
-            + `<br><br>สถานะ MR ปัจจุบัน: <b>${mr ? MR_LABEL[mr.status as MrStatus] ?? mr.status : "ยังไม่มี MR"}</b>`
+            + `<br><br>สถานะ MR ปัจจุบัน: <b>${mr ? esc(MR_LABEL[mr.status as MrStatus] ?? mr.status) : "ยังไม่มี MR"}</b>`
             + `<br><span style="font-size:0.8rem;opacity:0.7">กดปุ่ม MR ในคอลัมน์ "สาเหตุ" หรือเปิดรายละเอียดแถวนี้เพื่อจัดการ</span>`,
           confirmButtonText: "รับทราบ",
         })
@@ -818,7 +849,7 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
     }
     const { value: jobNo, isConfirmed } = await Swal.fire<string>({
       title: "อนุมัติยางเส้นนี้?",
-      html: `<div style="font-size:0.85rem;margin-bottom:6px">${row.plate} · ${row.request.driverName}<br>${tireLabel(row)}</div>`,
+      html: `<div style="font-size:0.85rem;margin-bottom:6px">${esc(row.plate)} · ${esc(row.request.driverName || "ไม่ระบุคนขับ")}<br>${esc(tireLabel(row))}</div>`,
       input: "text",
       inputLabel: "เลข Job",
       inputPlaceholder: "ระบุเลข Job",
@@ -838,7 +869,7 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
     const wasApproved = row.stage === "approved"
     const { value, isConfirmed } = await Swal.fire<string>({
       title: wasApproved ? "ยกเลิกการอนุมัติยางเส้นนี้?" : "ปฏิเสธยางเส้นนี้?",
-      html: `<code style="font-size:0.8rem;opacity:0.65">${tireLabel(row)}</code>`
+      html: `<code style="font-size:0.8rem;opacity:0.65">${esc(tireLabel(row))}</code>`
         + (wasApproved
           ? `<div style="font-size:0.8rem;margin-top:6px;opacity:0.75">เส้นนี้อนุมัติไปแล้ว — ยกเลิกจะเปลี่ยนเป็น "ปฏิเสธ"</div>`
           : ""),
@@ -991,7 +1022,7 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
   async function editJob(row: TxRow) {
     const { value: jobNo, isConfirmed } = await Swal.fire<string>({
       title: "แก้ไขเลข Job",
-      html: `<div style="font-size:0.85rem;margin-bottom:6px">${row.plate}<br>${tireLabel(row)}</div>`,
+      html: `<div style="font-size:0.85rem;margin-bottom:6px">${esc(row.plate)}<br>${esc(tireLabel(row))}</div>`,
       input: "text",
       inputLabel: "เลข Job",
       inputValue: row.item.jobNo ?? "",
@@ -1033,12 +1064,18 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
     if (!result.isConfirmed) return
 
     setActing(true)
-    const res = await fetch(`/api/tire-change-request/${row.request._id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "editPlate", plate: next }),
-    })
-    setActing(false)
+    let res: Response
+    try {
+      res = await fetch(`/api/tire-change-request/${row.request._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "editPlate", plate: next }),
+      })
+    } catch {
+      swalError(NET_ERR); return
+    } finally {
+      setActing(false)
+    }
     if (!res.ok) { const d = await res.json().catch(() => ({})); swalError(d.error ?? "แก้ไขทะเบียนไม่สำเร็จ"); return }
     swalToast("success", `แก้ไขทะเบียนเป็น ${next} แล้ว`)
     load(); onChanged()
@@ -1069,12 +1106,18 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
     )
     if (!result.isConfirmed) return
     setActing(true)
-    const res = await fetch(`/api/tire-change-request/${row.request._id}/items/${row.item._id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "done" }),
-    })
-    setActing(false)
+    let res: Response
+    try {
+      res = await fetch(`/api/tire-change-request/${row.request._id}/items/${row.item._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "done" }),
+      })
+    } catch {
+      swalError(NET_ERR); return
+    } finally {
+      setActing(false)
+    }
     if (!res.ok) { const d = await res.json().catch(() => ({})); swalError(d.error ?? "ปิดงานไม่สำเร็จ"); return }
     swalToast("success", "ปิดงานแล้ว")
     load(); onChanged()
@@ -1101,8 +1144,8 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
       title: "แยกเป็นคำขอใหม่?",
       html:
         `<div style="font-size:0.86rem;line-height:1.65;text-align:left">` +
-        `ทะเบียน <b>${row.plate}</b><br>` +
-        `ยางที่จะย้าย: <b>${codes}</b> (${n} เส้น)<br><br>` +
+        `ทะเบียน <b>${esc(row.plate)}</b><br>` +
+        `ยางที่จะย้าย: <b>${esc(codes)}</b> (${n} เส้น)<br><br>` +
         `ยางกลุ่มนี้จะไปอยู่คำขอใบใหม่สถานะ <b>รออนุมัติ</b> แล้วกดอนุมัติหรือปฏิเสธได้ทันที<br>` +
         `ยางที่ปิดงานไปแล้วในใบเดิมไม่เปลี่ยนแปลง` +
         `</div>`,
@@ -1115,12 +1158,18 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
     if (!isConfirmed) return
 
     setActing(true)
-    const res = await fetch(`/api/tire-change-request/${row.request._id}/items/${row.item._id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "split", withSiblings: true }),
-    })
-    setActing(false)
+    let res: Response
+    try {
+      res = await fetch(`/api/tire-change-request/${row.request._id}/items/${row.item._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "split", withSiblings: true }),
+      })
+    } catch {
+      swalError(NET_ERR); return
+    } finally {
+      setActing(false)
+    }
     if (!res.ok) { const d = await res.json().catch(() => ({})); swalError(d.error ?? "แยกคำขอไม่สำเร็จ"); return }
     const d = await res.json().catch(() => ({}))
     swalToast("success", `แยก ${d.movedCount ?? n} เส้นเป็นคำขอใหม่แล้ว — อนุมัติได้เลย`)
@@ -1143,6 +1192,7 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="ค้นหาทะเบียน / เบอร์รถ / คนขับ / ล้อ / Serial / เลข Job..."
+            aria-label="ค้นหารายการ"
             className={inp + " w-full pl-8"}
             style={fontThai}
           />
@@ -1213,6 +1263,14 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
           </button>
         </div>
       </div>
+
+      {/* โหลดได้บางสาขา — บอกไว้ เลขบนชิปจะได้ไม่ถูกอ่านว่าเป็นยอดครบ */}
+      {loadError && requests.length > 0 && !loading && (
+        <p role="alert" className="mb-2.5 rounded-[10px] border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-400/30 dark:bg-red-500/10 dark:text-red-300" style={fontThai}>
+          โหลดข้อมูลบางสาขาไม่ขึ้น รายการที่เห็นอาจไม่ครบ —{" "}
+          <button type="button" onClick={load} className="cursor-pointer font-semibold underline underline-offset-2">ลองใหม่</button>
+        </p>
+      )}
 
       {/* ── ชิปขั้นของงาน — ตัวเลขคือยอดของทั้งชุดที่โหลดมา ไม่ใช่แค่หน้านี้ ── */}
       <div role="group" aria-label="กรองตามขั้นของงาน" className="mb-3 flex flex-wrap gap-1.5">
@@ -1287,6 +1345,7 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
                   onChange={toggleAllPage}
                   disabled={pageSelectableKeys.length === 0}
                   title="เลือกทุกแถวที่ทำรายการได้ในหน้านี้"
+                  aria-label="เลือกทุกแถวในหน้านี้"
                   className="h-4 w-4 cursor-pointer accent-[#1B8C4B] disabled:opacity-30"
                 />
               </th>
@@ -1322,10 +1381,12 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
               </td></tr>
             ) : pageRows.length === 0 ? (
               <tr><td colSpan={13}>
-                <Empty
-                  hint={filtered ? "ลองปรับคำค้นหรือล้างตัวกรอง" : "ยังไม่มีคำขอเปลี่ยนยางในระบบ"}
-                  onClear={filtered ? clearFilters : undefined}
-                />
+                {loadError && !requests.length ? <LoadError onRetry={load} /> : (
+                  <Empty
+                    hint={filtered ? "ลองปรับคำค้นหรือล้างตัวกรอง" : "ยังไม่มีคำขอเปลี่ยนยาง"}
+                    onClear={filtered ? clearFilters : undefined}
+                  />
+                )}
               </td></tr>
             ) : pageRows.map((row, i) => (
               <tr
@@ -1348,6 +1409,7 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
                     disabled={Boolean(selectReason(row))}
                     onChange={() => toggleSelect(row.key)}
                     title={selectReason(row) || "เลือกเพื่อทำรายการพร้อมกัน"}
+                    aria-label={`เลือก ${row.plate} ${row.item.positionCode || ""}`.trim()}
                     className="h-4 w-4 cursor-pointer accent-[#1B8C4B] disabled:opacity-30"
                   />
                 </td>
@@ -1369,6 +1431,7 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
                       <span className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                         <input
                           autoFocus
+                          aria-label="ทะเบียนใหม่"
                           value={plateDraft}
                           onChange={(e) => setPlateDraft(e.target.value)}
                           onKeyDown={(e) => {
@@ -1377,11 +1440,11 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
                           }}
                           className="w-24 rounded-md border border-[#1B8C4B]/50 bg-white px-1.5 py-0.5 font-mono text-[13px] font-bold text-[#14271C] outline-none focus:ring-1 focus:ring-[#1B8C4B] dark:bg-[#0f1510] dark:text-white"
                         />
-                        <button type="button" title="บันทึก" onClick={() => confirmEditPlate(row)}
+                        <button type="button" title="บันทึก" aria-label="บันทึกทะเบียน" disabled={acting} onClick={() => confirmEditPlate(row)}
                           className="cursor-pointer rounded p-0.5 text-[#1B8C4B] hover:bg-[#F0FDF4] dark:hover:bg-white/10">
                           <Check size={13} />
                         </button>
-                        <button type="button" title="ยกเลิก" onClick={() => setEditingPlateFor(null)}
+                        <button type="button" title="ยกเลิก" aria-label="ยกเลิกแก้ทะเบียน" onClick={() => setEditingPlateFor(null)}
                           className="cursor-pointer rounded p-0.5 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10">
                           <X size={13} />
                         </button>
@@ -1545,10 +1608,12 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
           <div className={card + " px-4 py-12 text-center text-sm text-gray-400"} style={fontThai}>กำลังโหลด...</div>
         ) : pageRows.length === 0 ? (
           <div className={card}>
-            <Empty
-              hint={filtered ? "ลองปรับคำค้นหรือล้างตัวกรอง" : "ยังไม่มีคำขอเปลี่ยนยางในระบบ"}
-              onClear={filtered ? clearFilters : undefined}
-            />
+            {loadError && !requests.length ? <LoadError onRetry={load} /> : (
+              <Empty
+                hint={filtered ? "ลองปรับคำค้นหรือล้างตัวกรอง" : "ยังไม่มีคำขอเปลี่ยนยาง"}
+                onClear={filtered ? clearFilters : undefined}
+              />
+            )}
           </div>
         ) : pageRows.map((row) => (
           <div
@@ -1571,6 +1636,7 @@ export function TireTransactionTracking({ branchFilter, onChanged }: {
                     onClick={(e) => e.stopPropagation()}
                     onChange={() => toggleSelect(row.key)}
                     title="เลือกเพื่อทำรายการพร้อมกัน"
+                    aria-label={`เลือก ${row.plate} ${row.item.positionCode || ""}`.trim()}
                     className="h-4 w-4 cursor-pointer accent-[#1B8C4B]"
                   />
                 )}
@@ -1865,6 +1931,7 @@ function ColHead({ label, width = "", sortKey, sortLabels, facetKey, ctx }: {
                       value={find}
                       onChange={(e) => setFind(e.target.value)}
                       placeholder="ค้นหาค่า..."
+                      aria-label={`ค้นหาค่าในคอลัมน์ ${label}`}
                       className="w-full rounded-[8px] border border-[#EEF2F0] bg-white py-1 pl-6 pr-2 text-[11.5px] text-[#14271C] placeholder-[#9AA8A0] focus:outline-none focus:ring-2 focus:ring-[#1B8C4B]/25 dark:border-white/10 dark:bg-[#0f130d] dark:text-white"
                       style={fontThai}
                     />
@@ -2263,6 +2330,19 @@ function Empty({ hint, onClear }: { hint: string; onClear?: () => void }) {
           ล้างตัวกรอง
         </button>
       )}
+    </div>
+  )
+}
+
+function LoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-col items-center gap-2.5 px-4 py-14 text-center">
+      <p className="text-[13px] text-red-600 dark:text-red-400" style={fontThai}>โหลดรายการไม่ขึ้น เช็คเน็ตแล้วลองใหม่</p>
+      <button type="button" onClick={onRetry}
+        className="inline-flex items-center gap-1 rounded-full border border-[#EEF2F0] px-3.5 py-1.5 text-[12px] text-[#6B7C72] transition-colors hover:border-[#1B8C4B]/30 hover:text-[#14271C] dark:border-white/10 dark:text-gray-400 dark:hover:text-white"
+        style={fontThai}>
+        <RefreshCw size={12} /> ลองใหม่
+      </button>
     </div>
   )
 }

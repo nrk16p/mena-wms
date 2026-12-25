@@ -46,6 +46,7 @@ export function DeadstockItemsPage() {
               <input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
+                aria-label="ค้นหารหัสสินค้า"
                 placeholder="ค้นหารหัส / ชื่อ / กลุ่มสินค้า"
                 style={{ padding: "7px 12px 7px 30px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13, width: 290 }}
               />
@@ -55,6 +56,7 @@ export function DeadstockItemsPage() {
                 <button
                   key={f.key || "all"}
                   onClick={() => setAge(f.key)}
+                  aria-pressed={age === f.key}
                   style={{
                     padding: "5px 13px",
                     borderRadius: 999,
@@ -107,7 +109,16 @@ export function DeadstockItemsPage() {
                     <Fragment key={it.itemCode}>
                       <tr onClick={() => toggle(it.itemCode)} style={{ borderBottom: "1px solid #F3F4F6", cursor: "pointer" }}>
                         <td style={{ padding: "9px 12px", width: 28 }}>
-                          {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                          {/* ปุ่มจริงไว้ให้กดด้วยคีย์บอร์ดได้ — คลิกทั้งแถวก็ยังเปิด/ปิดเหมือนเดิม */}
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); toggle(it.itemCode) }}
+                            aria-expanded={isOpen}
+                            aria-label={isOpen ? `ซ่อนใบ DD ของ ${it.itemCode}` : `ดูใบ DD ของ ${it.itemCode}`}
+                            style={{ display: "inline-flex", padding: 0, border: "none", background: "transparent", cursor: "pointer", color: "inherit" }}
+                          >
+                            {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                          </button>
                         </td>
                         <td style={{ padding: "9px 12px", fontFamily: "monospace", whiteSpace: "nowrap" }}>{it.itemCode}</td>
                         <td style={{ padding: "9px 12px", minWidth: 220 }}>{it.itemName}</td>
@@ -146,7 +157,7 @@ export function DeadstockItemsPage() {
                 {items.length === 0 && (
                   <tr>
                     <td colSpan={9} style={{ padding: 28, textAlign: "center", color: "#9CA3AF" }}>
-                      ไม่พบรหัสสินค้าตามเงื่อนไข
+                      {data.pending.length === 0 ? "ยังไม่มีของค้าง" : "ไม่พบรหัสสินค้าตามเงื่อนไข ลองล้างคำค้นหรือเปลี่ยนช่วงอายุ"}
                     </td>
                   </tr>
                 )}

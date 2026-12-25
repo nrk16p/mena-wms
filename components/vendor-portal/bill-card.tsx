@@ -57,7 +57,7 @@ export function BillCard({ bill, today, query, onCopy, onUnauthorized }: {
   return (
     <article className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
       <div className="flex items-center gap-1.5">
-        <span className="text-[15.5px] font-bold tracking-wide">{bill.depositCode}</span>
+        <span className="text-[15.5px] font-bold tracking-wide"><Highlight text={bill.depositCode} query={query} /></span>
         <button onClick={copy} aria-label={`คัดลอกเลข ${bill.depositCode}`}
           className={`grid h-10 w-10 flex-none place-items-center rounded-lg transition ${copied ? "bg-emerald-100 text-emerald-700" : "bg-[#E8F1EC] text-[#046132] hover:bg-[#D5E8DD]"}`}>
           {copied ? <Check className="h-[18px] w-[18px]" /> : <Copy className="h-[18px] w-[18px]" />}

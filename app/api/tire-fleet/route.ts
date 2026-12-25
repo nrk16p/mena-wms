@@ -6,6 +6,9 @@ import { buildFleetBase, fleetPlates, finishFleet, tireFleetKey } from "@/lib/ti
 
 const DB = process.env.MONGO_DB ?? "master_data"
 
+// คำค้นมาจากช่องค้นหา — ต้อง escape ก่อนเอาไปทำ $regex ไม่งั้นพิมพ์ "(" แล้ว API ล้ม 500
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 // GET /api/tire-fleet?branch=&q= — รถ unique ทุกคันจาก Change History (ทั้ง 2 สาขา)
 // พร้อมสรุปสภาพยางรายคัน (รอบเปลี่ยนจาก tire_distance, อายุยางเป็นตัวสำรอง) + จำนวนคำขอที่ค้างอยู่
 //
@@ -28,7 +31,7 @@ export async function GET(req: NextRequest) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const match: Record<string, any> = { isLatest: true, vehicle: { $nin: ["", null] } }
       if (branch) match.branch = branch
-      if (q) match.vehicle = { $regex: q, $options: "i" }
+      if (q) match.vehicle = { $regex: escapeRegex(q), $options: "i" }
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const reqMatch: Record<string, any> = {

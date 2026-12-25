@@ -20,12 +20,14 @@ function Notice({ title, text }: { title: string; text: string }) {
 
 export default async function Page({ params }: { params: Promise<{ no: string }> }) {
   const { no: raw } = await params
-  const no = decodeURIComponent(raw).trim().toUpperCase()
+  let no = raw
+  try { no = decodeURIComponent(raw) } catch { /* ลิงก์เพี้ยน (%xx ไม่ครบ) → ใช้ตามที่ได้ แล้วตกเป็น "ไม่พบใบ" */ }
+  no = no.trim().toUpperCase()
   const session = await getServerSession(authOptions)
   const me = session?.user?.email?.trim().toLowerCase() ?? ""
   const doc = /^SW-[A-Z0-9-]{1,30}$/.test(no) ? await (await swCol()).findOne({ no }, { projection: { _id: 0 } }) : null
   if (!doc) return <Notice title="ไม่พบใบเบิกนี้" text={`ตรวจเลขใบ ${no} อีกครั้ง`} />
-  if (!me || doc.requestedBy.email.trim().toLowerCase() !== me) {
+  if (!me || String(doc.requestedBy?.email ?? "").trim().toLowerCase() !== me) {
     return <Notice title="ใบนี้ไม่ใช่ของคุณ" text="หน้านี้สรุปได้เฉพาะคนที่ยื่นใบนี้ ถ้าเปิดผิดบัญชี ออกจากระบบแล้วเข้าใหม่ด้วยบัญชีของคนยื่น" />
   }
   // ส่งให้ client แบบ JSON (วันที่เป็นสตริง)

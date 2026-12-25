@@ -4,14 +4,14 @@
 import { useState } from "react"
 import { MapPin } from "lucide-react"
 import { parseLatLng, mapsLink, type RfqProfile } from "@/lib/rfq-core"
-import { useInvite, V, VendorHeader, StatusNotice, NeedContact, type PublicInvite } from "@/components/rfq-vendor-shared"
+import { useInvite, V, VendorHeader, StatusNotice, NeedContact, LoadError, type PublicInvite } from "@/components/rfq-vendor-shared"
 import { ThaiAddressPicker } from "@/components/thai-address-picker"
 import type { ThaiAddressParts } from "@/lib/thai-address"
 
 export function RfqVendorProfile({ token }: { token: string }) {
-  const { data, loading, error, setLocal } = useInvite(token)
+  const { data, loading, error, reload, setLocal } = useInvite(token)
   if (loading) return <div style={V.page}><div style={V.muted}>กำลังโหลด…</div></div>
-  if (error || !data) return <div style={V.page}><div style={{ ...V.card, color: "#B91C1C" }}>{error || "โหลดไม่สำเร็จ"}</div></div>
+  if (error || !data) return <LoadError error={error} onRetry={() => void reload()} />
   if (!data.invite.contact && data.invite.canWrite) return <NeedContact token={token} />
   // ฟอร์มถูก mount หลังโหลดแล้วเท่านั้น จึงตั้งค่าตั้งต้นจาก profile ได้ใน useState ตรง ๆ (ไม่ต้องใช้ effect)
   return <ProfileForm token={token} invite={data.invite} onSaved={(p) => setLocal((x) => ({ ...x, invite: { ...x.invite, profile: p } }))} />
@@ -37,6 +37,8 @@ function ProfileForm({ token, invite, onSaved }: { token: string; invite: Public
     setMapUrl(v)
     const p = parseLatLng(v)
     if (p) { setLat(String(p.lat)); setLng(String(p.lng)) }
+    // ลิงก์ย่อ (maps.app.goo.gl) ไม่มีพิกัดในตัว — ล้างพิกัดเดิมออก ให้ตอนบันทึกดึงพิกัดจากลิงก์ใหม่ ไม่ใช่ใช้ของเก่า
+    else if (v.trim() && v.trim() !== mapUrl.trim()) { setLat(""); setLng("") }
   }
   function useGps() {
     if (!navigator.geolocation) { setErr("เบราว์เซอร์นี้ไม่รองรับ GPS"); return }
@@ -48,6 +50,7 @@ function ProfileForm({ token, invite, onSaved }: { token: string; invite: Public
     )
   }
   async function save() {
+    if (busy) return
     setBusy(true); setErr(""); setMsg("")
     try {
       const r = await fetch(`/api/q/${token}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: { capacity: { bays: bays || undefined, heavy: heavy || undefined, mid: mid || undefined, light: light || undefined }, mapUrl, lat: lat || undefined, lng: lng || undefined, ...addr, landmark } }) })
@@ -97,7 +100,7 @@ function ProfileForm({ token, invite, onSaved }: { token: string; invite: Public
         <input style={V.input} value={landmark} disabled={ro} maxLength={200} onChange={(e) => setLandmark(e.target.value)} placeholder="เช่น ถ.สุขุมวิท กม.30 ตรงข้ามปั๊ม ปตท." />
         {msg && <div style={{ color: "#047857", fontSize: 13, marginTop: 10 }}>{msg}</div>}
         {err && <div style={{ color: "#B91C1C", fontSize: 13, marginTop: 10 }}>{err}</div>}
-        {!ro && <button style={{ ...V.btnPrimary, marginTop: 14, opacity: busy ? .6 : 1 }} disabled={busy} onClick={() => void save()}>บันทึกข้อมูลอู่</button>}
+        {!ro && <button style={{ ...V.btnPrimary, marginTop: 14, opacity: busy ? .6 : 1 }} disabled={busy} onClick={() => void save()}>{busy ? "กำลังบันทึก…" : "บันทึกข้อมูลอู่"}</button>}
       </div>
       <a href={`/q/${token}`} style={{ ...V.btn, display: "block", textAlign: "center", textDecoration: "none", color: "#212529" }}>‹ กลับหน้าหลัก</a>
     </div>

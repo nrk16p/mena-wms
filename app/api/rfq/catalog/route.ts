@@ -6,5 +6,6 @@ export const dynamic = "force-dynamic"
 export async function GET() {
   const s = await getServerSession(authOptions)
   if (!s?.user) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
-  return NextResponse.json(await catalogSummary())
+  try { return NextResponse.json(await catalogSummary()) }
+  catch (e) { console.error("[rfq] catalog", e); return NextResponse.json({ error: "โหลดรายการชีตไม่สำเร็จ" }, { status: 500 }) }
 }

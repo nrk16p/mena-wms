@@ -3,7 +3,8 @@ import { submitInvite, httpError } from "@/lib/rfq"
 export const dynamic = "force-dynamic"
 export async function POST(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
-  const body = await req.json().catch(() => ({}))
+  const raw = await req.json().catch(() => null)
+  const body = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
   if (body.acknowledgeBlank !== true) return NextResponse.json({ error: "กรุณายืนยันว่างานที่เว้นว่าง = ไม่เสนอราคา" }, { status: 400 })
   try {
     const inv = await submitInvite(token, String(body.submitNote ?? ""))

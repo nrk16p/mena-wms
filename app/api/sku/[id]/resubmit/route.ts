@@ -10,7 +10,7 @@ const COLL = "master_sku"
 export async function PUT(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
   if (!session?.user?.email) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    return NextResponse.json({ error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 })
   }
 
   const { id }   = await params
@@ -19,12 +19,12 @@ export async function PUT(_: NextRequest, { params }: { params: Promise<{ id: st
 
   // Only the creator can resubmit their own rejected SKU
   const doc = await col.findOne({ SKU: id } as never)
-  if (!doc) return NextResponse.json({ error: "Not found" }, { status: 404 })
+  if (!doc) return NextResponse.json({ error: "ไม่พบ SKU นี้" }, { status: 404 })
   if (doc.createdBy !== session.user.email) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    return NextResponse.json({ error: "ส่งใหม่ได้เฉพาะ SKU ที่ตัวเองส่ง" }, { status: 403 })
   }
   if (doc.status !== "rejected") {
-    return NextResponse.json({ error: "Only rejected SKUs can be resubmitted" }, { status: 400 })
+    return NextResponse.json({ error: "ส่งใหม่ได้เฉพาะ SKU ที่ถูกตีกลับ" }, { status: 400 })
   }
 
   await col.updateOne(

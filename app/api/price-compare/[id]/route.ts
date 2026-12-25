@@ -20,9 +20,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
   if (!(await me())) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const { id } = await params
   const filter = docFilter(id)
-  if (!filter) return NextResponse.json({ error: "bad id" }, { status: 400 })
+  if (!filter) return NextResponse.json({ error: "เลขที่ใบเทียบราคาไม่ถูกต้อง" }, { status: 400 })
   const raw = await (await clientPromise).db(DB).collection(PC_COLL).findOne(filter)
-  if (!raw) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!raw) return NextResponse.json({ error: "ไม่พบใบเทียบราคานี้ (อาจถูกลบไปแล้ว)" }, { status: 404 })
   return NextResponse.json(normalizeDoc(raw))
 }
 
@@ -32,11 +32,11 @@ export async function PUT(req: NextRequest, { params }: Params) {
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const { id } = await params
   const filter = docFilter(id)
-  if (!filter) return NextResponse.json({ error: "bad id" }, { status: 400 })
+  if (!filter) return NextResponse.json({ error: "เลขที่ใบเทียบราคาไม่ถูกต้อง" }, { status: 400 })
   const db = (await clientPromise).db(DB)
   const col = db.collection(PC_COLL)
   const raw = await col.findOne(filter)
-  if (!raw) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!raw) return NextResponse.json({ error: "ไม่พบใบเทียบราคานี้ (อาจถูกลบไปแล้ว)" }, { status: 404 })
   const before = normalizeDoc(raw)
 
   const body = await req.json().catch(() => ({}))
@@ -56,7 +56,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
   const { _id: _drop, ...toSave } = next
   void _drop
   const w = await col.replaceOne({ _id: raw._id }, toSave as Omit<PriceCompare, "_id">)
-  if (w.matchedCount === 0) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (w.matchedCount === 0) return NextResponse.json({ error: "ไม่พบใบเทียบราคานี้ (อาจถูกลบไปแล้ว)" }, { status: 404 })
 
   const changes = diffPriceCompare(before, next)
   try {
@@ -75,13 +75,14 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const { id } = await params
   const filter = docFilter(id)
-  if (!filter) return NextResponse.json({ error: "bad id" }, { status: 400 })
+  if (!filter) return NextResponse.json({ error: "เลขที่ใบเทียบราคาไม่ถูกต้อง" }, { status: 400 })
   const db = (await clientPromise).db(DB)
   const raw = await db.collection(PC_COLL).findOne(filter)
-  if (!raw) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!raw) return NextResponse.json({ error: "ไม่พบใบเทียบราคานี้ (อาจถูกลบไปแล้ว)" }, { status: 404 })
   if (raw.status !== "ร่าง") return NextResponse.json({ error: "ลบได้เฉพาะใบสถานะร่าง" }, { status: 400 })
-  const w = await db.collection(PC_COLL).deleteOne({ _id: raw._id })
-  if (w.deletedCount === 0) return NextResponse.json({ error: "not found" }, { status: 404 })
+  // ลบเฉพาะเมื่อยังเป็นร่างอยู่จริงตอนลบ — กันคนอื่นเพิ่งกดส่งลงนามระหว่างที่หน้านี้ยังเปิดค้าง
+  const w = await db.collection(PC_COLL).deleteOne({ _id: raw._id, status: "ร่าง" })
+  if (w.deletedCount === 0) return NextResponse.json({ error: "ลบไม่ได้ — ใบนี้ถูกลบหรือเปลี่ยนสถานะไปแล้ว รีเฟรชหน้าแล้วลองใหม่" }, { status: 409 })
   try {
     await writePcLog(db, { docId: String(raw._id), docNo: String(raw.docNo ?? ""), action: "delete", by: user.name, byEmail: user.email, at: new Date() })
   } catch (e) { console.error("[price-compare log]", e) }   // log ล้มต้องไม่ทำให้การลบที่สำเร็จแล้วกลายเป็น 500

@@ -16,8 +16,11 @@ async function takeLockRequest(id: string): Promise<TakeResult> {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "take" }),
     })
     if (r.ok) return { kind: "ok" }
-    if (r.status === 409) return { kind: "held", holder: ((await r.json().catch(() => null)) as { holder?: Lock } | null)?.holder ?? null }
-    return { kind: "error", message: `จองรหัสไม่สำเร็จ (${r.status})` }
+    const body = (await r.json().catch(() => null)) as { holder?: Lock; error?: string } | null
+    if (r.status === 409) return { kind: "held", holder: body?.holder ?? null }
+    // 403 จาก middleware = สิทธิ์ดูอย่างเดียว (ข้อความไทยมาใน error) · 401 = หลุดจากระบบ
+    if (r.status === 401) return { kind: "error", message: "หลุดจากระบบ — รีเฟรชหน้าแล้วเข้าใหม่" }
+    return { kind: "error", message: r.status === 403 && body?.error ? body.error : `จองรหัสไม่สำเร็จ (${r.status})` }
   } catch {
     return { kind: "error", message: "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้" }
   }
@@ -47,6 +50,8 @@ export function useConvertItem(id: string) {
   const [error, setError] = useState("")
   const [reloadKey, setReloadKey] = useState(0)
   const held = useRef(false)
+  // กันกดบันทึกซ้อน (Ctrl+S รัว ๆ / กดสองปุ่มติดกัน) ก่อน state saving จะทันอัปเดต
+  const savingRef = useRef(false)
 
   // ---- load codes + item, then take the lock
   useEffect(() => {
@@ -59,7 +64,12 @@ export function useConvertItem(id: string) {
         ])
         if (cancelled) return
         if (ir.status === 404) throw new Error("ไม่พบรหัสนี้")
-        if (!cr.ok || !ir.ok) throw new Error(`โหลดข้อมูลไม่สำเร็จ (${!cr.ok ? cr.status : ir.status})`)
+        const bad = !cr.ok ? cr : !ir.ok ? ir : null
+        if (bad) {
+          if (bad.status === 401) throw new Error("หลุดจากระบบ — รีเฟรชหน้าแล้วเข้าใหม่")
+          const msg = ((await bad.json().catch(() => null)) as { error?: string } | null)?.error
+          throw new Error(bad.status === 403 && msg ? msg : `โหลดข้อมูลไม่สำเร็จ (${bad.status})`)
+        }
         const [b, d] = (await Promise.all([cr.json(), ir.json()])) as [CodeBook, ConvertDetailResponse]
         if (cancelled) return
         const lock = await takeLockRequest(id)
@@ -104,7 +114,9 @@ export function useConvertItem(id: string) {
   }, [])
 
   const save = useCallback(async (release: boolean): Promise<SaveResult> => {
-    if (readOnly) return { ok: false }
+    // ยังโหลดไม่เสร็จ/โหลดพัง entries ยังเป็น [] — ห้ามส่งไป ไม่งั้นงานที่บันทึกไว้จะถูกล้าง
+    if (readOnly || loading || !item || savingRef.current) return { ok: false }
+    savingRef.current = true
     setSaving(true); setError("")
     try {
       const r = await fetch(`/api/sku-convert/item?id=${encodeURIComponent(id)}`, {
@@ -116,6 +128,7 @@ export function useConvertItem(id: string) {
         setError(body?.error ?? "มีคนอื่นรับรหัสนี้ไปแล้ว — บันทึกไม่สำเร็จ")
         return { ok: false }
       }
+      if (r.status === 401) { setError("หลุดจากระบบ — เปิดแท็บใหม่เข้าระบบก่อน แล้วกลับมากดบันทึกอีกครั้ง"); return { ok: false } }
       if (!r.ok || !body?.item) { setError(body?.error ?? `บันทึกไม่สำเร็จ (${r.status})`); return { ok: false } }
       setItem(body.item)
       if (body.item.entries.length) setEntriesState(body.item.entries)
@@ -126,9 +139,10 @@ export function useConvertItem(id: string) {
       setError("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ — ลองบันทึกอีกครั้ง")
       return { ok: false }
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
-  }, [id, entries, readOnly])
+  }, [id, entries, readOnly, loading, item])
 
   /** After "locked by someone else": try again (reloads the row so we see their saved work). */
   const retake = useCallback(() => { setLoading(true); setReloadKey((n) => n + 1) }, [])

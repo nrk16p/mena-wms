@@ -80,6 +80,19 @@ function GarageLine({ row }: { row: Row & { garageType?: string | null; garage?:
   )
 }
 
+/** ช่องเลือกอู่: พิมพ์ค้นได้ (เก็บข้อความไว้ในช่อง) · ตัวกรองเปลี่ยนเมื่อชื่อตรงกับอู่ในรายการ หรือล้างช่อง · ออกจากช่องโดยชื่อไม่ตรง = กลับเป็นค่าเดิม */
+function GarageInput({ value, all, options, onPick }: { value: string; all: { garageType: string; garage: string }[]; options: { garageType: string; garage: string }[]; onPick: (v: string) => void }) {
+  const [draft, setDraft] = useKeyed(value, value)
+  return (
+    <>
+      <input list="core-garages" aria-label="อู่" className={inputCls} value={draft} placeholder="ทุกอู่ (พิมพ์ค้นชื่ออู่)"
+        onChange={(e) => { const v = e.target.value; setDraft(v); if (!v.trim() || all.some((g) => g.garage === v)) onPick(v.trim() ? v : "") }}
+        onBlur={() => { if (draft !== value && !all.some((g) => g.garage === draft)) setDraft(value) }} />
+      <datalist id="core-garages">{options.slice(0, 800).map((g) => <option key={g.garageType + g.garage} value={g.garage}>{g.garageType}</option>)}</datalist>
+    </>
+  )
+}
+
 /** ปุ่มหลักปุ่มเดียวต่อแถว (คืนซาก > ขาย/รีบิ้ว > ติดตาม) · ที่เหลือทำในลิ้นชักรายละเอียด */
 function PrimaryAction({ row, perms, onAct, block }: { row: Row; perms: Perms; onAct: (a: Act) => void; block?: boolean }) {
   const k = rowActions(row, perms)[0]
@@ -230,7 +243,7 @@ function GroupedOutstanding({ f, tick, perms, onAct, onOpen, by }: { f: Filters;
   if (!grouped) return <RowList query={qs(f, { status: "pending,legacy", mine: by === "mine" ? "1" : "" })} tick={tick} perms={perms} onAct={onAct} onOpen={onOpen} empty="ไม่มีซากค้างคืน" />
   return (
     <div className="flex flex-col gap-2.5">
-      {!data ? <SkeletonCards n={3} /> : data.items.length === 0 ? (
+      {g.error ? <p role="alert" className={`rounded-xl ${K["bg-cFBE4E2"]} px-3 py-2.5 text-sm font-semibold ${K["text-c9F1D12"]}`}>{g.error}</p> : !data ? <SkeletonCards n={3} /> : data.items.length === 0 ? (
         <p className={`rounded-xl border border-dashed ${K["border-cC9D3CD"]} bg-white px-3 py-6 text-center text-[13px] ${K["text-muted"]}`}>ไม่มีซากค้างคืน</p>
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2.5 p-0" data-testid="groups">
@@ -268,10 +281,13 @@ function SectionCard({ title, hint, action, children, testid }: { title: string;
 
 function GarageTable({ f, tick, onPick }: { f: Filters; tick: number; onPick: (g: Group) => void }) {
   const [all, setAll] = useState(false)
-  const data = useFetch<{ items: Group[] }>(`/api/core-return/groups?${qs(f, { by: "garage", size: all ? "300" : "8" })}`, tick).data?.items ?? null
+  const res = useFetch<{ items: Group[] }>(`/api/core-return/groups?${qs(f, { by: "garage", size: all ? "300" : "8" })}`, tick)
+  const data = res.data?.items ?? null
   return (
     <SectionCard title="ยังไม่คืนซาก แยกตามอู่" testid="garage-table">
-      {!data ? <div className="py-2"><SkeletonRows n={3} /></div> : (
+      {res.error ? <p role="alert" className={`rounded-xl ${K["bg-cFBE4E2"]} px-3 py-2.5 text-sm font-semibold ${K["text-c9F1D12"]}`}>{res.error}</p> : !data ? <div className="py-2"><SkeletonRows n={3} /></div> : data.length === 0 ? (
+        <p className={`py-3 text-center text-[13px] ${K["text-muted"]}`}>ไม่มีซากค้างคืน</p>
+      ) : (
         <table className="w-full border-collapse">
           <caption className="sr-only">ยังไม่คืนซาก แยกตามอู่ — กดชื่ออู่เพื่อดูในตาราง</caption>
           <tbody>
@@ -290,7 +306,7 @@ function GarageTable({ f, tick, onPick }: { f: Filters; tick: number; onPick: (g
           </tbody>
         </table>
       )}
-      <button type="button" className={`min-h-11 self-start text-[13px] font-semibold ${K["text-primary"]} ${K["hover:text-primaryHover"]} hover:underline lg:min-h-9`} onClick={() => setAll((a) => !a)}>{all ? "ย่อ" : "ดูทุกอู่"}</button>
+      {!!data?.length && <button type="button" className={`min-h-11 self-start text-[13px] font-semibold ${K["text-primary"]} ${K["hover:text-primaryHover"]} hover:underline lg:min-h-9`} onClick={() => setAll((a) => !a)}>{all ? "ย่อ" : "ดูทุกอู่"}</button>}
     </SectionCard>
   )
 }
@@ -366,7 +382,8 @@ function TableView({ f, tick, perms, onAct, onOpen, onRefresh, closed, mine, fie
   const query = qs(f, { status: status.join(","), ...other, sort: sort === "oldest" ? "" : sort })
   const [page, setPage] = useKeyed(`${tick}|${query}`, 1)
   const [sel, setSel] = useKeyed<Set<string>>(`${tick}|${query}|${page}`, EMPTY_SEL) // เลือกได้ในหน้าเดียว · เปลี่ยนหน้า/ตัวกรอง/บันทึกแล้ว = ล้าง
-  const res = useFetch<ListRes>(`/api/core-return?${query}&summary=0&page=${page}`, tick).data
+  const list = useFetch<ListRes>(`/api/core-return?${query}&summary=0&page=${page}`, tick)
+  const res = list.data
   const sum = useFetch<{ summary: Summary }>(`/api/core-return?${qs(f, other)}&only=summary`, tick).data?.summary ?? null
   const statusChips = closed ? CLOSED : TABLE_STATUSES
   const toggle = (k: string) => setSel((cur) => { const n = new Set(cur); if (n.has(k)) n.delete(k); else n.add(k); return n })
@@ -401,7 +418,12 @@ function TableView({ f, tick, perms, onAct, onOpen, onRefresh, closed, mine, fie
       </section>
 
       <section className={`${CARD} overflow-hidden`} aria-label="รายการซาก">
-        {!res ? <SkeletonRows n={8} /> : (
+        {list.error ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4" role="alert">
+            <p className={`text-sm font-semibold ${K["text-c9F1D12"]}`}>{list.error}</p>
+            <Button variant="secondary" size="sm" onClick={onRefresh}><RefreshCw size={14} aria-hidden />ลองอีกครั้ง</Button>
+          </div>
+        ) : !res ? <SkeletonRows n={8} /> : (
           <>
             <div className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b ${K["border-line"]} px-4 py-3 text-[13px] ${K["text-muted"]}`}>
               <span>{res.total.toLocaleString()} รายการ · หน้า {res.page.toLocaleString()} จาก {res.pages.toLocaleString()}</span>
@@ -560,7 +582,7 @@ export function CoreReturnPage({ initial = {} }: { initial?: { mine?: boolean; v
     toast("success", msg); refresh()
   }
   const pickGarage = (g: Group) => { setF((cur) => ({ ...cur, garage: g.key.garage ?? "", garageType: g.key.garageType ?? "" })); setView("table") }
-  const clearAll = () => { setF(NO_FILTER); setQInput(""); setMine(false) }
+  const clearAll = () => { if (debounce.current) clearTimeout(debounce.current); setF(NO_FILTER); setQInput(""); setMine(false) }
 
   const l1 = sumOf(summary, ["pending", "legacy"])
   const l2 = sumOf(summary, ["await_receive", "sell_waiting", "rebuild"])
@@ -604,13 +626,7 @@ export function CoreReturnPage({ initial = {} }: { initial?: { mine?: boolean; v
       )}
     </>
   )
-  const garageField = (
-    <>
-      <input list="core-garages" aria-label="อู่" className={inputCls} value={f.garage} placeholder="ทุกอู่ (พิมพ์ค้นชื่ออู่)"
-        onChange={(e) => { const v = e.target.value; if (!v || meta.garages.some((g) => g.garage === v)) setF((c) => ({ ...c, garage: v })) }} />
-      <datalist id="core-garages">{garageOptions.slice(0, 800).map((g) => <option key={g.garageType + g.garage} value={g.garage}>{g.garageType}</option>)}</datalist>
-    </>
-  )
+  const garageField = <GarageInput value={f.garage} all={meta.garages} options={garageOptions} onPick={(v) => setF((c) => ({ ...c, garage: v }))} />
   const chips = anyFilter ? (
     <div className="flex flex-wrap items-center gap-2 text-xs">
       {mine && <span className={`rounded-full ${K["bg-cE4F4EA"]} px-2.5 py-1 font-semibold ${K["text-c156C3A"]}`}>เฉพาะที่ฉันเบิก (ใบเบิก WMS)</span>}

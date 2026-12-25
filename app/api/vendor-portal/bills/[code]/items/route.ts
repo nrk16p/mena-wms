@@ -13,7 +13,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ code
     if (!auth) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 })
     const { acc, db } = auth
     const names = await vpSupplierNames(db, acc.atmsCode)
-    const out = await loadVpItems(db, decodeURIComponent(code ?? ""), names, todayICT())
+    // % ที่ไม่ครบรูปทำให้ decodeURIComponent โยน error → ใช้ค่าเดิม (สุดท้ายก็หาใบไม่เจอ = 404)
+    let dd = code ?? ""
+    try { dd = decodeURIComponent(dd) } catch { /* ใช้ค่าเดิม */ }
+    const out = await loadVpItems(db, dd, names, todayICT())
     if (!out) return NextResponse.json({ error: "ไม่พบใบนี้" }, { status: 404 })
     return NextResponse.json(out, { headers: { "Cache-Control": "no-store" } })
   } catch (e) {

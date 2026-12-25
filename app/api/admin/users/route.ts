@@ -21,7 +21,9 @@ export async function GET() {
       db.collection(ACCESS_OVERRIDES_COLL).find({}, { projection: { _id: 0, email: 1, overrides: 1 } }).toArray(),
     ])
     const byEmail = new Map(overrides.map((o) => [String(o.email ?? "").toLowerCase(), o.overrides]))
-    const rows = sortUsers(users as unknown as WmsUser[]).map((u) => buildUserRow(u, byEmail.get(u.email.toLowerCase())))
+    // ข้ามเอกสารที่ไม่มีอีเมล (ข้อมูลเสีย) — ไม่งั้น toLowerCase/localeCompare ทำทั้งหน้าล่ม
+    const valid = (users as unknown as WmsUser[]).filter((u) => typeof u.email === "string" && u.email.trim() !== "")
+    const rows = sortUsers(valid).map((u) => buildUserRow(u, byEmail.get(u.email.toLowerCase())))
     return NextResponse.json({ users: rows })
   } catch (e) {
     console.error("[admin/users] GET", e)

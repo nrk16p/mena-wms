@@ -234,6 +234,9 @@ function SortableTh({
   return (
     <th
       onClick={() => onSort(colKey)}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSort(colKey) } }}
+      tabIndex={0}
+      aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
       title={title}
       style={{
         padding: "10px 12px",
@@ -672,6 +675,8 @@ export default function SafetyStockPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  // กด "ลองใหม่" หลังโหลดพัง — เพิ่มเลขนี้ให้ effect ข้างล่างยิงใหม่
+  const [reloadKey, setReloadKey] = useState(0)
 
   // คลัง จป. แบ่งเป็น 2 แท็บ — Safety (ของใช้ความปลอดภัย) / Compliance (ตามรายชื่อใน lib/safety-stock-jp-class.ts)
   const [jpClass, setJpClass] = useState<JpClass>("safety")
@@ -691,12 +696,29 @@ export default function SafetyStockPage() {
   useEffect(() => {
     let cancelled = false
     fetch(`/api/safety-stock?inventory=${warehouseId}`)
-      .then((r) => r.json())
-      .then((d) => { if (!cancelled) setData(d) })
-      .catch((e) => { if (!cancelled) setError(String(e)) })
+      .then(async (r) => {
+        // ตอบ 500 มาเป็น { error } ไม่มี rows — เดิม setData ทั้งก้อนแล้วหน้าพังตอน data.rows.filter
+        const d = await r.json().catch(() => null)
+        if (!r.ok || !d || !Array.isArray(d.rows)) throw new Error(`HTTP ${r.status}`)
+        return d as SafetyStockPayload
+      })
+      .then((d) => { if (!cancelled) { setData(d); setError(null) } })
+      .catch(() => {
+        if (cancelled) return
+        // ล้างข้อมูลคลังเก่าทิ้ง ไม่งั้นแท็บขึ้นคลังใหม่แต่ตารางยังเป็นของคลังเดิม
+        setData(null)
+        setError("โหลดข้อมูลคลังนี้ไม่สำเร็จ กดลองใหม่อีกครั้ง ถ้ายังไม่ได้ให้แจ้งไอที")
+      })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [warehouseId])
+  }, [warehouseId, reloadKey])
+
+  function retryLoad() {
+    if (loading) return
+    setLoading(true)
+    setError(null)
+    setReloadKey((k) => k + 1)
+  }
 
   // สลับคลัง — รีเซ็ตตัวกรองกลุ่ม/สถานะในนี้ (event handler ไม่ใช่ effect) เพราะกลุ่มสินค้าต่างกันคนละคลัง
   // คงค่าหน้าต่างเวลาและ service level ไว้ตามที่ผู้ใช้เลือก
@@ -719,16 +741,16 @@ export default function SafetyStockPage() {
     setRefreshing(true)
     try {
       const res = await fetch(`/api/safety-stock?inventory=${requestedWarehouse}&refresh=1`)
-      const json = await res.json()
-      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      const json = await res.json().catch(() => null)
+      if (!res.ok || !json || !Array.isArray(json.rows)) throw new Error(`HTTP ${res.status}`)
       // ยังอยู่คลังเดิมที่กดรีเฟรชหรือไม่ — เทียบกับ ref ที่ตามค่าปัจจุบันจริง ไม่ใช่ closure ตอนกดปุ่ม
       if (warehouseIdRef.current === requestedWarehouse) {
         setData(json)
         swalToast("success", "ดึงข้อมูลใหม่แล้ว")
       }
       // ถ้าสลับคลังไปแล้ว — ทิ้งผลลัพธ์นี้เงียบๆ ไม่ต้องแจ้ง (คลังเดิมจะดึงใหม่เองถ้าสลับกลับไป)
-    } catch (e) {
-      swalError(`ดึงข้อมูลใหม่ไม่สำเร็จ: ${e instanceof Error ? e.message : e}`)
+    } catch {
+      swalError("ดึงข้อมูลใหม่ไม่สำเร็จ ลองกดอีกครั้ง")
     } finally {
       // ปุ่มรีเฟรชมีอันเดียว ไม่ผูกกับคลัง — ต้องปลดสถานะ loading เสมอ ไม่งั้นถ้าสลับคลังระหว่างรอ ปุ่มจะค้าง disabled ตลอดไป
       setRefreshing(false)
@@ -742,7 +764,7 @@ export default function SafetyStockPage() {
     try {
       const res = await fetch(`/api/safety-stock?inventory=${requestedWarehouse}&after=${encodeURIComponent(afterIso)}`, { cache: "no-store" })
       const json = await res.json()
-      if (res.ok && warehouseIdRef.current === requestedWarehouse) setData(json)
+      if (res.ok && Array.isArray(json?.rows) && warehouseIdRef.current === requestedWarehouse) setData(json)
     } catch { /* รอบหน้าหรือรีโหลดเองได้ */ }
   }, [])
 
@@ -945,7 +967,7 @@ export default function SafetyStockPage() {
               disabled={refreshing || loading}
               style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 14px", borderRadius: 8, border: "1px solid #E5E7EB", background: "#fff", fontSize: 13, fontWeight: 600, cursor: refreshing || loading ? "wait" : "pointer" }}
             >
-              <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} /> ดึงข้อมูลใหม่
+              <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} /> {refreshing ? "กำลังดึง…" : "ดึงข้อมูลใหม่"}
             </button>
           )}
         </div>
@@ -1017,8 +1039,15 @@ export default function SafetyStockPage() {
         <GlossaryPanel open={glossaryOpen} onToggle={() => setGlossaryOpen((o) => !o)} />
 
         {error && (
-          <div style={{ padding: 16, borderRadius: 10, background: "#FEF2F2", color: "#B91C1C", marginBottom: 16 }}>
-            โหลดข้อมูลไม่สำเร็จ: {error}
+          <div role="alert" style={{ padding: 16, borderRadius: 10, background: "#FEF2F2", color: "#B91C1C", marginBottom: 16, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span>{error}</span>
+            <button
+              onClick={retryLoad}
+              disabled={loading}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 12px", borderRadius: 8, border: "1px solid #FCA5A5", background: "#fff", color: "#B91C1C", fontSize: 13, fontWeight: 700, cursor: loading ? "wait" : "pointer" }}
+            >
+              <RefreshCw size={13} className={loading ? "animate-spin" : ""} /> ลองใหม่
+            </button>
           </div>
         )}
 
@@ -1054,7 +1083,7 @@ export default function SafetyStockPage() {
               <div style={{ background: "#fff", border: "1px solid #E5E7EB", borderRadius: 12, padding: "14px 16px" }}>
                 <div style={{ fontSize: 12, color: "#6B7280", fontWeight: 600 }}>min/max ควรทบทวน</div>
                 <div style={{ ...mitr, fontSize: 22, fontWeight: 700, color: "#7C3AED", marginTop: 2 }}>{(cards.reviewTooLow + cards.reviewTooHigh + cards.reviewNoUsage).toLocaleString()} รหัส</div>
-                <div style={{ fontSize: 13, color: "#6B7280" }}>ต่ำไป {cards.reviewTooLow} · สูงไป {cards.reviewTooHigh} · ไม่มีการเบิก {cards.reviewNoUsage}</div>
+                <div style={{ fontSize: 13, color: "#6B7280" }}>ต่ำไป {cards.reviewTooLow.toLocaleString()} · สูงไป {cards.reviewTooHigh.toLocaleString()} · ไม่มีการเบิก {cards.reviewNoUsage.toLocaleString()}</div>
               </div>
             </div>
 
@@ -1066,6 +1095,7 @@ export default function SafetyStockPage() {
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
                   placeholder="ค้นหารหัส / ชื่อสินค้า"
+                  aria-label="ค้นหารหัสหรือชื่อสินค้า"
                   style={{ padding: "7px 12px 7px 30px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13, width: 240 }}
                 />
               </div>
@@ -1102,6 +1132,8 @@ export default function SafetyStockPage() {
                   max={SERVICE_LEVELS.length - 1}
                   step={1}
                   value={Math.max(0, SERVICE_LEVELS.indexOf(service))}
+                  aria-label="Service level"
+                  aria-valuetext={`${service}%`}
                   onChange={(e) => setService(SERVICE_LEVELS[Number(e.target.value)])}
                   style={{ width: 90 }}
                 />
@@ -1113,7 +1145,8 @@ export default function SafetyStockPage() {
               <button
                 onClick={exportXlsx}
                 disabled={sorted.length === 0}
-                style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, border: "1px solid #E5E7EB", background: "#fff", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+                title={sorted.length === 0 ? "ไม่มีรายการให้ส่งออก" : "ส่งออกรายการที่เห็นอยู่เป็น Excel"}
+                style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, border: "1px solid #E5E7EB", background: "#fff", fontSize: 13, fontWeight: 600, cursor: sorted.length === 0 ? "not-allowed" : "pointer", opacity: sorted.length === 0 ? 0.5 : 1 }}
               >
                 <Download size={14} /> Excel
               </button>
@@ -1167,6 +1200,7 @@ export default function SafetyStockPage() {
               <select
                 value={sortKey}
                 onChange={(e) => toggleSort(e.target.value as SortKey)}
+                aria-label="เรียงตาม"
                 style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 12.5, fontWeight: 600, color: "#374151", background: "#fff", cursor: "pointer" }}
               >
                 {ORDER_BY_OPTIONS.map((o) => (
@@ -1176,6 +1210,7 @@ export default function SafetyStockPage() {
               <button
                 onClick={flipSortDir}
                 title={sortDir === "asc" ? "น้อย → มาก (กดเพื่อสลับ)" : "มาก → น้อย (กดเพื่อสลับ)"}
+                aria-label={sortDir === "asc" ? "เรียงน้อยไปมาก กดเพื่อสลับ" : "เรียงมากไปน้อย กดเพื่อสลับ"}
                 style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 30, height: 30, borderRadius: 8, border: "1px solid #E5E7EB", background: "#fff", cursor: "pointer" }}
               >
                 {sortDir === "asc" ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
@@ -1245,6 +1280,9 @@ export default function SafetyStockPage() {
                     <tr
                       key={r.code}
                       onClick={() => setSelectedRow(r)}
+                      // เปิดหน้าต่างรายละเอียดด้วยคีย์บอร์ดได้ (Tab มาที่แถว แล้วกด Enter)
+                      tabIndex={0}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedRow(r) } }}
                       style={{ borderBottom: "1px solid #F3F4F6", cursor: "pointer" }}
                     >
                       {/* สถานะ — ชิปสถานะ (ตัวหลัก) + ชิปตรวจ min ต่อเมื่อไม่ใช่ unknown (บรรทัดรอง) */}
@@ -1378,7 +1416,7 @@ export default function SafetyStockPage() {
                   {sorted.length === 0 && (
                     <tr>
                       <td colSpan={10} style={{ padding: 28, textAlign: "center", color: "#9CA3AF" }}>
-                        ไม่พบรายการตามเงื่อนไข
+                        {classRows.length === 0 ? "คลังนี้ยังไม่มีรายการที่ตั้ง min/max ไว้" : "ไม่พบรายการตามเงื่อนไข ลองล้างคำค้นหรือตัวกรองดู"}
                       </td>
                     </tr>
                   )}

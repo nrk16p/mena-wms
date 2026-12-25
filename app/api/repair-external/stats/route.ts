@@ -89,7 +89,6 @@ export async function GET(req: NextRequest) {
 
   // ค่าเฉลี่ยวันซ่อม (today − receivedDate) + การกระจายตามอายุงาน + เฉลี่ยต่อสถานะ
   const dated = await col.find({ ...match, receivedDate: { $ne: "" } }).project({ receivedDate: 1, garageInDate: 1, status: 1, garage: 1, _id: 0 }).toArray()
-  const nowMs = Date.now()
   let sum = 0, n = 0
   const agingBuckets = { lt8: 0, d8_14: 0, gte15: 0 }
   const stSum: Record<string, number> = {}, stN: Record<string, number> = {}

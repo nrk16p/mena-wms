@@ -1,9 +1,11 @@
 "use client"
 
 import { useMemo, useRef, useState } from "react"
-import { Image as ImageIcon } from "lucide-react"
+import { Image as ImageIcon, Loader2 } from "lucide-react"
 import { DeadstockShell, SummaryCards, baht, mitr, useDeadstock } from "@/components/deadstock-shared"
 import type { BucketKey, DeadstockPayload } from "@/lib/deadstock-core"
+import { bkkToday } from "@/lib/bkk-time"
+import { swalError } from "@/lib/swal"
 
 type Metric = "count" | "value"
 
@@ -40,7 +42,7 @@ export function DeadstockMonthlyPage() {
       if (!blob) throw new Error("capture returned empty image")
       const url = URL.createObjectURL(blob)
       const a = document.createElement("a")
-      a.download = `deadstock-${new Date().toISOString().slice(0, 10)}.png`
+      a.download = `deadstock-${bkkToday()}.png`
       a.href = url
       document.body.appendChild(a)
       a.click()
@@ -48,7 +50,7 @@ export function DeadstockMonthlyPage() {
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
     } catch (e) {
       console.error("save png failed", e)
-      alert(`บันทึก PNG ไม่สำเร็จ: ${e instanceof Error ? e.message : e}`)
+      swalError("บันทึกภาพไม่สำเร็จ ลองกดใหม่อีกครั้ง ถ้ายังไม่ได้ลองเปิดด้วย Chrome")
     } finally {
       setSavingPng(false)
     }
@@ -78,6 +80,7 @@ export function DeadstockMonthlyPage() {
                 <button
                   key={k}
                   onClick={() => setMetric(k)}
+                  aria-pressed={metric === k}
                   style={{
                     padding: "5px 14px",
                     borderRadius: 999,
@@ -105,7 +108,9 @@ export function DeadstockMonthlyPage() {
             </div>
           </div>
 
-          <div style={{ background: "#fff", border: "1px solid #E5E7EB", borderRadius: 12, padding: "22px 20px 12px" }}>
+          <div style={{ background: "#fff", border: "1px solid #E5E7EB", borderRadius: 12, padding: "22px 20px 12px", overflowX: "auto" }}>
+            {/* ให้แต่ละเดือนกว้างพอสำหรับป้ายมูลค่า — ข้อมูลยาวเกิน 20 เดือนแล้ว จอแคบจะเลื่อนซ้ายขวาแทนตัวเลขทับกัน */}
+            <div style={{ minWidth: data.monthly.length * 64 }}>
             <div style={{ display: "flex", alignItems: "flex-end", gap: 14, height: 260 }}>
               {data.monthly.map((m) => {
                 const { total, stale } = pick(m)
@@ -139,6 +144,7 @@ export function DeadstockMonthlyPage() {
                   {m.ym.slice(5)}/{m.ym.slice(2, 4)}
                 </div>
               ))}
+            </div>
             </div>
           </div>
 
@@ -177,6 +183,7 @@ export function DeadstockMonthlyPage() {
             <button
               onClick={savePng}
               disabled={savingPng}
+              aria-busy={savingPng}
               style={{
                 marginLeft: "auto",
                 display: "inline-flex",
@@ -190,9 +197,10 @@ export function DeadstockMonthlyPage() {
                 fontSize: 13,
                 fontWeight: 700,
                 cursor: savingPng ? "wait" : "pointer",
+                opacity: savingPng ? 0.7 : 1,
               }}
             >
-              <ImageIcon size={14} /> {savingPng ? "กำลังบันทึก…" : "บันทึกเป็น PNG"}
+              {savingPng ? <Loader2 size={14} className="animate-spin" /> : <ImageIcon size={14} />} {savingPng ? "กำลังบันทึก…" : "บันทึกเป็น PNG"}
             </button>
           </div>
 
@@ -370,8 +378,8 @@ function DeadstockSlide({ ref, data }: { ref: React.Ref<HTMLDivElement>; data: D
       {/* ท้ายสไลด์ */}
       <div style={{ marginTop: 12, fontSize: 11, color: "#9CA3AF", display: "flex", gap: 14, flexWrap: "wrap" }}>
         <span>ที่มา: ATMS stockmovement · ไม่รวมค่าแรงและของที่รับเข้าสต็อกกลาง</span>
-        <span>ยอดเบิกที่หาใบ DD ต้นทางไม่พบ {data.dataQuality.unmatchedIssueQty.toLocaleString()} หน่วย (ของยกมาก่อนปี 2026)</span>
-        <span style={{ marginLeft: "auto" }}>ข้อมูล ณ {new Date(data.asOf).toLocaleString("th-TH")}</span>
+        <span>ยอดเบิกที่หาใบ DD ต้นทางไม่พบ {data.dataQuality.unmatchedIssueQty.toLocaleString()} หน่วย (ของที่รับก่อน {data.startYm})</span>
+        <span style={{ marginLeft: "auto" }}>ข้อมูล ณ {new Date(data.asOf).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" })}</span>
       </div>
     </div>
   )

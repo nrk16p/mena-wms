@@ -15,11 +15,11 @@ const toObjectId = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : nu
 export async function GET(_req: NextRequest, { params }: Params) {
   const { id } = await params
   const _id = toObjectId(id)
-  if (!_id) return NextResponse.json({ error: "invalid id" }, { status: 400 })
+  if (!_id) return NextResponse.json({ error: "รหัส MR ไม่ถูกต้อง" }, { status: 400 })
 
   const client = await clientPromise
   const doc = await client.db(DB).collection(COL).findOne({ _id })
-  if (!doc) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!doc) return NextResponse.json({ error: "ไม่พบ MR ใบนี้ (อาจถูกลบไปแล้ว)" }, { status: 404 })
   return NextResponse.json(doc)
 }
 
@@ -35,14 +35,14 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const { id } = await params
   const _id = toObjectId(id)
-  if (!_id) return NextResponse.json({ error: "invalid id" }, { status: 400 })
+  if (!_id) return NextResponse.json({ error: "รหัส MR ไม่ถูกต้อง" }, { status: 400 })
 
   const body = await req.json().catch(() => ({}))
   const { status, note, logIndex } = body
   const noteText  = String(note ?? "").trim()
   const editingLog = logIndex !== undefined && logIndex !== null
 
-  if (!editingLog && !status)   return NextResponse.json({ error: "status required" }, { status: 400 })
+  if (!editingLog && !status)   return NextResponse.json({ error: "กรุณาเลือกสถานะ" }, { status: 400 })
   if (!editingLog && !isMrStatus(status)) {
     return NextResponse.json({ error: `สถานะไม่ถูกต้อง: ${status}` }, { status: 400 })
   }
@@ -50,7 +50,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const client = await clientPromise
   const db = client.db(DB)
   const existing = await db.collection(COL).findOne({ _id })
-  if (!existing) return NextResponse.json({ error: "not found" }, { status: 404 })
+  if (!existing) return NextResponse.json({ error: "ไม่พบ MR ใบนี้ (อาจถูกลบไปแล้ว)" }, { status: 404 })
 
   const now  = new Date()
   const user = session.user?.name ?? session.user?.email ?? ""
@@ -103,11 +103,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (noteText) set.note = noteText
 
   const logEntry = { status, note: noteText, updatedBy: user, updatedAt: now }
-  await db.collection(COL).updateOne(
+  const res = await db.collection(COL).updateOne(
     { _id, status: current },              // guard กันสองคนกดพร้อมกัน
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     { $set: set, $push: { logs: logEntry } as any },
   )
+  // อีกคนเปลี่ยนสถานะไปก่อนระหว่างที่อ่าน → ไม่ได้เขียนอะไรเลย ห้ามตอบ ok ให้หน้าจอเข้าใจผิด
+  if (res.matchedCount === 0) {
+    return NextResponse.json({ error: "มีคนเปลี่ยนสถานะ MR ใบนี้ไปก่อนแล้ว — รีเฟรชแล้วลองใหม่", status: current }, { status: 409 })
+  }
 
   return NextResponse.json({
     ok: true,
@@ -127,7 +131,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
 
   const { id } = await params
   const _id = toObjectId(id)
-  if (!_id) return NextResponse.json({ error: "invalid id" }, { status: 400 })
+  if (!_id) return NextResponse.json({ error: "รหัส MR ไม่ถูกต้อง" }, { status: 400 })
 
   const client = await clientPromise
   await client.db(DB).collection(COL).deleteOne({ _id })

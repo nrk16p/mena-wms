@@ -19,7 +19,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const { id } = await params
   if (!ObjectId.isValid(id)) return NextResponse.json({ error: "id ไม่ถูกต้อง" }, { status: 400 })
 
-  const body = await req.json().catch(() => ({}))
+  const raw  = await req.json().catch(() => null)
+  const body = raw && typeof raw === "object" ? raw : {}
   const on   = body.snooze !== false
   const days = snoozeDays(body.days)
   const now  = new Date()

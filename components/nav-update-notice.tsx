@@ -23,6 +23,7 @@ export function NavUpdateNotice() {
 
   useEffect(() => {
     if (status !== "authenticated") return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- อ่าน localStorage หลัง login เสร็จ
     try { if (localStorage.getItem(KEY) !== "1") setShow(true) } catch { /* ignore */ }
   }, [status])
 
@@ -62,7 +63,7 @@ export function NavUpdateNotice() {
           <h2 className="text-[17px] text-[#14271C] dark:text-white" style={{ ...mitr, fontWeight: 500 }}>เมนูซ้ายจัดใหม่เป็นหมวดแล้ว</h2>
           <p className="text-[12px] text-[#9AA8A0]" style={sansThai}>อัปเดต พ.ย. 69 · ลิงก์เดิมใช้ได้ทุกหน้า</p>
         </div>
-        <button onClick={dismiss} aria-label="ปิด" className="rounded-lg p-1 text-[#9AA8A0] hover:bg-[#F0FDF4] hover:text-[#1B8C4B] dark:hover:bg-white/5">
+        <button onClick={dismiss} aria-label="ปิดการ์ดแจ้งเมนูใหม่" className="rounded-lg p-1 text-[#9AA8A0] hover:bg-[#F0FDF4] hover:text-[#1B8C4B] dark:hover:bg-white/5">
           <X size={18} />
         </button>
       </div>

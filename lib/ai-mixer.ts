@@ -42,20 +42,35 @@ export function vehicleBlock(v: VehicleInfo): string {
 export type KbConfig = { url: string; key: string }
 
 // config จาก FE มาก่อน, ไม่มีก็ fallback env (MIXER_KB_API_URL / MIXER_KB_API_KEY)
+// FE ส่ง URL มาเอง = ต้องใช้ key จาก FE ด้วย — ห้ามเอา key ใน env ไปยิง URL ที่ผู้ใช้กรอก (กัน key รั่ว)
 export function resolveKbConfig(fromBody?: { url?: string; key?: string } | null): KbConfig | null {
-  const url = String(fromBody?.url ?? process.env.MIXER_KB_API_URL ?? "").trim().replace(/\/+$/, "")
-  const key = String(fromBody?.key ?? process.env.MIXER_KB_API_KEY ?? "").trim()
+  const bodyUrl = String(fromBody?.url ?? "").trim()
+  const url = (bodyUrl || String(process.env.MIXER_KB_API_URL ?? "").trim()).replace(/\/+$/, "")
+  const key = bodyUrl
+    ? String(fromBody?.key ?? "").trim()
+    : String(process.env.MIXER_KB_API_KEY ?? "").trim()
   if (!url || !key) return null
+  if (!/^https?:\/\//i.test(url)) return null
   return { url, key }
 }
 
 async function kbFetch(kb: KbConfig, path: string): Promise<unknown> {
-  const res = await fetch(`${kb.url}${path}`, {
-    headers: { "X-API-Key": kb.key, "ngrok-skip-browser-warning": "1" },
-    signal: AbortSignal.timeout(20000),
-  })
-  if (!res.ok) throw new Error(`KB API ${res.status}`)
-  return res.json()
+  let res: Response
+  try {
+    res = await fetch(`${kb.url}${path}`, {
+      headers: { "X-API-Key": kb.key, "ngrok-skip-browser-warning": "1" },
+      signal: AbortSignal.timeout(20000),
+    })
+  } catch (e) {
+    const timeout = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")
+    throw new Error(timeout ? "KB API ไม่ตอบภายใน 20 วินาที" : "ต่อ KB API ไม่ได้ (เช็ค URL / ngrok)")
+  }
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) throw new Error(`KB API ${res.status} — API Key ไม่ถูกต้อง`)
+    throw new Error(`KB API ${res.status}`)
+  }
+  // ngrok ปิด/หมดอายุ จะตอบเป็นหน้า HTML แทน JSON
+  try { return await res.json() } catch { throw new Error("KB API ตอบกลับไม่ใช่ข้อมูล (ngrok อาจปิดไปแล้ว)") }
 }
 
 export async function kbHealth(kb: KbConfig): Promise<unknown> {
@@ -108,7 +123,12 @@ export async function kbDiagnoseMany(kb: KbConfig, queries: string[], plate?: st
     }),
   )
   const ok = results.filter((r): r is PromiseFulfilledResult<unknown> => r.status === "fulfilled").map((r) => trimDiagnose(r.value))
-  if (!ok.length) return null
+  if (!ok.length) {
+    // ล้มทุกคำ = KB ใช้ไม่ได้ — โยน error ให้ route ส่ง kbError ไปเตือนหน้าเว็บ (เดิมเงียบหาย)
+    const firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected")
+    if (firstErr) throw firstErr.reason instanceof Error ? firstErr.reason : new Error("KB API error")
+    return null
+  }
   return JSON.stringify(ok, null, 1)
 }
 
@@ -158,6 +178,11 @@ export async function kbOnlyStep1(kb: KbConfig, notifyText: string, plate?: stri
     // หลายอาการ: เอา match อันดับ 1 ของแต่ละบรรทัด (dedupe ด้วย symptom_code)
     const seen = new Set<string>()
     const results = await Promise.allSettled(lines.map((q) => kbDiagnoseRaw(kb, q, plate)))
+    // ล้มทุกบรรทัด = KB ใช้ไม่ได้ ไม่ใช่ "ไม่พบอาการ"
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected")
+    if (failed && results.every((r) => r.status === "rejected")) {
+      throw failed.reason instanceof Error ? failed.reason : new Error("KB API error")
+    }
     for (const r of results) {
       if (r.status !== "fulfilled") continue
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -216,12 +241,15 @@ export async function kbOnlyStep2(kb: KbConfig, symptoms: any[], plate?: string)
   const seenParts = new Set<string>()
   let anyStop = false
   let anySafety = false
+  let lastErr: unknown = null
+  let okCalls = 0   // นับคำค้นที่ KB ตอบได้ — ตอบได้แม้แต่ครั้งเดียว = KB ใช้ได้ ไม่ใช่ล่ม
 
   for (const s of list) {
     const name = String(s?.symptom ?? "").trim()
     if (!name) continue
     try {
       const d = await kbDiagnoseRaw(kb, name, plate)
+      okCalls++
       const m = (Array.isArray(d?.matches) ? d.matches : [])[0]
       if (!m) continue
       if (m.stop_vehicle) anyStop = true
@@ -265,7 +293,11 @@ export async function kbOnlyStep2(kb: KbConfig, symptoms: any[], plate?: string)
           related_symptom: name,
         })
       }
-    } catch { /* fail-soft ต่ออาการ */ }
+    } catch (e) { lastErr = e /* fail-soft ต่ออาการ */ }
+  }
+  // ทุกอาการล้มหมด = KB ใช้ไม่ได้ — แจ้ง error แทนการให้ checklist ทั่วไปแบบเงียบๆ
+  if (lastErr && okCalls === 0) {
+    throw lastErr instanceof Error ? lastErr : new Error("KB API error")
   }
 
   if (!checklist.length) {
@@ -296,6 +328,7 @@ export async function kbOnlyStep3(kb: KbConfig, qcResult: any, vehicle: VehicleI
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rows: any[] = []
+  let lastErr: unknown = null
   for (const s of confirmed) {
     const name = String(s?.symptom ?? "").trim()
     if (!name) continue
@@ -328,8 +361,9 @@ export async function kbOnlyStep3(kb: KbConfig, qcResult: any, vehicle: VehicleI
           qty: "-",
         })),
       })
-    } catch { /* fail-soft */ }
+    } catch (e) { lastErr = e /* fail-soft */ }
   }
+  if (!rows.length && lastErr) throw lastErr instanceof Error ? lastErr : new Error("KB API error")
 
   rows.sort((a, b) => a._sevRank - b._sevRank || b._sim - a._sim)
   const analysis = rows.map((r, i) => {

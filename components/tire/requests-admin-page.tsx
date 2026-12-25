@@ -111,6 +111,10 @@ const fmtDate = (s?: string | null) => {
 
 const fmtNum = (n: number) => (n ?? 0).toLocaleString("th-TH")
 
+// ข้อความที่ใส่ลง html ของ Swal ต้อง escape — ชื่อคนขับ/ทะเบียนมาจากแอปมือถือ พิมพ์อะไรมาก็ได้
+const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
+
 type VehicleMeta = { fleet: string; plant: string }
 
 export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string; branchLabel: string }) {
@@ -137,22 +141,27 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
     const qs = new URLSearchParams({ branch, page: String(page), limit: "50" })
     if (statusTab) qs.set("status", statusTab)
     if (q)         qs.set("q", q)
-    const res = await fetch(`/api/tire-change-request?${qs}`)
-    const d   = await res.json()
+    const res = await fetch(`/api/tire-change-request?${qs}`).catch(() => null)
+    const d   = res ? await res.json().catch(() => ({})) : {}
+    if (!res?.ok) {
+      setLoading(false)
+      swalError(d.error ?? (res ? "โหลดคำขอไม่สำเร็จ ลองใหม่อีกครั้ง" : "เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่"))
+      return
+    }
     const reqs: TireRequest[] = Array.isArray(d.items) ? d.items : []
     setItems(reqs)
     setTotal(d.total ?? 0)
     setPages(d.pages ?? 1)
 
     // enrich with fleet/plant from vehicle master
-    const plates = [...new Set(reqs.map((r) => r.plate.trim()).filter(Boolean))]
+    const plates = [...new Set(reqs.map((r) => String(r.plate ?? "").trim()).filter(Boolean))]
     if (plates.length > 0) {
       const veh = await fetch(`/api/vehicles?plates=${encodeURIComponent(plates.join(","))}`)
         .then((r) => r.json()).catch(() => [])
       if (Array.isArray(veh)) {
         setVehicleMap(Object.fromEntries(
           veh.map((v: { plate: string; fleet?: string; plant?: string }) =>
-            [v.plate.trim(), { fleet: v.fleet ?? "", plant: v.plant ?? "" }])
+            [String(v.plate ?? "").trim(), { fleet: v.fleet ?? "", plant: v.plant ?? "" }])
         ))
       }
     } else {
@@ -161,8 +170,8 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
     setLoading(false)
   }, [branch, statusTab, q, page])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- เริ่มโหลดรอบใหม่เมื่อเงื่อนไขเปลี่ยน
   useEffect(() => { load() }, [load])
-  useEffect(() => { setPage(1) }, [statusTab, q])
 
   // fetch internal MR when expanding a row with a รถกินยาง item
   useEffect(() => {
@@ -185,8 +194,9 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    })
+    }).catch(() => null)
     setActing(false)
+    if (!res) { swalError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่"); return false }
     if (!res.ok) {
       const d = await res.json().catch(() => ({}))
       swalError(d.error ?? "ดำเนินการไม่สำเร็จ")
@@ -203,8 +213,9 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    })
+    }).catch(() => null)
     setActing(false)
+    if (!res) { swalError("เชื่อมต่อไม่ได้ ตรวจเน็ตแล้วลองใหม่"); return }
     if (!res.ok) {
       const d = await res.json().catch(() => ({}))
       swalError(d.error ?? "ดำเนินการไม่สำเร็จ")
@@ -225,7 +236,7 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
   async function handleCreateMr(r: TireRequest) {
     const { value, isConfirmed } = await Swal.fire<string>({
       title: "สร้าง MR",
-      html: `<div style="font-size:0.85rem;margin-bottom:6px">ทะเบียน <b>${r.plate}</b> · สาเหตุ <b>รถกินยาง</b></div>`,
+      html: `<div style="font-size:0.85rem;margin-bottom:6px">ทะเบียน <b>${esc(r.plate)}</b> · สาเหตุ <b>รถกินยาง</b></div>`,
       input: "textarea",
       inputLabel: "หมายเหตุ (ไม่บังคับ)",
       inputAttributes: { rows: "3", placeholder: "ระบุอาการ / สิ่งที่ต้องซ่อม..." },
@@ -264,7 +275,7 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
     const closing = nextStatus === "completed"
     const { value, isConfirmed } = await Swal.fire<string>({
       title: closing ? "ปิด MR — ซ่อมเสร็จแล้ว" : "เริ่มดำเนินการซ่อม",
-      html: `<div style="font-size:0.85rem;margin-bottom:6px">ทะเบียน <b>${r.plate}</b> · ${MR_LABEL[mr.status as MrStatus] ?? mr.status} → <b>${MR_LABEL[nextStatus]}</b></div>`,
+      html: `<div style="font-size:0.85rem;margin-bottom:6px">ทะเบียน <b>${esc(r.plate)}</b> · ${esc(MR_LABEL[mr.status as MrStatus] ?? mr.status)} → <b>${MR_LABEL[nextStatus]}</b></div>`,
       input: "textarea",
       inputLabel: "หมายเหตุ (ไม่บังคับ)",
       inputAttributes: { rows: "2", placeholder: closing ? "สรุปงานที่ซ่อม..." : "รายละเอียดการซ่อม / ผู้รับผิดชอบ..." },
@@ -308,7 +319,7 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
     }
     const { value: jobNo, isConfirmed } = await Swal.fire<string>({
       title: "อนุมัติยางเส้นนี้?",
-      html: `<div style="font-size:0.85rem;margin-bottom:6px">คนขับ: <b>${r.driverName}</b> · ${r.plate}<br>${it.positionCode} ${it.positionName} · ${it.serialNo}</div>`,
+      html: `<div style="font-size:0.85rem;margin-bottom:6px">คนขับ: <b>${esc(r.driverName)}</b> · ${esc(r.plate)}<br>${esc(it.positionCode)} ${esc(it.positionName)} · ${esc(it.serialNo)}</div>`,
       input: "text",
       inputLabel: "เลข Job",
       inputPlaceholder: "ระบุเลข Job",
@@ -325,7 +336,7 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
   async function handleItemReject(r: TireRequest, it: RequestItem) {
     const { value, isConfirmed } = await Swal.fire<string>({
       title: "ปฏิเสธยางเส้นนี้?",
-      html: `<div style="font-size:0.85rem;margin-bottom:4px">คนขับ: <b>${r.driverName}</b> · ${r.plate}</div><code style="font-size:0.8rem;opacity:0.65">${it.positionCode} ${it.positionName} · ${it.serialNo}</code>`,
+      html: `<div style="font-size:0.85rem;margin-bottom:4px">คนขับ: <b>${esc(r.driverName)}</b> · ${esc(r.plate)}</div><code style="font-size:0.8rem;opacity:0.65">${esc(it.positionCode)} ${esc(it.positionName)} · ${esc(it.serialNo)}</code>`,
       input: "textarea",
       inputLabel: "เหตุผลการปฏิเสธ (ไม่บังคับ)",
       inputAttributes: { rows: "3" },
@@ -374,7 +385,7 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
         {STATUS_TABS.map((t) => (
           <button
             key={t.value}
-            onClick={() => setStatusTab(t.value)}
+            onClick={() => { setStatusTab(t.value); setPage(1) }}
             className={[
               "rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
               statusTab === t.value
@@ -391,7 +402,7 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
       <div className="flex flex-wrap gap-3 mb-4">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาทะเบียน / คนขับ / เบอร์รถ / เลข Job..." className={inp + " w-full pl-8"} />
+          <input value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} aria-label="ค้นหาคำขอ" placeholder="ค้นหาทะเบียน / คนขับ / เบอร์รถ / เลข Job..." className={inp + " w-full pl-8"} />
         </div>
       </div>
 
@@ -417,7 +428,7 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
               {loading ? (
                 <tr><td colSpan={10} className="px-4 py-10 text-center text-sm text-gray-400">กำลังโหลด...</td></tr>
               ) : items.length === 0 ? (
-                <tr><td colSpan={10} className="px-4 py-10 text-center text-sm text-gray-400">ไม่พบคำขอ</td></tr>
+                <tr><td colSpan={10} className="px-4 py-10 text-center text-sm text-gray-400">{q ? "ไม่พบคำขอที่ตรงกับคำค้น" : "ยังไม่มีคำขอ"}</td></tr>
               ) : items.map((r, i) => {
                 const status = r.status ?? "pending"
                 const tireCount = (r.items ?? []).length
@@ -687,7 +698,7 @@ export function TireRequestsAdminPage({ branch, branchLabel }: { branch: string;
       </div>
 
       {repairPlate && (
-        <RepairHistoryDialog plate={repairPlate} onClose={() => setRepairPlate(null)} />
+        <RepairHistoryDialog key={repairPlate} plate={repairPlate} onClose={() => setRepairPlate(null)} />
       )}
 
       {timelineMr && (
@@ -706,9 +717,8 @@ function RepairHistoryDialog({ plate, onClose }: { plate: string; onClose: () =>
   const [detailLoading, setDetailLoading] = useState(false)
 
   useEffect(() => {
+    // เปิดใหม่ทุกครั้งที่เลือกทะเบียน (key={plate}) — state เริ่มที่กำลังโหลดอยู่แล้ว
     let cancelled = false
-    setLoading(true)
-    setError(null)
     fetch(`/api/repair-history?truckplate=${encodeURIComponent(plate)}`)
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -756,7 +766,7 @@ function RepairHistoryDialog({ plate, onClose }: { plate: string; onClose: () =>
             </span>
             <span className="font-mono text-sm text-[#1B8C4B] font-bold">{plate}</span>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8 hover:text-gray-600 transition-colors">
+          <button onClick={onClose} aria-label="ปิด" className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8 hover:text-gray-600 transition-colors">
             <X size={16} />
           </button>
         </div>

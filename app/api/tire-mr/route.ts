@@ -31,12 +31,15 @@ export async function POST(req: NextRequest) {
   if (!session) return NextResponse.json({ error: "ต้องเข้าสู่ระบบก่อน" }, { status: 401 })
 
   const body = await req.json().catch(() => ({}))
-  const { branch, plate, requestId, note } = body
-  if (!branch || !plate) return NextResponse.json({ error: "branch and plate required" }, { status: 400 })
+  // แปลงเป็นข้อความก่อนเสมอ — กัน body ส่ง object ({ $ne: null }) มาแทรกเงื่อนไขค้นหา
+  const branch = String(body.branch ?? "").trim()
+  const plate  = String(body.plate ?? "").trim()
+  const { requestId, note } = body
+  if (!branch || !plate) return NextResponse.json({ error: "กรุณาระบุสาขาและทะเบียนรถ" }, { status: 400 })
 
   const client = await clientPromise
   const db = client.db(DB)
-  const plateTrim = String(plate).trim()
+  const plateTrim = plate
 
   // กันเปิดใบซ้ำ — ทะเบียนเดียวมีใบที่ยังไม่ปิดได้ทีละใบ (การอนุมัติยางอ่านใบล่าสุดใบเดียว
   // ถ้าเปิดซ้อนกัน ใบเก่าจะถูกทิ้งค้างโดยไม่มีใครเห็น)
@@ -57,7 +60,7 @@ export async function POST(req: NextRequest) {
   const doc = {
     branch,
     plate:     plateTrim,
-    requestId: requestId ?? null,
+    requestId: requestId ? String(requestId) : null,
     status:    "pending",
     note:      noteText,
     createdBy: user,

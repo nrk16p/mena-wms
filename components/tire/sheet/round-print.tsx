@@ -151,7 +151,7 @@ export function RoundPrint({ id }: { id: string }) {
 
   useEffect(() => {
     fetch(`/api/tyre-sheet/rounds/${id}/report`)
-      .then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "โหลดไม่สำเร็จ"); setData(d) })
+      .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error ?? "โหลดใบอนุมัติไม่สำเร็จ ลองรีเฟรชหน้าอีกครั้ง"); setData(d) })
       .catch((e) => setErr(String(e.message ?? e)))
   }, [id])
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState, Fragment } from "react"
+import { useEffect, useMemo, useRef, useState, Fragment } from "react"
 import { FileText, Search, RefreshCw, X, ChevronRight } from "lucide-react"
 import { swalError, swalToast } from "@/lib/swal"
 import { atmsPrUrl, atmsPoUrl } from "@/lib/atms-links"
@@ -159,25 +159,48 @@ export function PrPage() {
   const [savingTrack, setSavingTrack] = useState(false)
   const [items, setItems]     = useState<ItemsResp | null>(null)
   const [itemsLoading, setItemsLoading] = useState(false)
+  const [itemsError, setItemsError] = useState(false)
+  const [loadError, setLoadError] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [progress, setProgress] = useState(0)
+  const alive = useRef(true)   // ออกจากหน้าแล้ว → หยุดวนเช็กสถานะรีเฟรช
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const PAGE_SIZE = 25
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- ตั้งค่าช่องวันที่ใหม่ทุกครั้งที่เปิด/อัปเดตใบ
   useEffect(() => { setDeliveryDraft(detail?.expected_source === "manual" ? detail.expected_delivery : "") }, [detail])
 
-  // โหลดรายการสินค้าเมื่อเปิด detail
+  // ปิดหน้ารายละเอียดด้วยปุ่ม Esc
+  const detailOpen = !!detail
   useEffect(() => {
-    if (!detail) { setItems(null); return }
-    setItemsLoading(true)
-    fetch(`/api/pr/items?pr=${encodeURIComponent(detail.pr_code)}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => setItems(d?.rows ? d : null))
-      .catch(() => setItems(null))
-      .finally(() => setItemsLoading(false))
-  }, [detail])
+    if (!detailOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setDetail(null) }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [detailOpen])
+
+  // โหลดรายการสินค้าเมื่อเปิด detail — ผูกกับเลข PR (บันทึกวันส่งแล้วไม่ต้องโหลดซ้ำ)
+  // และทิ้งผลของใบก่อนหน้า ถ้าผู้ใช้กดเปลี่ยนใบเร็ว ๆ จะได้ไม่เห็นรายการของอีกใบ
+  const detailPr = detail?.pr_code ?? ""
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ล้างผลใบเก่าก่อนโหลดใบใหม่
+    if (!detailPr) { setItems(null); setItemsError(false); return }
+    let stale = false
+    setItems(null); setItemsError(false); setItemsLoading(true)
+    fetch(`/api/pr/items?pr=${encodeURIComponent(detailPr)}`, { cache: "no-store" })
+      .then(async (r) => {
+        const d = await r.json().catch(() => null)
+        if (stale) return
+        if (!r.ok || !d?.rows) { setItemsError(true); setItems(null); return }
+        setItems(d)
+      })
+      .catch(() => { if (!stale) { setItemsError(true); setItems(null) } })
+      .finally(() => { if (!stale) setItemsLoading(false) })
+    return () => { stale = true }
+  }, [detailPr])
 
   async function saveTrack() {
-    if (!detail) return
+    if (!detail || savingTrack) return
     setSavingTrack(true)
     try {
       const res = await fetch("/api/pr/track", {
@@ -185,7 +208,11 @@ export function PrPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prCode: detail.pr_code, expectedDelivery: deliveryDraft }),
       })
-      if (!res.ok) throw new Error()
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        swalError(err?.error || "บันทึกวันกำหนดส่งไม่สำเร็จ ลองใหม่อีกครั้ง")
+        return
+      }
       const patch = (r: Row): Row => {
         const eff = deliveryDraft || r.po_due
         const di = dueInfo(eff)
@@ -206,9 +233,10 @@ export function PrPage() {
         }
       }
       setData((d) => (d ? { ...d, rows: d.rows.map((r) => (r.pr_code === detail.pr_code ? patch(r) : r)) } : d))
-      setDetail((prev) => (prev ? patch(prev) : prev))
+      setDetail((prev) => (prev && prev.pr_code === detail.pr_code ? patch(prev) : prev))
+      swalToast("success", deliveryDraft ? "บันทึกวันกำหนดส่งแล้ว" : "กลับไปใช้วันจาก PO แล้ว")
     } catch {
-      /* เงียบ */
+      swalError("ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่")
     } finally {
       setSavingTrack(false)
     }
@@ -216,18 +244,24 @@ export function PrPage() {
 
   async function load() {
     setLoading(true)
+    const empty: ApiResp = { count: 0, total_value: 0, no_po: 0, by_cmp: { ok: 0, anomaly: 0, no_po: 0 }, by_stage: { pr: 0, po_ok: 0, po_bad: 0, due: 0, overdue: 0 }, rows: [] }
     try {
       const res = await fetch("/api/pr", { cache: "no-store" })
-      const d   = await res.json()
-      setData(d?.rows ? d : { count: 0, total_value: 0, no_po: 0, by_cmp: { ok: 0, anomaly: 0, no_po: 0 }, by_stage: { pr: 0, po_ok: 0, po_bad: 0, due: 0, overdue: 0 }, rows: [] })
+      const d   = await res.json().catch(() => null)
+      // โหลดพลาด → บอกผู้ใช้ตรง ๆ แทนการขึ้น "ไม่พบ PR" ซึ่งชวนเข้าใจผิดว่างานหมดแล้ว
+      const ok = res.ok && Array.isArray(d?.rows)
+      setLoadError(!ok)
+      setData(ok ? d : empty)
     } catch {
-      setData({ count: 0, total_value: 0, no_po: 0, by_cmp: { ok: 0, anomaly: 0, no_po: 0 }, by_stage: { pr: 0, po_ok: 0, po_bad: 0, due: 0, overdue: 0 }, rows: [] })
+      setLoadError(true)
+      setData(empty)
     } finally {
       setLoading(false)
     }
   }
 
   // นาทีที่ต้องรอก่อนรีเฟรชได้อีก (ทุก 30 นาที นับจากรอบดึงเต็มล่าสุด — lib/pr-refresh.ts)
+  // eslint-disable-next-line react-hooks/purity -- คิดใหม่ทุกครั้งที่ข้อมูลโหลดใหม่ ตั้งใจใช้เวลาปัจจุบัน
   const cooldownMin = useMemo(() => refreshWaitMin(data?.last_full_refresh_at ?? null, Date.now()), [data])
 
   // สั่งดึงข้อมูลใหม่ (light 7 วัน) + progress อิงเวลา จนจบแล้ว reload
@@ -241,36 +275,43 @@ export function PrPage() {
 
       const res = await fetch("/api/pr/refresh", { method: "POST" })
       const d = await res.json().catch(() => ({}))
-      if (res.status === 429) { swalError(`เพิ่งอัปเดตไป · รีเฟรชได้อีกใน ${d.retry_after_min} นาที`); return }
-      if (!res.ok && d.status !== "already_running") { swalError("สั่งรีเฟรชไม่สำเร็จ"); return }
+      if (res.status === 429) { swalError(`เพิ่งอัปเดตไป · รีเฟรชได้อีกใน ${d.retry_after_min ?? REFRESH_COOLDOWN_MIN} นาที`); return }
+      if (res.status === 403) { swalError(d.error || "บัญชีนี้ดูได้อย่างเดียว สั่งรีเฟรชไม่ได้"); return }
+      if (!res.ok && d.status !== "already_running") { swalError("สั่งรีเฟรชไม่สำเร็จ ลองใหม่อีกครั้ง"); return }
 
       const eta = (d.eta_sec || 720) * 1000
       const start = Date.now()
       const timer = setInterval(() => setProgress(Math.min(95, 3 + ((Date.now() - start) / eta) * 92)), 500)
       let done = false
-      for (let i = 0; i < 200 && !done; i++) {
+      for (let i = 0; i < 200 && !done && alive.current; i++) {
         await new Promise((r) => setTimeout(r, 6000))
         const s = await fetch("/api/pr/refresh/status", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}))
         const fin = s?.last_run?.finished_at ?? null
         if (fin && fin !== baseFinished) done = true   // มี run ใหม่จบแล้ว
       }
       clearInterval(timer)
+      if (!alive.current) return
       setProgress(100)
       await load()
       swalToast("success", done ? "อัปเดตข้อมูลแล้ว" : "ดึงข้อมูลอยู่ (ลองรีโหลดอีกครั้งภายหลัง)")
+    } catch {
+      swalError("ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วลองใหม่")
     } finally {
       setTimeout(() => { setRefreshing(false); setProgress(0) }, 800)
     }
   }
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดครั้งแรกตอนเปิดหน้า
   useEffect(() => { load() }, [])
 
   // URL state — อ่านจาก ?q/wh/dept/stage ตอนเข้า แล้ว sync กลับเมื่อกรองเปลี่ยน (แชร์ลิงก์ได้)
   useEffect(() => {
     const p = new URLSearchParams(window.location.search)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- อ่าน URL หลัง hydrate (เซิร์ฟเวอร์ไม่รู้ query)
     if (p.get("q")) setQ(p.get("q")!)
     if (p.get("wh")) setWarehouse(p.get("wh")!)
     if (p.get("dept")) setDept(p.get("dept")!)
-    if (p.get("stage")) setFunnelFilter(p.get("stage")!)
+    const st = p.get("stage")
+    if (st && FUNNEL.some((f) => f.key === st)) setFunnelFilter(st)   // ลิงก์เก่า/พิมพ์ผิด → ไม่กรอง (เดิมตารางว่าง)
     if (p.get("over") === "1") setPoOverOnly(true)
   }, [])
   useEffect(() => {
@@ -284,7 +325,7 @@ export function PrPage() {
     window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname)
   }, [q, warehouse, dept, funnelFilter, poOverOnly])
 
-  const rows = data?.rows ?? []
+  const rows = useMemo(() => data?.rows ?? [], [data])
   const warehouses = useMemo(() => [...new Set(rows.map((r) => r.warehouse).filter(Boolean))].sort((a, b) => a.localeCompare(b, "th")), [rows])
   const depts      = useMemo(() => [...new Set(rows.map((r) => r.dept).filter(Boolean))].sort((a, b) => a.localeCompare(b, "th")), [rows])
 
@@ -342,7 +383,27 @@ export function PrPage() {
   }, [filtered])
 
   // pagination — รีเซ็ตหน้าเมื่อค้นหา/กรองเปลี่ยน
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- กลับหน้า 1 เมื่อกรองเปลี่ยน
   useEffect(() => { setPage(1) }, [q, warehouse, dept, funnelFilter, poOverOnly])
+  const hasFilter  = !!(q.trim() || warehouse || dept || funnelFilter || poOverOnly)
+  const clearFilters = () => { setQ(""); setWarehouse(""); setDept(""); setFunnelFilter(""); setPoOverOnly(false) }
+  const emptyState = (
+    <>
+      {loadError ? (
+        <>
+          <div className="font-medium text-[#DC2626]">โหลดรายการ PR ไม่สำเร็จ</div>
+          <button onClick={load} className="mt-2 font-medium text-[#1B8C4B] hover:underline">ลองโหลดใหม่</button>
+        </>
+      ) : hasFilter ? (
+        <>
+          <div>ไม่พบ PR ตามที่ค้นหา/กรองไว้</div>
+          <button onClick={clearFilters} className="mt-2 font-medium text-[#1B8C4B] hover:underline">ล้างตัวกรอง</button>
+        </>
+      ) : (
+        <div>ยังไม่มี PR ที่อนุมัติแล้วและรอรับของ</div>
+      )}
+    </>
+  )
   const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE))
   const curPage    = Math.min(page, totalPages)
   const pageRows   = useMemo(() => sorted.slice((curPage - 1) * PAGE_SIZE, curPage * PAGE_SIZE), [sorted, curPage])
@@ -358,7 +419,7 @@ export function PrPage() {
           <div>
             <h1 className="text-lg font-bold text-[#14271C] dark:text-white" style={mitr}>จัดการติดตามสินค้า (PR)</h1>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              PR อนุมัติแล้วที่ยังไม่รับของ · {loading ? "…" : `${filtered.length} รายการ`}
+              PR อนุมัติแล้วที่ยังรับของไม่ครบ · {loading ? "…" : `${filtered.length.toLocaleString("th-TH")} รายการ`}
               {!loading && data?.last_refresh && (
                 <span className="ml-1 text-[#1B8C4B]" title={data.last_refresh.at ?? ""}>· ข้อมูลอัปเดต {timeAgo(data.last_refresh.at)}</span>
               )}
@@ -398,7 +459,7 @@ export function PrPage() {
         <div className="mb-3 flex items-center justify-between gap-2">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[#9AA8A0]">สถานะการติดตาม · งานไหลซ้าย → ขวา</p>
           <span className="text-xs text-gray-400">
-            {loading ? "…" : `${filtered.length} รายการ · มูลค่า ${baht(sumValue)} บาท`}
+            {loading ? "…" : `${filtered.length.toLocaleString("th-TH")} รายการ · มูลค่า ${baht(sumValue)} บาท`}
             {!loading && funnelFilter === "over" && avgOverdue > 0 && <span className="text-[#DC2626]"> · เกินเฉลี่ย {avgOverdue} วัน</span>}
             {funnelFilter && <button onClick={() => setFunnelFilter("")} className="ml-2 font-medium text-[#1B8C4B] hover:underline">แสดงทั้งหมด</button>}
           </span>
@@ -412,11 +473,12 @@ export function PrPage() {
                 {i > 0 && <div className="hidden items-center text-[#CBD5E1] dark:text-white/20 sm:flex"><ChevronRight size={18} /></div>}
                 <button
                   onClick={() => setFunnelFilter(active ? "" : f.key)}
+                  aria-pressed={active}
                   className="relative min-w-[120px] flex-1 rounded-xl border p-3 text-left transition"
                   style={{ borderColor: active ? f.color : "#EEF2F0", boxShadow: active ? `0 0 0 1.5px ${f.color}` : undefined }}
                 >
                   <div className="text-[11px] font-semibold" style={{ color: f.color }}>{f.label}</div>
-                  <div className="mt-1 text-[26px] font-semibold leading-none text-[#14271C] dark:text-white" style={mitr}>{loading ? "—" : funnelCounts[f.key]}</div>
+                  <div className="mt-1 text-[26px] font-semibold leading-none text-[#14271C] dark:text-white" style={mitr}>{loading ? "—" : funnelCounts[f.key].toLocaleString("th-TH")}</div>
                   {warn > 0 && <div className="mt-0.5 text-[10px] font-semibold text-[#B07D12]">⚠ {warn} ไม่ครบ</div>}
                 </button>
               </Fragment>
@@ -440,21 +502,23 @@ export function PrPage() {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            aria-label="ค้นหา PR"
             placeholder="ค้นหา PR / ทะเบียน / เบอร์รถ / ผู้ขอซื้อ / PO / หมายเหตุ"
             className="w-full rounded-[10px] border border-[#EEF2F0] dark:border-white/10 bg-white dark:bg-[#151a10] pl-9 pr-3 py-2 text-[13px] text-[#14271C] dark:text-white outline-none focus:border-[#CFE3D6]"
           />
         </div>
-        <select value={warehouse} onChange={(e) => setWarehouse(e.target.value)} className="flex-1 min-w-[45%] rounded-[10px] border border-[#EEF2F0] dark:border-white/10 bg-white dark:bg-[#151a10] px-3 py-2 text-[13px] text-[#4B5F54] dark:text-gray-300 sm:min-w-0 sm:max-w-[200px] sm:flex-none">
+        <select value={warehouse} onChange={(e) => setWarehouse(e.target.value)} aria-label="กรองคลัง" className="flex-1 min-w-[45%] rounded-[10px] border border-[#EEF2F0] dark:border-white/10 bg-white dark:bg-[#151a10] px-3 py-2 text-[13px] text-[#4B5F54] dark:text-gray-300 sm:min-w-0 sm:max-w-[200px] sm:flex-none">
           <option value="">ทุกคลัง</option>
           {warehouses.map((w) => <option key={w} value={w}>{w}</option>)}
         </select>
-        <select value={dept} onChange={(e) => setDept(e.target.value)} className="flex-1 min-w-[45%] rounded-[10px] border border-[#EEF2F0] dark:border-white/10 bg-white dark:bg-[#151a10] px-3 py-2 text-[13px] text-[#4B5F54] dark:text-gray-300 sm:min-w-0 sm:max-w-[200px] sm:flex-none">
+        <select value={dept} onChange={(e) => setDept(e.target.value)} aria-label="กรองแผนก" className="flex-1 min-w-[45%] rounded-[10px] border border-[#EEF2F0] dark:border-white/10 bg-white dark:bg-[#151a10] px-3 py-2 text-[13px] text-[#4B5F54] dark:text-gray-300 sm:min-w-0 sm:max-w-[200px] sm:flex-none">
           <option value="">ทุกแผนก</option>
           {depts.map((d) => <option key={d} value={d}>{d}</option>)}
         </select>
         {/* PO เกิน PR (เกิน VAT) */}
         <button
           onClick={() => setPoOverOnly((v) => !v)}
+          aria-pressed={poOverOnly}
           title="เฉพาะ PR ที่ยอด PO แพงกว่า PR (เกิน VAT 7%)"
           className={`inline-flex items-center gap-1 whitespace-nowrap rounded-[10px] border px-3 py-2 text-[13px] font-medium transition ${poOverOnly ? "border-[#DC2626] bg-[#DC2626] text-white" : "border-[#F7CFCF] text-[#DC2626] hover:bg-[#FEECEC] dark:border-red-900/40 dark:hover:bg-red-950/20"}`}
         >
@@ -492,7 +556,7 @@ export function PrPage() {
                 </tr>
               ))
             ) : filtered.length === 0 ? (
-              <tr><td colSpan={10} className="px-4 py-14 text-center text-[13px] text-[#9AA8A0]">ไม่พบ PR ที่อนุมัติแล้วและยังไม่มีการรับของ</td></tr>
+              <tr><td colSpan={10} className="px-4 py-14 text-center text-[13px] text-[#9AA8A0]">{emptyState}</td></tr>
             ) : pageRows.map((r) => (
               <tr key={r.pr_code} onClick={() => setDetail(r)} className="cursor-pointer border-b border-[#F4F7F5] dark:border-white/5 hover:bg-[#F7FBF8] dark:hover:bg-white/[0.03] align-top">
                 <td className="px-2.5 py-2.5">
@@ -561,7 +625,7 @@ export function PrPage() {
             <div key={i} className="h-24 animate-pulse rounded-2xl bg-[#F0F4F1] dark:bg-white/5" />
           ))
         ) : filtered.length === 0 ? (
-          <div className="rounded-2xl border border-[#EEF2F0] dark:border-white/8 bg-white dark:bg-[#151a10] px-4 py-12 text-center text-[13px] text-[#9AA8A0]">ไม่พบ PR ที่อนุมัติแล้วและยังไม่มีการรับของ</div>
+          <div className="rounded-2xl border border-[#EEF2F0] dark:border-white/8 bg-white dark:bg-[#151a10] px-4 py-12 text-center text-[13px] text-[#9AA8A0]">{emptyState}</div>
         ) : pageRows.map((r) => {
           const age = ageDays(r.date)
           const col = ageColor(age)
@@ -609,12 +673,13 @@ export function PrPage() {
       {!loading && filtered.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-[#6B7C72] dark:text-gray-400">
           <span>
-            แสดง {(curPage - 1) * PAGE_SIZE + 1}–{Math.min(curPage * PAGE_SIZE, filtered.length)} จาก {filtered.length.toLocaleString()} รายการ
+            แสดง {((curPage - 1) * PAGE_SIZE + 1).toLocaleString("th-TH")}–{Math.min(curPage * PAGE_SIZE, filtered.length).toLocaleString("th-TH")} จาก {filtered.length.toLocaleString("th-TH")} รายการ
           </span>
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setPage(1)}
               disabled={curPage <= 1}
+              aria-label="หน้าแรก"
               className="rounded-[8px] border border-[#EEF2F0] dark:border-white/10 px-2.5 py-1.5 disabled:opacity-40 enabled:hover:bg-[#F6FAF7] dark:enabled:hover:bg-white/5"
             >«</button>
             <button
@@ -631,6 +696,7 @@ export function PrPage() {
             <button
               onClick={() => setPage(totalPages)}
               disabled={curPage >= totalPages}
+              aria-label="หน้าสุดท้าย"
               className="rounded-[8px] border border-[#EEF2F0] dark:border-white/10 px-2.5 py-1.5 disabled:opacity-40 enabled:hover:bg-[#F6FAF7] dark:enabled:hover:bg-white/5"
             >»</button>
           </div>
@@ -638,14 +704,17 @@ export function PrPage() {
       )}
 
       <p className="text-[11px] text-[#9AA8A0]">
-        * &quot;อนุมัติแล้ว&quot; = คอลัมน์ is approved บน ATMS (✓) · &quot;ไม่มี DD&quot; = ไม่มีใบฝากของ (deposit) อ้างถึง PO ของ PR นี้ ·
-        ข้อมูลจาก atms.purchase_requests / purchase_orders / deposit_header (scrape ล่าสุด)
+        * แสดง PR ที่อนุมัติใน ATMS แล้ว และยังรับของไม่ครบทุก PO (PO ที่ยกเลิกไม่นับ) ·
+        รับของครบเมื่อไร PR จะหลุดจากหน้านี้เอง · ข้อมูลเท่ากับรอบดึงจาก ATMS ล่าสุด
       </p>
 
       {/* Detail modal */}
       {detail && (
         <div className="fixed inset-0 z-[80] flex items-end justify-center overflow-y-auto bg-black/40 p-0 sm:items-start sm:p-8" onClick={() => setDetail(null)}>
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`รายละเอียด ${detail.pr_code}`}
             className="max-h-[92vh] w-full max-w-[720px] overflow-hidden rounded-t-[20px] bg-white shadow-2xl dark:bg-[#151a10] sm:max-h-none sm:rounded-[18px]"
             onClick={(e) => e.stopPropagation()}
           >
@@ -663,7 +732,7 @@ export function PrPage() {
                   <p className="text-[11.5px] text-[#9AA8A0]">{fmtDate(detail.date)} · {detail.warehouse || "—"}</p>
                 </div>
               </div>
-              <button onClick={() => setDetail(null)} className="rounded-lg p-1.5 text-[#9AA8A0] hover:bg-[#F0F4F1] dark:hover:bg-white/5"><X size={18} /></button>
+              <button onClick={() => setDetail(null)} aria-label="ปิด" title="ปิด (Esc)" className="rounded-lg p-1.5 text-[#9AA8A0] hover:bg-[#F0F4F1] dark:hover:bg-white/5"><X size={18} /></button>
             </div>
 
             <div className="max-h-[70vh] overflow-y-auto px-5 py-4 space-y-4">
@@ -773,8 +842,10 @@ export function PrPage() {
                       })}
                     </div>
                   )
-                })() : !items || (!items.has_pr_items && !items.has_po_items) ? (
-                  <div className="rounded-[10px] bg-[#F6FAF7] dark:bg-white/5 px-3 py-2 text-[11.5px] text-[#9AA8A0]">ยังไม่มีข้อมูลรายการสินค้าของ PR/PO นี้ (ยังไม่ได้ดึงหน้า detail)</div>
+                })() : itemsError ? (
+                  <div className="rounded-[10px] bg-[#FEECEC] dark:bg-red-950/20 px-3 py-2 text-[11.5px] text-[#DC2626]">โหลดรายการสินค้าไม่สำเร็จ ลองปิดแล้วเปิดใบนี้ใหม่</div>
+                ) : !items || (!items.has_pr_items && !items.has_po_items) ? (
+                  <div className="rounded-[10px] bg-[#F6FAF7] dark:bg-white/5 px-3 py-2 text-[11.5px] text-[#9AA8A0]">ยังไม่มีรายการสินค้าของ PR/PO นี้ (ATMS ยังไม่ได้ส่งรายการมา)</div>
                 ) : (
                   <div className="overflow-x-auto rounded-[10px] border border-[#EEF2F0] dark:border-white/10">
                     <table className="w-full min-w-[540px] text-[11.5px]">
@@ -837,15 +908,16 @@ export function PrPage() {
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         <input
                           type="date"
-                          value={deliveryDraft || (detail.expected_source === "po" ? detail.po_due : "")}
+                          aria-label="วันกำหนดส่งสินค้า"
+                          value={deliveryDraft || detail.po_due || ""}
                           onChange={(e) => setDeliveryDraft(e.target.value)}
                           className="rounded-[8px] border border-[#EEF2F0] dark:border-white/10 bg-white dark:bg-[#0f1117] px-2.5 py-1.5 text-[12.5px] text-[#14271C] dark:text-white"
                         />
                         <button
                           onClick={saveTrack}
                           disabled={savingTrack}
-                          className="rounded-[8px] bg-[#1B8C4B] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-50"
-                        >{savingTrack ? "กำลังบันทึก…" : "บันทึก"}</button>
+                          className="inline-flex items-center gap-1 rounded-[8px] bg-[#1B8C4B] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-50"
+                        >{savingTrack && <RefreshCw size={12} className="animate-spin" />}{savingTrack ? "กำลังบันทึก…" : "บันทึก"}</button>
                         {deliveryDraft && (
                           <button onClick={() => { setDeliveryDraft(""); }} className="text-[11px] text-[#9AA8A0] hover:underline">ล้างเป็นค่า PO</button>
                         )}

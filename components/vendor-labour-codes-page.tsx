@@ -8,7 +8,7 @@ import { useSession } from "next-auth/react"
 import { Search, TriangleAlert } from "lucide-react"
 import { swalError, swalToast } from "@/lib/swal"
 import { SERVICE_TYPES, type LabourCode, type ServiceType } from "@/lib/vendor-core"
-import { baht, num, mitr } from "@/components/vendor-shared"
+import { baht, num, mitr, readJson, httpError, errText } from "@/components/vendor-shared"
 
 export function VendorLabourCodesPage() {
   const { data: session } = useSession()
@@ -25,12 +25,12 @@ export function VendorLabourCodesPage() {
     let cancelled = false
     fetch("/api/vendors/labour-codes")
       .then(async (r) => {
-        const d = await r.json()
-        if (!r.ok) throw new Error(d?.error ?? "ดึงรายการไม่สำเร็จ")
-        return (d.items ?? []) as LabourCode[]
+        const d = await readJson<{ items?: LabourCode[] }>(r)
+        if (!r.ok) throw new Error(httpError(r.status, d?.error, "ดึงรายการไม่สำเร็จ"))
+        return Array.isArray(d?.items) ? d.items : []
       })
       .then((d) => { if (!cancelled) setItems(d) })
-      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)) })
+      .catch((e) => { if (!cancelled) setError(errText(e)) })
       .finally(() => { if (!cancelled) setLoad(false) })
     return () => { cancelled = true }
   }, [])
@@ -48,6 +48,7 @@ export function VendorLabourCodesPage() {
   const todoBaht  = items.filter(isTodo).reduce((a, c) => a + c.baht, 0)
 
   async function save(code: string, serviceType: ServiceType | "") {
+    if (saving) return
     setSaving(code)
     try {
       const r = await fetch("/api/vendors/labour-codes", {
@@ -55,12 +56,12 @@ export function VendorLabourCodesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code, serviceType }),
       })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d?.error ?? "บันทึกไม่สำเร็จ")
+      const d = await readJson(r)
+      if (!r.ok) throw new Error(httpError(r.status, d?.error, "บันทึกไม่สำเร็จ"))
       setItems((cur) => cur.map((c) => (c.code === code ? { ...c, serviceType } : c)))
       swalToast("success", "บันทึกแล้ว")
     } catch (e) {
-      swalError(e instanceof Error ? e.message : String(e))
+      swalError(errText(e))
     } finally {
       setSaving("")
     }
@@ -77,11 +78,11 @@ export function VendorLabourCodesPage() {
       </p>
 
       {error && (
-        <div style={{
+        <div role="alert" style={{
           display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", marginBottom: 14,
           background: "#FEF2F2", color: "#B91C1C", border: "1px solid #FECACA", borderRadius: 10, fontSize: 13,
         }}>
-          <TriangleAlert size={16} /> {error}
+          <TriangleAlert size={16} style={{ flexShrink: 0 }} /> {error}
         </div>
       )}
 
@@ -102,6 +103,7 @@ export function VendorLabourCodesPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="ค้นหารหัส / ชื่อรายการ"
+            aria-label="ค้นหารหัสหรือชื่อรายการค่าแรง"
             style={{ ...mitr, padding: "8px 12px 8px 30px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13, width: 280 }}
           />
         </div>
@@ -138,13 +140,16 @@ export function VendorLabourCodesPage() {
                   <td style={{ padding: "9px 12px" }}>
                     <select
                       value={c.serviceType || ""}
-                      disabled={!isAdmin || saving === c.code}
+                      disabled={!isAdmin || !!saving}
+                      aria-label={`ประเภทงานของรหัส ${c.code}`}
+                      title={saving === c.code ? "กำลังบันทึก…" : undefined}
                       onChange={(e) => void save(c.code, e.target.value as ServiceType | "")}
                       style={{
                         ...mitr, padding: "6px 10px", borderRadius: 8, fontSize: 12.5,
                         border: c.serviceType ? "1px solid #1B8C4B" : "1px solid #E5E7EB",
                         background: c.serviceType ? "#F6FAF7" : "#fff",
-                        cursor: isAdmin ? "pointer" : "not-allowed", minWidth: 200,
+                        cursor: !isAdmin ? "not-allowed" : saving ? "wait" : "pointer", minWidth: 200,
+                        opacity: saving === c.code ? 0.5 : 1,
                       }}
                     >
                       <option value="">
@@ -157,7 +162,13 @@ export function VendorLabourCodesPage() {
               ))}
               {rows.length === 0 && (
                 <tr><td colSpan={5} style={{ padding: 40, textAlign: "center", color: "#9CA3AF" }}>
-                  {onlyTodo ? "จัดประเภทครบทุกรหัสแล้ว" : "ไม่มีรหัสที่ตรงเงื่อนไข"}
+                  {error && items.length === 0
+                    ? "โหลดรายการไม่ได้ ลองรีเฟรชหน้าอีกครั้ง"
+                    : q.trim()
+                      ? "ไม่มีรหัสที่ตรงกับคำค้น"
+                      : onlyTodo
+                        ? (items.length ? "จัดประเภทครบทุกรหัสแล้ว" : "ยังไม่มีรายการ")
+                        : "ยังไม่มีรายการ"}
                 </td></tr>
               )}
             </tbody>

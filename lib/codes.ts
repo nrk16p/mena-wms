@@ -209,7 +209,7 @@ export const SUB_ASSEMBLY_L2: Record<string, Record<string, { th: string; en: st
     CDN: { th: "คอนเดนเซอร์แอร์", en: "AC Condenser" },
     EVP: { th: "อีวาพอเรเตอร์", en: "Evaporator" },
     RDR: { th: "Receiver-Drier / ไดเออร์", en: "Receiver Drier" },
-    EXV: { th: "วาล์ว膨張 / Expansion Valve", en: "Expansion Valve" },
+    EXV: { th: "วาล์วแอร์ / Expansion Valve", en: "Expansion Valve" },
     BLW: { th: "มอเตอร์พัดลมแอร์", en: "Blower Motor" },
     HSE: { th: "สายแอร์และข้อต่อ", en: "AC Hose & Fitting" },
     REF: { th: "น้ำยาแอร์ R134a/R1234yf", en: "Refrigerant" },

@@ -10,6 +10,13 @@ import {
 } from "@/lib/safety-stock-live-sync"
 
 const POLL_MS = 5_000
+/** รหัส error จาก /api/safety-stock/live-sync → ข้อความที่คนอ่านรู้เรื่อง */
+function startErrorText(status: number, code?: string): string {
+  if (status === 401 || status === 403) return "บัญชีนี้ไม่มีสิทธิ์สั่งดึงข้อมูล"
+  if (code === "bad_inventory") return "คลังนี้สั่งดึงเองไม่ได้"
+  return "ติดต่อระบบดึงข้อมูลไม่ได้ ลองใหม่อีกสักครู่"
+}
+
 const whName = (id?: string) => WAREHOUSES.find((w) => w.id === id)?.name ?? (id ? `คลัง ${id}` : "")
 
 function StepIcon({ status }: { status: LiveStepStatus }) {
@@ -83,17 +90,21 @@ export function SafetyStockLiveSync({ inventoryId, onFresh }: { inventoryId: str
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ inventory: inventoryId }),
       })
-      const json = await res.json()
+      const json = await res.json().catch(() => ({}))
       if (res.status === 429) {
-        setWaitMin(json.retry_after_min ?? 1)
-        swalToast("info", `เพิ่งมีคนดึงไป กดได้อีกใน ${json.retry_after_min} นาที`)
+        const wait = Number(json.retry_after_min) || 1
+        setWaitMin(wait)
+        swalToast("info", `เพิ่งมีคนดึงไป กดได้อีกใน ${wait} นาที`)
         return
       }
-      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      if (!res.ok) {
+        swalError(`สั่งดึงข้อมูลไม่สำเร็จ ${startErrorText(res.status, json?.error)}`)
+        return
+      }
       if (!json.started) swalToast("info", `มีรอบที่กำลังดึงอยู่แล้ว (${whName(json.state?.inventory)}) รอดูผลได้เลย`)
       apply(json.state, json.waitMin)
-    } catch (e) {
-      swalError(`สั่งดึงข้อมูลไม่สำเร็จ: ${e instanceof Error ? e.message : e}`)
+    } catch {
+      swalError("สั่งดึงข้อมูลไม่สำเร็จ เน็ตอาจหลุด ลองใหม่อีกสักครู่")
     } finally {
       setStarting(false)
     }

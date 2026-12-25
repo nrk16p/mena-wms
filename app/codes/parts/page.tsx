@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useCallback } from "react"
 import { useSession } from "next-auth/react"
 import {
   Search, Plus, Pencil, Check, X, Trash2,
-  ChevronDown, ChevronRight, Shield, Eye, RefreshCw,
+  ChevronDown, ChevronRight, Shield, Eye, RefreshCw, Loader2,
 } from "lucide-react"
 import { swalDeleteConfirm, swalToast, swalError } from "@/lib/swal"
 
@@ -59,11 +59,12 @@ function TypeLabels({ code, meta }: { code: string; meta?: Record<string, unknow
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 function matches(entry: Entry, q: string) {
-  const lq = q.toLowerCase()
+  const lq = q.trim().toLowerCase()
+  if (!lq) return false
   return (
-    entry.code.toLowerCase().includes(lq) ||
-    entry.th.includes(q) ||
-    entry.en.toLowerCase().includes(lq)
+    (entry.code ?? "").toLowerCase().includes(lq) ||
+    (entry.th ?? "").toLowerCase().includes(lq) ||
+    (entry.en ?? "").toLowerCase().includes(lq)
   )
 }
 
@@ -105,22 +106,22 @@ function AddForm({
     <form onSubmit={onSubmit} className="flex flex-wrap items-end gap-2 py-2 px-3 bg-gray-50 dark:bg-white/3 rounded-lg border border-dashed border-gray-300 dark:border-white/15 mt-1 mb-1">
       <div>
         <p className="text-[10px] font-semibold text-gray-400 mb-1 uppercase tracking-wider">{label}</p>
-        <input value={code} onChange={(e) => onCode(e.target.value)} placeholder="Code (เช่น DSC)" className={inputCls + " w-28 uppercase"} required />
+        <input value={code} onChange={(e) => onCode(e.target.value)} placeholder="รหัส (เช่น DSC)" aria-label="รหัส" className={inputCls + " w-28 uppercase"} required />
       </div>
       <div>
         <p className="text-[10px] font-semibold text-gray-400 mb-1">ชื่อ TH *</p>
-        <input value={th} onChange={(e) => onTh(e.target.value)} placeholder="ชื่อภาษาไทย" className={inputCls + " w-52"} required />
+        <input value={th} onChange={(e) => onTh(e.target.value)} placeholder="ชื่อภาษาไทย" aria-label="ชื่อไทย" className={inputCls + " w-52"} required />
       </div>
       <div>
         <p className="text-[10px] font-semibold text-gray-400 mb-1">ชื่อ EN</p>
-        <input value={en} onChange={(e) => onEn(e.target.value)} placeholder="English name" className={inputCls + " w-44"} />
+        <input value={en} onChange={(e) => onEn(e.target.value)} placeholder="English name" aria-label="ชื่ออังกฤษ" className={inputCls + " w-44"} />
       </div>
       {err && <p className="w-full text-xs text-red-500">{err}</p>}
       <div className="flex gap-2">
         <button type="submit" disabled={adding} className="flex items-center gap-1 rounded-md bg-gray-950 dark:bg-white text-white dark:text-gray-900 px-3 py-1.5 text-xs font-semibold hover:opacity-90 disabled:opacity-50">
-          <Check size={12} /> {adding ? "..." : "บันทึก"}
+          {adding ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} {adding ? "กำลังบันทึก..." : "บันทึก"}
         </button>
-        <button type="button" onClick={onCancel} className="rounded-md border border-gray-200 dark:border-white/10 px-3 py-1.5 text-xs text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8">
+        <button type="button" onClick={onCancel} aria-label="ยกเลิก" title="ยกเลิก" className="rounded-md border border-gray-200 dark:border-white/10 px-3 py-1.5 text-xs text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8">
           <X size={12} />
         </button>
       </div>
@@ -135,6 +136,8 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
 
   const [tree, setTree]       = useState<TreeL1[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState("")
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   const [search, setSearch]   = useState("")
   const [l1Filter, setL1Filter] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
@@ -157,17 +160,28 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
 
   const load = useCallback(async () => {
     setLoading(true)
-    const res  = await fetch("/api/codes/parts-tree")
-    const data = await res.json()
-    setTree(buildTree(data.l1 ?? [], data.l2 ?? [], data.l3 ?? []))
-    setLoading(false)
+    setLoadError("")
+    try {
+      const res  = await fetch("/api/codes/parts-tree")
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data) {
+        setLoadError(data?.error ?? "โหลดแคตาล็อกไม่สำเร็จ")
+      } else {
+        setTree(buildTree(data.l1 ?? [], data.l2 ?? [], data.l3 ?? []))
+      }
+    } catch {
+      setLoadError("โหลดแคตาล็อกไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่")
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดรายการตอนเปิดหน้า/ตัวกรองเปลี่ยน (ดึงข้อมูล ไม่ใช่ derived state)
   useEffect(() => { load() }, [load])
 
   // Auto-expand all when searching
   useEffect(() => {
-    if (!search) return
+    if (!search.trim()) return
     const exp: Record<string, boolean> = {}
     tree.forEach((t1) => {
       const l1match = matches(t1.entry, search)
@@ -182,6 +196,7 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
         if (l1match || l2match) exp[t1.entry.code] = true
       })
     })
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- กางทุกกิ่งที่ตรงคำค้น แต่ผู้ใช้ยังพับ/กางเองต่อได้
     setExpanded(exp)
   }, [search, tree])
 
@@ -191,7 +206,7 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
   const displayed = useMemo(() => {
     let t = tree
     if (l1Filter) t = t.filter((n) => n.entry.code === l1Filter)
-    if (!search)  return t
+    if (!search.trim()) return t
     return t
       .map((t1) => ({
         ...t1,
@@ -206,19 +221,29 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
   }, [tree, search, l1Filter])
 
   // ── Edit ────────────────────────────────────────────────────────────────
-  function startEdit(e: Entry) { setEditId(e._id); setEditTh(e.th); setEditEn(e.en) }
+  function startEdit(e: Entry) { setEditId(e._id); setEditTh(e.th ?? ""); setEditEn(e.en ?? "") }
   function cancelEdit()        { setEditId(null) }
+  function editKey(ev: React.KeyboardEvent<HTMLInputElement>, e: Entry) {
+    if (ev.key === "Enter") { ev.preventDefault(); saveEdit(e) }
+    else if (ev.key === "Escape") { ev.preventDefault(); cancelEdit() }
+  }
 
   async function saveEdit(e: Entry) {
+    if (saving) return
+    if (!editTh.trim()) { swalError("ชื่อไทยห้ามว่าง"); return }
     setSaving(true)
     const codeKey = e._id.slice(e.dict.length + 1)
     const res = await fetch(`/api/codes/${e.dict}/${encodeURIComponent(codeKey)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ th: editTh, en: editEn }),
-    })
+    }).catch(() => null)
     setSaving(false)
-    if (!res.ok) { swalError("บันทึกไม่สำเร็จ"); return }
+    if (!res || !res.ok) {
+      const d = await res?.json().catch(() => null)
+      swalError(d?.error ?? "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง")
+      return
+    }
     setEditId(null)
     swalToast("success", "บันทึกสำเร็จ")
     load()
@@ -227,13 +252,20 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
   // ── Delete ──────────────────────────────────────────────────────────────
   async function handleDelete(e: Entry) {
     const label = `"${e.code}" (${e.th})`
-    const warn  = e.dict === "SYSTEM_L1"      ? ` — จะลบ L2 และ L3 ทั้งหมดของ ${e.code} ด้วย` :
-                  e.dict === "SUB_ASSEMBLY_L2" ? ` — จะลบ L3 ทั้งหมดของ ${e.parent}:${e.code} ด้วย` : ""
+    const warn  = e.dict === "SYSTEM_L1"      ? ` L2 และ L3 ทั้งหมดใต้ ${e.code} จะถูกลบไปด้วย` :
+                  e.dict === "SUB_ASSEMBLY_L2" ? ` L3 ทั้งหมดใต้ ${e.parent}:${e.code} จะถูกลบไปด้วย` : ""
     const result = await swalDeleteConfirm(`ลบ ${label}?${warn}`)
     if (!result.isConfirmed) return
+    setDeletingId(e._id)
     const codeKey = e._id.slice(e.dict.length + 1)
-    await fetch(`/api/codes/${e.dict}/${encodeURIComponent(codeKey)}`, { method: "DELETE" })
-    swalToast("success", "ลบสำเร็จ")
+    const res = await fetch(`/api/codes/${e.dict}/${encodeURIComponent(codeKey)}`, { method: "DELETE" }).catch(() => null)
+    setDeletingId(null)
+    if (!res || !res.ok) {
+      const d = await res?.json().catch(() => null)
+      swalError(d?.error ?? "ลบไม่สำเร็จ ลองใหม่อีกครั้ง")
+      return
+    }
+    swalToast("success", "ลบแล้ว")
     load()
   }
 
@@ -245,7 +277,7 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
 
   async function submitAdd(e: React.FormEvent) {
     e.preventDefault()
-    if (!addTarget) return
+    if (!addTarget || adding) return
     setAdding(true); setAddErr("")
 
     let dict = ""; let parent: string | undefined
@@ -257,12 +289,16 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
     const res = await fetch(`/api/codes/${dict}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: addCode.toUpperCase(), th: addTh, en: addEn, parent }),
-    })
+      body: JSON.stringify({ code: addCode.trim().toUpperCase(), th: addTh.trim(), en: addEn.trim(), parent }),
+    }).catch(() => null)
     setAdding(false)
-    if (!res.ok) { const d = await res.json(); setAddErr(d.error ?? "Error"); swalError(d.error ?? "เกิดข้อผิดพลาด"); return }
+    if (!res || !res.ok) {
+      const d = await res?.json().catch(() => null)
+      const msg = d?.error ?? (res ? "เพิ่มรหัสไม่สำเร็จ" : "เพิ่มรหัสไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่")
+      setAddErr(msg); swalError(msg); return
+    }
     closeAdd()
-    swalToast("success", "เพิ่มสำเร็จ")
+    swalToast("success", "เพิ่มรหัสแล้ว")
     load()
   }
 
@@ -278,15 +314,15 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
       {/* ── Header ── */}
       <div className="flex items-start justify-between mb-5">
         <div>
-          <h1 className="text-xl font-semibold text-gray-900 dark:text-white">Parts Catalog</h1>
+          <h1 className="text-xl font-semibold text-gray-900 dark:text-white">แคตาล็อกอะไหล่</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
             ค้นหาและจัดการ L1 → L2 → L3 ทั้งหมดในที่เดียว
             <span className="ml-2 font-mono text-[11px] text-gray-400">{tree.length} ระบบ · {tree.reduce((a, t) => a + t.l2.length, 0)} L2 · {tree.reduce((a, t) => a + t.l2.reduce((b, u) => b + u.l3.length, 0), 0)} L3</span>
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={load} className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-white/10 px-3 py-1.5 text-xs text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8 transition-colors">
-            <RefreshCw size={12} /> รีเฟรช
+          <button onClick={load} disabled={loading} className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-white/10 px-3 py-1.5 text-xs text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/8 transition-colors">
+            <RefreshCw size={12} className={loading ? "animate-spin" : ""} /> รีเฟรช
           </button>
           {canAdmin && (
             <button
@@ -306,11 +342,12 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="ค้นหาด้วย code, ชื่อไทย, หรือชื่ออังกฤษ..."
+            placeholder="ค้นหาด้วยรหัส ชื่อไทย หรือชื่ออังกฤษ..."
+            aria-label="ค้นหาในแคตาล็อก"
             className="w-full pl-9 pr-3 py-2.5 text-sm border border-gray-200 dark:border-white/10 rounded-xl bg-white dark:bg-[#0f1117] text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-900 dark:focus:ring-white/30"
           />
           {search && (
-            <button onClick={() => setSearch("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+            <button onClick={() => setSearch("")} aria-label="ล้างคำค้น" className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
               <X size={13} />
             </button>
           )}
@@ -353,10 +390,17 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
       )}
 
       {/* ── Tree ── */}
-      {loading ? (
+      {loading && tree.length === 0 ? (
         <div className="py-20 text-center text-sm text-gray-400">กำลังโหลด...</div>
+      ) : loadError ? (
+        <div className="py-20 text-center text-sm text-red-500">
+          {loadError}
+          <button onClick={load} className="ml-3 inline-flex items-center gap-1 rounded-md border border-gray-200 dark:border-white/10 px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-white/8">
+            <RefreshCw size={11} /> ลองใหม่
+          </button>
+        </div>
       ) : displayed.length === 0 ? (
-        <div className="py-20 text-center text-sm text-gray-400">ไม่พบรายการที่ค้นหา</div>
+        <div className="py-20 text-center text-sm text-gray-400">{search.trim() || l1Filter ? "ไม่พบรายการที่ค้นหา" : "ยังไม่มีรายการ"}</div>
       ) : (
         <div className="space-y-2">
           {displayed.map((t1) => {
@@ -377,10 +421,10 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
 
                   {isEditL1 ? (
                     <div className="flex flex-1 items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                      <input value={editTh} onChange={(e) => setEditTh(e.target.value)} className={inputCls + " flex-1"} autoFocus />
-                      <input value={editEn} onChange={(e) => setEditEn(e.target.value)} className={inputCls + " flex-1"} placeholder="EN" />
-                      <button onClick={() => saveEdit(t1.entry)} disabled={saving} className={iconBtn("text-green-600 dark:text-green-400 hover:opacity-70")}><Check size={15} /></button>
-                      <button onClick={cancelEdit} className={iconBtn()}><X size={15} /></button>
+                      <input value={editTh} onChange={(e) => setEditTh(e.target.value)} onKeyDown={(ev) => editKey(ev, t1.entry)} aria-label="ชื่อไทย" className={inputCls + " flex-1"} autoFocus />
+                      <input value={editEn} onChange={(e) => setEditEn(e.target.value)} onKeyDown={(ev) => editKey(ev, t1.entry)} aria-label="ชื่ออังกฤษ" className={inputCls + " flex-1"} placeholder="EN" />
+                      <button onClick={() => saveEdit(t1.entry)} disabled={saving} aria-label="บันทึก" title="บันทึก (Enter)" className={iconBtn("text-green-600 dark:text-green-400 hover:opacity-70")}>{saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}</button>
+                      <button onClick={cancelEdit} aria-label="ยกเลิก" title="ยกเลิก (Esc)" className={iconBtn()}><X size={15} /></button>
                     </div>
                   ) : (
                     <>
@@ -391,8 +435,8 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
                       <span className="text-[11px] text-gray-400 dark:text-gray-600 mr-2">{t1.l2.length} L2 · {t1.l2.reduce((a, u) => a + u.l3.length, 0)} L3</span>
                       {adminMode && (
                         <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
-                          <button onClick={() => startEdit(t1.entry)} className={iconBtn()}><Pencil size={13} /></button>
-                          <button onClick={() => handleDelete(t1.entry)} className={iconBtn("text-gray-400 hover:text-red-500 dark:hover:text-red-400")}><Trash2 size={13} /></button>
+                          <button onClick={() => startEdit(t1.entry)} aria-label={`แก้ไข ${t1.entry.code}`} title="แก้ไข" className={iconBtn()}><Pencil size={13} /></button>
+                          <button onClick={() => handleDelete(t1.entry)} disabled={deletingId === t1.entry._id} aria-label={`ลบ ${t1.entry.code}`} title="ลบ" className={iconBtn("text-gray-400 hover:text-red-500 dark:hover:text-red-400 disabled:opacity-40")}>{deletingId === t1.entry._id ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}</button>
                         </div>
                       )}
                     </>
@@ -423,10 +467,10 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
 
                             {isEditL2 ? (
                               <div className="flex flex-1 items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                                <input value={editTh} onChange={(e) => setEditTh(e.target.value)} className={inputCls + " flex-1"} autoFocus />
-                                <input value={editEn} onChange={(e) => setEditEn(e.target.value)} className={inputCls + " flex-1"} placeholder="EN" />
-                                <button onClick={() => saveEdit(t2.entry)} disabled={saving} className={iconBtn("text-green-600 dark:text-green-400")}><Check size={14} /></button>
-                                <button onClick={cancelEdit} className={iconBtn()}><X size={14} /></button>
+                                <input value={editTh} onChange={(e) => setEditTh(e.target.value)} onKeyDown={(ev) => editKey(ev, t2.entry)} aria-label="ชื่อไทย" className={inputCls + " flex-1"} autoFocus />
+                                <input value={editEn} onChange={(e) => setEditEn(e.target.value)} onKeyDown={(ev) => editKey(ev, t2.entry)} aria-label="ชื่ออังกฤษ" className={inputCls + " flex-1"} placeholder="EN" />
+                                <button onClick={() => saveEdit(t2.entry)} disabled={saving} aria-label="บันทึก" title="บันทึก (Enter)" className={iconBtn("text-green-600 dark:text-green-400")}>{saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}</button>
+                                <button onClick={cancelEdit} aria-label="ยกเลิก" title="ยกเลิก (Esc)" className={iconBtn()}><X size={14} /></button>
                               </div>
                             ) : (
                               <>
@@ -438,11 +482,12 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
                                       onClick={() => { openAdd({ level: "l3", l1: t1.entry.code, l2: t2.entry.code }); setExpanded((p) => ({ ...p, [l2key]: true })) }}
                                       className={iconBtn("text-gray-400 hover:text-green-600 dark:hover:text-green-400")}
                                       title="เพิ่ม L3"
+                                      aria-label={`เพิ่ม L3 ใน ${t1.entry.code}:${t2.entry.code}`}
                                     >
                                       <Plus size={13} />
                                     </button>
-                                    <button onClick={() => startEdit(t2.entry)} className={iconBtn()}><Pencil size={13} /></button>
-                                    <button onClick={() => handleDelete(t2.entry)} className={iconBtn("text-gray-400 hover:text-red-500 dark:hover:text-red-400")}><Trash2 size={13} /></button>
+                                    <button onClick={() => startEdit(t2.entry)} aria-label={`แก้ไข ${t2.entry.code}`} title="แก้ไข" className={iconBtn()}><Pencil size={13} /></button>
+                                    <button onClick={() => handleDelete(t2.entry)} disabled={deletingId === t2.entry._id} aria-label={`ลบ ${t2.entry.code}`} title="ลบ" className={iconBtn("text-gray-400 hover:text-red-500 dark:hover:text-red-400 disabled:opacity-40")}>{deletingId === t2.entry._id ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}</button>
                                   </div>
                                 )}
                               </>
@@ -472,10 +517,10 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
 
                                     {isEditL3 ? (
                                       <div className="flex flex-1 items-center gap-2">
-                                        <input value={editTh} onChange={(e) => setEditTh(e.target.value)} className={inputCls + " flex-1"} autoFocus />
-                                        <input value={editEn} onChange={(e) => setEditEn(e.target.value)} className={inputCls + " flex-1"} placeholder="EN" />
-                                        <button onClick={() => saveEdit(t3.entry)} disabled={saving} className={iconBtn("text-green-600 dark:text-green-400")}><Check size={13} /></button>
-                                        <button onClick={cancelEdit} className={iconBtn()}><X size={13} /></button>
+                                        <input value={editTh} onChange={(e) => setEditTh(e.target.value)} onKeyDown={(ev) => editKey(ev, t3.entry)} aria-label="ชื่อไทย" className={inputCls + " flex-1"} autoFocus />
+                                        <input value={editEn} onChange={(e) => setEditEn(e.target.value)} onKeyDown={(ev) => editKey(ev, t3.entry)} aria-label="ชื่ออังกฤษ" className={inputCls + " flex-1"} placeholder="EN" />
+                                        <button onClick={() => saveEdit(t3.entry)} disabled={saving} aria-label="บันทึก" title="บันทึก (Enter)" className={iconBtn("text-green-600 dark:text-green-400")}>{saving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}</button>
+                                        <button onClick={cancelEdit} aria-label="ยกเลิก" title="ยกเลิก (Esc)" className={iconBtn()}><X size={13} /></button>
                                       </div>
                                     ) : (
                                       <>
@@ -483,8 +528,8 @@ export default function PartsPage({ allowAdminMode }: { allowAdminMode?: boolean
                                         <span className="text-xs text-gray-400 dark:text-gray-600 mr-2 hidden sm:block">{t3.entry.en}</span>
                                         {adminMode && (
                                           <div className="flex items-center gap-2">
-                                            <button onClick={() => startEdit(t3.entry)} className={iconBtn()}><Pencil size={12} /></button>
-                                            <button onClick={() => handleDelete(t3.entry)} className={iconBtn("text-gray-400 hover:text-red-500 dark:hover:text-red-400")}><Trash2 size={12} /></button>
+                                            <button onClick={() => startEdit(t3.entry)} aria-label={`แก้ไข ${t3.entry.code}`} title="แก้ไข" className={iconBtn()}><Pencil size={12} /></button>
+                                            <button onClick={() => handleDelete(t3.entry)} disabled={deletingId === t3.entry._id} aria-label={`ลบ ${t3.entry.code}`} title="ลบ" className={iconBtn("text-gray-400 hover:text-red-500 dark:hover:text-red-400 disabled:opacity-40")}>{deletingId === t3.entry._id ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}</button>
                                           </div>
                                         )}
                                       </>

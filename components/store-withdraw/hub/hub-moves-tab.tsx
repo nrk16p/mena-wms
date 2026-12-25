@@ -19,6 +19,7 @@ export function HubMovesTab() {
   const [rows, setRows] = useState<Move[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  const [searchedSku, setSearchedSku] = useState("")   // รหัสที่ค้นไปจริง (ข้อความตอนไม่เจอ ไม่ตามช่องที่ยังพิมพ์ค้าง)
 
   const qs = useCallback(() => {
     const p = new URLSearchParams({ from: `${from}T00:00:00+07:00`, to: `${to}T23:59:59+07:00` })
@@ -29,10 +30,11 @@ export function HubMovesTab() {
 
   const search = useCallback(async () => {
     setLoading(true); setError("")
-    try { setRows((await hubFetch<{ rows: Move[] }>(`/api/store-withdraw/hub/moves?${qs()}`)).rows) }
+    const sku = skuCode.trim()
+    try { setRows((await hubFetch<{ rows: Move[] }>(`/api/store-withdraw/hub/moves?${qs()}`)).rows); setSearchedSku(sku) }
     catch (e) { setError(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); setRows(null) }
     finally { setLoading(false) }
-  }, [qs])
+  }, [qs, skuCode])
 
   useEffect(() => {
     hubFetch<{ rows: HubVendor[] }>("/api/store-withdraw/hub/master?type=vendors").then((j) => setVendors(j.rows)).catch(() => {})
@@ -56,7 +58,7 @@ export function HubMovesTab() {
         <a href={`/api/store-withdraw/hub/moves?${qs()}&format=xlsx`} data-testid="export" className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[#E2E8E4] px-3.5 py-2.5 text-sm text-gray-700 hover:text-[#1B8C4B] dark:border-white/10 dark:text-gray-200"><Download size={14} />Excel</a>
       </form>
       {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{error}</p>}
-      {rows && rows.length === 0 && <p className="rounded-2xl border border-dashed border-[#E2E8E4] px-4 py-10 text-center text-sm text-gray-500 dark:border-white/10">{skuCode.trim() ? `ไม่มีความเคลื่อนไหวของรหัส ${skuCode.trim()} ในช่วงนี้` : "ไม่มีความเคลื่อนไหวในช่วงนี้"}</p>}
+      {rows && rows.length === 0 && <p className="rounded-2xl border border-dashed border-[#E2E8E4] px-4 py-10 text-center text-sm text-gray-500 dark:border-white/10">{searchedSku ? `ไม่มีความเคลื่อนไหวของรหัส ${searchedSku} ในช่วงนี้` : "ไม่มีความเคลื่อนไหวในช่วงนี้"}</p>}
       {rows && rows.length >= 2000 && <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">แสดงได้สูงสุด 2,000 แถว ลดช่วงวันที่ให้แคบลงจะเห็นครบ</p>}
       {rows && rows.length > 0 && (
         <div className={tableWrap}>
@@ -66,7 +68,7 @@ export function HubMovesTab() {
               <tr key={i} className={tr}>
                 <td className={th}>{fmt(r.at)}</td><td className={th}>{MOVE_LABEL[r.type]}</td><td className={th}>{r.vendorName}</td><td className={th}>{r.skuCode}</td>
                 <td className={`${th} text-right ${r.qty < 0 ? "text-red-600" : "text-[#1B8C4B]"}`}>{r.qty > 0 ? "+" : ""}{num(r.qty)}</td>
-                <td className={th}>{r.refNo}</td><td className={th}>{r.by.name || r.by.email}</td>
+                <td className={th}>{r.refNo || "-"}</td><td className={th}>{r.by?.name || r.by?.email || "-"}</td>
               </tr>
             ))}</tbody>
           </table>

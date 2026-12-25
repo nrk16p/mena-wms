@@ -7,7 +7,7 @@ import { fetchAtmsTimeline } from "@/lib/atms-board"
 // Timeline รายคันจาก ATMS (maintenance-requests) — ใช้แสดงใน modal งานอู่นอก
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
-  if (!session) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 })
+  if (!session) return NextResponse.json({ ok: false, error: "กรุณาเข้าสู่ระบบ" }, { status: 401 })
   const plate = req.nextUrl.searchParams.get("plate")?.trim() ?? ""
   const mr    = req.nextUrl.searchParams.get("mr")?.trim() ?? ""
   if (!plate) return NextResponse.json({ ok: false, error: "กรุณาระบุ ?plate=" }, { status: 400 })
@@ -15,6 +15,6 @@ export async function GET(req: NextRequest) {
     const data = await fetchAtmsTimeline(plate, mr || undefined)
     return NextResponse.json({ ok: true, data })
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 502 })
+    return NextResponse.json({ ok: false, error: `ดึงประวัติจาก ATMS ไม่สำเร็จ ลองใหม่อีกครั้ง (${e instanceof Error ? e.message : String(e)})` }, { status: 502 })
   }
 }

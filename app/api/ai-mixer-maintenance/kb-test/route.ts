@@ -8,12 +8,12 @@ import { AI_MIXER_ALLOWED_EMAILS, resolveKbConfig, kbHealth } from "@/lib/ai-mix
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
   if (!AI_MIXER_ALLOWED_EMAILS.includes(session?.user?.email ?? "")) {
-    return NextResponse.json({ error: "forbidden" }, { status: 403 })
+    return NextResponse.json({ error: "ไม่มีสิทธิ์ใช้หน้านี้" }, { status: 403 })
   }
 
   const body = await req.json().catch(() => null)
   const kb = resolveKbConfig(body?.kb)
-  if (!kb) return NextResponse.json({ ok: false, error: "กรุณาระบุ URL และ API Key" }, { status: 400 })
+  if (!kb) return NextResponse.json({ ok: false, error: "กรุณาใส่ URL (ขึ้นต้น https://) และ API Key" }, { status: 400 })
 
   try {
     const health = await kbHealth(kb)

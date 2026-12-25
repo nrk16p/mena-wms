@@ -7,6 +7,7 @@ import { swalError, swalToast } from "@/lib/swal"
 import { BucketBadge, DeadstockShell, RepurchaseBadge, StatusBadge, SummaryCards, baht, mitr, thaiDate, useDeadstock } from "@/components/deadstock-shared"
 import { AGE_BUCKETS, ACTION_LABEL, DEADSTOCK_ACTIONS, layerKey, type ActionKey } from "@/lib/deadstock-core"
 import { atmsPrUrl } from "@/lib/atms-links"
+import { bkkToday } from "@/lib/bkk-time"
 
 const BUCKET_LABEL = Object.fromEntries(AGE_BUCKETS.map((b) => [b.key, b])) as Record<string, (typeof AGE_BUCKETS)[number]>
 
@@ -65,6 +66,7 @@ function ActionSelect({
       disabled={saving}
       onChange={(e) => onChange(e.target.value as ActionKey | "")}
       title={title}
+      aria-label="การจัดการของค้าง"
       style={{
         padding: "3px 8px",
         borderRadius: 999,
@@ -132,6 +134,7 @@ function GroupBarChart({
             <button
               key={r.name}
               onClick={() => onSelect(r.name)}
+              aria-pressed={active}
               title={`${r.name} — ${baht(r.value)} · ${r.count} รายการ · ค้างเกิน ${staleDays} วัน ${baht(r.staleValue)}`}
               style={{
                 display: "grid",
@@ -203,20 +206,29 @@ export function DeadstockPendingPage() {
 
   // ป้ายการจัดการ — โหลดแยกจาก /api/deadstock เพราะตัวนั้น cache 1 ชม. แต่ป้ายต้องเห็นผลทันที
   const [actions, setActions] = useState<Record<string, ActionEntry>>({})
-  const [savingKey, setSavingKey] = useState<string | null>(null)
+  // เก็บเป็นชุด — เลือกหลายแถวติดกันเร็ว ๆ แถวที่ยังบันทึกไม่เสร็จต้องล็อกอยู่ครบทุกแถว
+  const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set())
+  // โหลดป้ายไม่ขึ้น ต้องบอกผู้ใช้ ไม่งั้นจะเห็นทุกแถวเป็น "ยังไม่ได้เลือก" แล้วเลือกทับของคนอื่น
+  const [actionsError, setActionsError] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     fetch("/api/deadstock/action")
-      .then((r) => r.json())
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        return r.json()
+      })
       .then((d) => { if (!cancelled && d?.actions) setActions(d.actions) })
-      .catch(() => {})
+      .catch((e) => {
+        console.error("[deadstock] load actions", e)
+        if (!cancelled) setActionsError(true)
+      })
     return () => { cancelled = true }
   }, [])
 
   const saveAction = useCallback(async (key: string, next: ActionKey | "") => {
     const prev = actions[key]
-    setSavingKey(key)
+    setSavingKeys((s) => new Set(s).add(key))
     // optimistic — คืนค่าเดิมถ้าบันทึกไม่ผ่าน
     setActions((m) => ({ ...m, [key]: { action: next, note: "", by: "", byEmail: "", at: new Date().toISOString() } }))
     try {
@@ -225,8 +237,12 @@ export function DeadstockPendingPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key, action: next }),
       })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      const json = await res.json().catch(() => null)
+      if (!res.ok) {
+        throw new Error(
+          json?.error ?? (res.status === 401 ? "หมดเวลาเข้าระบบ ลอง login ใหม่" : res.status === 403 ? "บัญชีนี้ไม่มีสิทธิ์แก้ไข" : `รหัส ${res.status}`)
+        )
+      }
       setActions((m) => ({ ...m, [key]: json.entry }))
       swalToast("success", next ? `บันทึก "${ACTION_LABEL[next]}" แล้ว` : "ล้างป้ายแล้ว")
     } catch (e) {
@@ -238,7 +254,11 @@ export function DeadstockPendingPage() {
       })
       swalError(`บันทึกไม่สำเร็จ: ${e instanceof Error ? e.message : e}`)
     } finally {
-      setSavingKey(null)
+      setSavingKeys((s) => {
+        const copy = new Set(s)
+        copy.delete(key)
+        return copy
+      })
     }
   }, [actions])
 
@@ -324,7 +344,7 @@ export function DeadstockPendingPage() {
     )
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, "ของค้าง")
-    XLSX.writeFile(wb, `deadstock-${new Date().toISOString().slice(0, 10)}.xlsx`)
+    XLSX.writeFile(wb, `deadstock-${bkkToday()}.xlsx`)
   }
 
   return (
@@ -346,6 +366,7 @@ export function DeadstockPendingPage() {
               <input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
+                aria-label="ค้นหารายการค้าง"
                 placeholder="ค้นหา DD / ทะเบียน / เบอร์รถ / PR / ผู้ขอซื้อ / รหัส / ชื่อสินค้า"
                 style={{ padding: "7px 12px 7px 30px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13, width: 290 }}
               />
@@ -353,6 +374,7 @@ export function DeadstockPendingPage() {
             <select
               value={bucket}
               onChange={(e) => setBucket(e.target.value)}
+              aria-label="กรองตามสถานะอายุ"
               style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13 }}
             >
               <option value="">ทุกสถานะ</option>
@@ -368,6 +390,7 @@ export function DeadstockPendingPage() {
             <select
               value={group}
               onChange={(e) => setGroup(e.target.value)}
+              aria-label="กรองตามกลุ่มสินค้า"
               style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13 }}
             >
               <option value="">ทุกกลุ่มสินค้า</option>
@@ -380,6 +403,7 @@ export function DeadstockPendingPage() {
             <select
               value={requester}
               onChange={(e) => setRequester(e.target.value)}
+              aria-label="กรองตามผู้ขอซื้อ"
               title="เลือกผู้ขอซื้อเพื่อดูเฉพาะของที่คนนั้นสั่งเข้ามาแล้วยังค้าง"
               style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13, maxWidth: 260 }}
             >
@@ -393,6 +417,7 @@ export function DeadstockPendingPage() {
             <select
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
+              aria-label="กรองตามการจัดการ"
               style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid #E5E7EB", fontSize: 13 }}
             >
               <option value="">การจัดการ: ทั้งหมด</option>
@@ -410,6 +435,7 @@ export function DeadstockPendingPage() {
             <button
               onClick={exportXlsx}
               disabled={rows.length === 0}
+              title={rows.length === 0 ? "ไม่มีรายการให้ส่งออก" : "ส่งออกรายการที่แสดงอยู่เป็นไฟล์ Excel"}
               style={{
                 marginLeft: "auto",
                 display: "inline-flex",
@@ -421,12 +447,19 @@ export function DeadstockPendingPage() {
                 background: "#fff",
                 fontSize: 13,
                 fontWeight: 600,
-                cursor: "pointer",
+                cursor: rows.length === 0 ? "not-allowed" : "pointer",
+                opacity: rows.length === 0 ? 0.5 : 1,
               }}
             >
               <Download size={14} /> Excel
             </button>
           </div>
+
+          {actionsError && (
+            <div role="alert" style={{ padding: "10px 14px", borderRadius: 10, background: "#FFFBEB", color: "#92400E", border: "1px solid #FDE68A", fontSize: 13, marginBottom: 12 }}>
+              โหลดป้าย &quot;การจัดการ&quot; ไม่สำเร็จ ช่องนี้จึงขึ้นว่างทุกแถว อย่าเพิ่งเลือกใหม่ รีเฟรชหน้าก่อน
+            </div>
+          )}
 
           <div style={{ overflowX: "auto", border: "1px solid #E5E7EB", borderRadius: 12, background: "#fff" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
@@ -533,7 +566,7 @@ export function DeadstockPendingPage() {
                     <td style={{ padding: "9px 12px", textAlign: "right", verticalAlign: "top" }}>
                       <ActionSelect
                         value={actions[layerKey(r)]}
-                        saving={savingKey === layerKey(r)}
+                        saving={savingKeys.has(layerKey(r))}
                         onChange={(next) => saveAction(layerKey(r), next)}
                       />
                     </td>
@@ -542,7 +575,7 @@ export function DeadstockPendingPage() {
                 {rows.length === 0 && (
                   <tr>
                     <td colSpan={PENDING_COLS.length} style={{ padding: 28, textAlign: "center", color: "#9CA3AF" }}>
-                      ไม่พบรายการตามเงื่อนไข
+                      {data.pending.length === 0 ? "ยังไม่มีของค้าง" : "ไม่พบรายการตามเงื่อนไข ลองล้างคำค้นหรือตัวกรอง"}
                     </td>
                   </tr>
                 )}

@@ -52,7 +52,8 @@ const iconBtn = `${ctl} inline-flex w-10 items-center justify-center text-[#2B3D
 // ปิด Radix dialog แล้วค่อยเปิด swal: ถ้าเปิดซ้อนในจังหวะเดียวกัน swal จะจำ aria-hidden ของหน้าหลักไว้แล้วคืนค่าทับตอนปิด
 // ทำให้ปุ่มทั้งหน้าถูกซ่อนจาก screen reader ค้าง
 const settle = () => new Promise<void>((r) => setTimeout(r, 150))
-const errMsg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
+// TypeError = โค้ดพัง/เน็ตหลุด (ข้อความอังกฤษ เช่น "Failed to fetch") — โชว์ข้อความไทยแทน
+const errMsg = (e: unknown, fallback: string) => (e instanceof Error && !(e instanceof TypeError) && e.message ? e.message : fallback)
 
 /** fullWidth = หน้าลิงก์แยก (/store-withdraw-link/queue) ไม่มี sidebar — ใช้เต็มจอ ไม่จำกัด 1600px */
 export function QueueBoard({ fullWidth = false }: { fullWidth?: boolean } = {}) {
@@ -70,6 +71,8 @@ export function QueueBoard({ fullWidth = false }: { fullWidth?: boolean } = {}) 
   const [bindHub, setBindHub] = useState<QItem | null>(null)
   const [linkOpen, setLinkOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const [reloading, setReloading] = useState(false)
   const [soundOn, setSoundOn] = useState(false)
   const pendingAfterLink = useRef<(() => void) | null>(null)
   const invTouched = useRef(false)
@@ -147,6 +150,16 @@ export function QueueBoard({ fullWidth = false }: { fullWidth?: boolean } = {}) 
     if (next) beep()
   }
 
+  // เมนู ⋮: กดนอกเมนูหรือกด Esc = ปิด
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDown = (e: PointerEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false) }
+    document.addEventListener("pointerdown", onDown)
+    document.addEventListener("keydown", onKey)
+    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey) }
+  }, [menuOpen])
+
   // ---------- โหลดตัวเลือก + สถานะผูกบัญชี (ครั้งเดียว) ----------
   useEffect(() => {
     const ctl = new AbortController()
@@ -188,21 +201,25 @@ export function QueueBoard({ fullWidth = false }: { fullWidth?: boolean } = {}) 
       if (!r.ok) throw new Error(j.error || "โหลดคิวไม่สำเร็จ")
       if (ctl.signal.aborted) return
       const d = j as QData
+      if (!d?.columns?.NEW) throw new Error("โหลดคิวไม่สำเร็จ ลองใหม่อีกครั้ง")
       const keys = new Set(d.columns.NEW.map(itemKey))
       const prev = prevNew.current
       if (prev && soundRef.current && [...keys].some((k) => !prev.has(k))) beep()
       prevNew.current = keys
       setData(d)
-      const dp = deepRef.current
-      if (dp && dp.inv === cur) {
-        const r2 = await fetch(`/api/store-withdraw/search?inv=${cur}&q=${encodeURIComponent(dp.q)}`, { signal: ctl.signal })
-        const j2 = await r2.json().catch(() => ({}))
-        if (r2.ok && deepRef.current === dp && !ctl.signal.aborted) setDeepItems((j2.items ?? []) as QItem[])
-      }
       setNow(new Date())
       setError("")
+      // รีเฟรชผลค้นย้อนหลัง — พลาดก็เก็บผลเดิมไว้ ไม่ขึ้นแถบแดงทับคิวที่โหลดได้แล้ว
+      const dp = deepRef.current
+      if (dp && dp.inv === cur) {
+        try {
+          const r2 = await fetch(`/api/store-withdraw/search?inv=${cur}&q=${encodeURIComponent(dp.q)}`, { signal: ctl.signal })
+          const j2 = await r2.json().catch(() => ({}))
+          if (r2.ok && deepRef.current === dp && !ctl.signal.aborted) setDeepItems((j2.items ?? []) as QItem[])
+        } catch { /* ข้าม */ }
+      }
     } catch (e) {
-      if (!ctl.signal.aborted) setError(errMsg(e, "โหลดคิวไม่สำเร็จ"))
+      if (!ctl.signal.aborted) setError(errMsg(e, "โหลดคิวไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่"))
     }
   }, [beep])
 
@@ -384,6 +401,12 @@ export function QueueBoard({ fullWidth = false }: { fullWidth?: boolean } = {}) 
       .catch(() => {})
   }
 
+  const reload = () => {
+    if (reloading) return
+    setReloading(true)
+    void load().finally(() => setReloading(false))
+  }
+
   const clearDeep = () => { deepRef.current = null; setDeepQ(""); setDeepItems([]) }
   const onSearch = (v: string) => {
     setQ(v)
@@ -396,6 +419,7 @@ export function QueueBoard({ fullWidth = false }: { fullWidth?: boolean } = {}) 
     setDeepBusy(true)
     try {
       const j = await api(`/api/store-withdraw/search?inv=${cur}&q=${encodeURIComponent(term)}`)
+      if (invRef.current !== cur) return // สลับคลังระหว่างรอ = ผลนี้เป็นของคลังเก่า ทิ้งไป
       deepRef.current = { inv: cur, q: term }
       setDeepQ(term)
       setDeepItems((j.items ?? []) as QItem[])
@@ -520,13 +544,13 @@ export function QueueBoard({ fullWidth = false }: { fullWidth?: boolean } = {}) 
             {link?.linked
               ? <span className={`${ctl} inline-flex items-center gap-2 px-3 text-[13px]`}><span aria-hidden="true" className="h-2 w-2 rounded-full bg-green-600" />ATMS{link.atmsUsername ? ` · ${link.atmsUsername}` : ""}</span>
               : link && <button type="button" onClick={() => setLinkOpen(true)} className="inline-flex h-10 items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 text-[13px] font-medium text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"><Link2 size={15} />ยังไม่ผูก ATMS</button>}
-            {data && <span className="px-1 text-xs tabular-nums text-[#4A5A50] dark:text-gray-400">อัปเดต {now.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} · ทุก 10 วินาที</span>}
-            <button type="button" onClick={() => { void load() }} aria-label="โหลดใหม่" className={iconBtn}><RefreshCw size={16} /></button>
+            {data && <span className="px-1 text-xs tabular-nums text-[#4A5A50] dark:text-gray-400">อัปเดต {now.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "Asia/Bangkok" })} · ทุก 10 วินาที</span>}
+            <button type="button" onClick={reload} disabled={reloading} aria-label="โหลดใหม่" title="โหลดใหม่" className={`${iconBtn} disabled:opacity-70`}><RefreshCw size={16} className={reloading ? "animate-spin" : ""} /></button>
             <button type="button" onClick={toggleSound} aria-pressed={soundOn}
               className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-[13px] ${soundOn ? "border-[#17793F] bg-[#E8F3EC] text-[#14532D] dark:bg-emerald-500/10 dark:text-emerald-300" : "border-[#D5DCD8] bg-white text-[#2B3D32] dark:border-white/10 dark:bg-transparent dark:text-gray-300"}`}>
               {soundOn ? <Bell size={16} /> : <BellOff size={16} />}{soundOn ? "เสียงเตือนเปิด" : "เปิดเสียงเตือน"}
             </button>
-            <div className="relative">
+            <div ref={menuRef} className="relative">
               <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label="เมนู" aria-haspopup="menu" aria-expanded={menuOpen} className={iconBtn}><MoreVertical size={16} /></button>
               {menuOpen && (
                 <div role="menu" className="absolute right-0 z-20 mt-1 w-56 rounded-lg border border-[#E1E6E3] bg-white p-1 shadow-lg dark:border-white/10 dark:bg-[#161922]">
@@ -589,7 +613,12 @@ export function QueueBoard({ fullWidth = false }: { fullWidth?: boolean } = {}) 
             <button type="button" onClick={() => setLinkOpen(true)} className="min-h-9 rounded-lg bg-amber-700 px-3.5 text-[13px] font-semibold text-white hover:bg-amber-800">ผูกบัญชี</button>
           </div>
         )}
-        {error && <p role="alert" className="rounded-[10px] border border-red-200 bg-red-50 px-4 py-2.5 text-[13.5px] text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">{error}{data ? " · บนจอเป็นข้อมูลรอบก่อน ระบบจะลองใหม่เอง" : ""}</p>}
+        {error && (
+          <p role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-red-200 bg-red-50 px-4 py-2.5 text-[13.5px] text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+            <span className="flex-1">{error}{data ? " · บนจอเป็นข้อมูลรอบก่อน จะลองโหลดใหม่เองทุก 10 วินาที" : ""}</span>
+            <button type="button" onClick={reload} disabled={reloading} className="shrink-0 font-semibold underline disabled:opacity-60">{reloading ? "กำลังโหลด..." : "ลองใหม่"}</button>
+          </p>
+        )}
 
         {!data ? (
           <div className="grid gap-3 md:grid-cols-5" aria-busy="true">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-56 animate-pulse rounded-xl bg-[#EAEFEC] dark:bg-white/5" />)}</div>

@@ -1,8 +1,8 @@
 "use client"
 
-import React, { useState, useRef, useCallback, useEffect } from "react"
-import { TableProperties, Plus, Trash2, Download, Save, ChevronDown } from "lucide-react"
-import { swalToast, swalError } from "@/lib/swal"
+import React, { useState, useRef, useCallback } from "react"
+import { TableProperties, Plus, Trash2, Download, Save, ChevronDown, Loader2 } from "lucide-react"
+import { swalToast, swalError, swalConfirm } from "@/lib/swal"
 
 type Row = {
   id: string
@@ -32,8 +32,6 @@ const COLS: { key: keyof Row; label: string; width: number; type?: "number" }[] 
   { key: "brand",   label: "ยี่ห้อ",          width: 110 },
   { key: "vehicle", label: "รุ่นรถ",          width: 120 },
 ]
-
-const EDITABLE_KEYS = COLS.map((c) => c.key)
 
 const MIXER_ROWS: Omit<Row, "id" | "isNew" | "isModified">[] = [
   { sku: "LK-PRT-MXS-001", nameTh: "ซีลโม่ผสมคอนกรีต", nameEn: "Mixer Drum Seal Kit", partNo: "SK-MX-3812-A", l1: "MXS", l2: "SLD", price: "3200", unit: "SET", brand: "NOK", vehicle: "Mixer Truck" },
@@ -99,17 +97,15 @@ export function SkuBulkUpdatePage() {
     setTimeout(() => { inputRef.current?.focus(); inputRef.current?.select() }, 0)
   }, [])
 
-  useEffect(() => {
-    if (selected) startEdit(selected.rowIdx, selected.colIdx, rows)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab])
-
   function commitEdit(rowIdx: number, colIdx: number, val: string) {
     const key = COLS[colIdx].key as keyof Row
     setRows((prev) =>
-      prev.map((r, i) =>
-        i === rowIdx ? { ...r, [key]: val, isModified: !r.isNew } : r
-      )
+      prev.map((r, i) => {
+        if (i !== rowIdx) return r
+        // แค่คลิกเข้าแล้วออก ค่าไม่เปลี่ยน ไม่ต้องนับว่าแก้
+        if (String(r[key] ?? "") === val) return r
+        return { ...r, [key]: val, isModified: !r.isNew }
+      })
     )
   }
 
@@ -140,8 +136,10 @@ export function SkuBulkUpdatePage() {
     setTimeout(() => startEdit(rows.length, 0, [...rows, newRow]), 0)
   }
 
-  function deleteSelected() {
+  async function deleteSelected() {
     if (selectedRowIds.size === 0) return
+    const ok = await swalConfirm(`ลบ ${selectedRowIds.size} แถวที่เลือก?`, "ลบออกจากตารางนี้เท่านั้น")
+    if (!ok.isConfirmed) return
     setRows((prev) => prev.filter((r) => !selectedRowIds.has(r.id)))
     setSelectedRowIds(new Set())
     setSelected(null)
@@ -151,7 +149,8 @@ export function SkuBulkUpdatePage() {
     e.stopPropagation()
     setSelectedRowIds((prev) => {
       const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
       return next
     })
   }
@@ -161,14 +160,16 @@ export function SkuBulkUpdatePage() {
     const body = rows.map((r) =>
       COLS.map((c) => `"${String(r[c.key] ?? "").replace(/"/g, '""')}"`).join(",")
     ).join("\n")
-    const blob = new Blob([header + "\n" + body], { type: "text/csv;charset=utf-8;" })
+    // ใส่ BOM ไว้หน้าไฟล์ ไม่งั้นเปิดใน Excel แล้วภาษาไทยเพี้ยน
+    const blob = new Blob(["\uFEFF" + header + "\n" + body], { type: "text/csv;charset=utf-8;" })
     const url  = URL.createObjectURL(blob)
     const a    = Object.assign(document.createElement("a"), { href: url, download: `sku-${tab}.csv` })
     a.click()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   async function handleSave() {
+    if (saving) return
     const toSave = rows.filter((r) => r.isNew || r.isModified)
     if (toSave.length === 0) { swalToast("info", "ไม่มีแถวที่เปลี่ยนแปลง"); return }
     setSaving(true)
@@ -187,11 +188,25 @@ export function SkuBulkUpdatePage() {
             : fetch(`/api/sku/${r.sku}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
         })
       )
-      const failed = results.filter((r) => r.status === "rejected").length
-      if (failed > 0) swalError(`บันทึกไม่สำเร็จ ${failed} รายการ`)
-      else {
+      // fetch ไม่ throw ตอนเซิร์ฟเวอร์ตอบ 4xx/5xx ต้องเช็ก res.ok เอง ไม่งั้นขึ้นว่าบันทึกสำเร็จทั้งที่ไม่ได้บันทึก
+      const savedIds = new Set(
+        toSave.filter((_, i) => {
+          const r = results[i]
+          return r.status === "fulfilled" && r.value.ok
+        }).map((r) => r.id)
+      )
+      const failed = toSave.length - savedIds.size
+      if (savedIds.size > 0) {
+        setRows((prev) => prev.map((r) => savedIds.has(r.id) ? { ...r, isNew: false, isModified: false } : r))
+      }
+      if (failed > 0) {
+        swalError(
+          savedIds.size > 0
+            ? `บันทึกได้ ${savedIds.size} รายการ ไม่สำเร็จ ${failed} รายการ (แถวที่ไม่สำเร็จยังมีสีค้างอยู่)`
+            : `บันทึกไม่สำเร็จ ${failed} รายการ หน้านี้ยังเป็นหน้าตัวอย่าง บันทึกเข้าระบบจริงไม่ได้`
+        )
+      } else {
         swalToast("success", `บันทึก ${toSave.length} รายการสำเร็จ`)
-        setRows((prev) => prev.map((r) => ({ ...r, isNew: false, isModified: false })))
       }
     } finally {
       setSaving(false)
@@ -204,12 +219,12 @@ export function SkuBulkUpdatePage() {
     <div className="flex flex-col h-[calc(100vh-5rem)] select-none">
 
       {/* ── Header ── */}
-      <div className="flex items-center justify-between mb-3 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3 shrink-0">
         <div className="flex items-center gap-2.5">
           <TableProperties size={20} className="text-gray-400" />
           <div>
             <h1 className="text-xl font-semibold text-gray-900 dark:text-white leading-none">SKU Bulk Update</h1>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">ตัวอย่างข้อมูล — Mixer Truck &amp; Battery</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">หน้าตัวอย่าง (Mixer Truck &amp; Battery) ยังบันทึกเข้าระบบจริงไม่ได้ ใช้ลองแก้แล้ว Export CSV</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -229,7 +244,7 @@ export function SkuBulkUpdatePage() {
             disabled={saving || modifiedCount === 0}
             className="flex items-center gap-1.5 rounded-lg bg-[#1B8C4B] text-white px-3 py-1.5 text-xs font-semibold hover:opacity-90 transition-opacity disabled:opacity-40"
           >
-            <Save size={13} />
+            {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
             {saving ? "กำลังบันทึก..." : `บันทึก${modifiedCount > 0 ? ` (${modifiedCount})` : ""}`}
           </button>
         </div>
@@ -303,6 +318,7 @@ export function SkuBulkUpdatePage() {
                       type="checkbox"
                       checked={isChecked}
                       onChange={() => {}}
+                      aria-label={`เลือกแถว ${rowIdx + 1}`}
                       className="h-3 w-3 rounded accent-[#1B8C4B] cursor-pointer"
                     />
                   </td>
@@ -331,6 +347,7 @@ export function SkuBulkUpdatePage() {
                         {isActive ? (
                           <input
                             ref={inputRef}
+                            aria-label={col.label}
                             type={col.type === "number" ? "number" : "text"}
                             value={editVal}
                             onChange={(e) => setEditVal(e.target.value)}

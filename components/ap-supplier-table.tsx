@@ -81,7 +81,8 @@ export function ApSupplierTable({
           ))}
           {sups.map((sp) => (
             <tr key={sp.supplier} onClick={() => onPick(sp.supplier)} title="กดเพื่อดูรายใบของเจ้านี้"
-              className="cursor-pointer border-t border-gray-100 hover:bg-emerald-50/60 dark:border-white/5 dark:hover:bg-emerald-900/10">
+              tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(sp.supplier) } }}
+              className="cursor-pointer border-t border-gray-100 outline-none hover:bg-emerald-50/60 focus-visible:bg-emerald-50/60 dark:border-white/5 dark:hover:bg-emerald-900/10 dark:focus-visible:bg-emerald-900/10">
               <td className="max-w-[20rem] px-3 py-2.5">
                 <div className="truncate font-medium" title={sp.supplier}>{sp.supplier}</div>
                 <div className="text-[11px] text-gray-400"
@@ -118,7 +119,7 @@ export function ApSupplierTable({
             </tr>
           )}
           {!loading && sups.length === 0 && (
-            <tr><td colSpan={AP_STAGES.length + 4} className="px-3 py-16 text-center text-gray-400">ไม่มีใบรับของในเดือนนี้</td></tr>
+            <tr><td colSpan={AP_STAGES.length + 4} className="px-3 py-16 text-center text-gray-400">ไม่พบใบรับของในเดือนนี้ ลองล้างคำค้นหรือเปลี่ยนคลัง</td></tr>
           )}
         </tbody>
       </table>

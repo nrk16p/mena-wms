@@ -18,7 +18,9 @@ export function VendorByServicePage() {
   const [tierFilter, setTierFilter] = useState<Tier | "">("")
 
   // เปิดหน้ามาให้เลือกประเภทที่มียอดสูงสุดไว้ก่อน จะได้ไม่เจอหน้าว่าง
-  const active = service || data?.services[0]?.serviceType || ""
+  // ประเภทที่เลือกไว้หายไปหลังรีเฟรช (ไม่มีงานแล้ว) — กลับไปตัวแรกแทนการโชว์ตารางว่าง
+  const active = (service && data?.services.some((s) => s.serviceType === service) ? service : "")
+    || data?.services[0]?.serviceType || ""
 
   const rows = useMemo(() => {
     if (!data) return []
@@ -45,6 +47,8 @@ export function VendorByServicePage() {
               return (
                 <button
                   key={s.serviceType}
+                  type="button"
+                  aria-pressed={on}
                   onClick={() => setService(s.serviceType)}
                   title={`${num(s.vendors)} อู่ · ${num(s.jobs)} ครั้ง · ${baht(s.baht)}`}
                   style={{
@@ -83,6 +87,7 @@ export function VendorByServicePage() {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="ค้นหาชื่ออู่"
+                aria-label="ค้นหาชื่ออู่"
                 style={{
                   ...mitr, padding: "8px 12px 8px 30px", borderRadius: 8,
                   border: "1px solid #E5E7EB", fontSize: 13, width: 240,
@@ -92,6 +97,8 @@ export function VendorByServicePage() {
             {TIERS.map((t) => (
               <button
                 key={t}
+                type="button"
+                aria-pressed={tierFilter === t}
                 onClick={() => setTierFilter((c) => (c === t ? "" : t))}
                 title={TIER_LABEL[t].hint}
                 style={{
@@ -160,7 +167,9 @@ export function VendorByServicePage() {
                 {rows.length === 0 && (
                   <tr>
                     <td colSpan={8} style={{ padding: 40, textAlign: "center", color: "#9CA3AF" }}>
-                      ไม่มีอู่ที่ตรงเงื่อนไข
+                      {data.services.length === 0
+                        ? "ยังไม่มีรายการ"
+                        : q.trim() || tierFilter ? "ไม่มีอู่ที่ตรงเงื่อนไข ลองล้างคำค้นหรือกดป้ายเดิมซ้ำเพื่อยกเลิก" : "ยังไม่มีอู่ในประเภทงานนี้"}
                     </td>
                   </tr>
                 )}
